@@ -290,9 +290,11 @@ public class AdHocElementTemplateTest {
   }
 
   /**
-   * Every template CIB seven ships is named "CIB seven - " and its own name in title case
-   * ("CIB seven - AI Agent", "CIB seven - HTTP Connector"), and the Modeler's list shows them
-   * by that name. Every template in the folder is read, so a new one is checked as well.
+   * Every template of this module is named like the other templates CIB seven ships: "CIB seven - "
+   * and its own name in title case ("CIB seven - AI Agent"), the name the Modeler's list shows. A
+   * word starts with a capital or a digit and may hold digits and hyphens ("OAuth2", "E-Mail").
+   * Every template in the module's folder is read, so a new one is checked as well; the templates
+   * of the other connector modules are not on this module's classpath.
    */
   @Test
   public void everyTemplateIsNamedLikeTheOtherCibSevenTemplates() throws IOException {
@@ -300,9 +302,25 @@ public class AdHocElementTemplateTest {
     assertThat(templates).contains(STANDARD, AD_HOC);
 
     for (String resource : templates) {
-      assertThat(read(resource).get("name").asText()).as(resource)
-          .matches("CIB seven - [A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)*");
+      JsonNode template = read(resource);
+      assertThat(template.has("name")).as(resource + " has a name").isTrue();
+      assertThat(template.get("name").asText()).as(resource)
+          .matches("CIB seven - [A-Z0-9][A-Za-z0-9-]*(?: [A-Z0-9][A-Za-z0-9-]*)*");
     }
+  }
+
+  /**
+   * The AI agent task's Tool classes field tells the reader that on an ad hoc sub process the
+   * other template gives the tools; it names that template, so the name must be the current one.
+   */
+  @Test
+  public void theToolClassesTextNamesTheAdHocTemplateByItsName() throws IOException {
+    JsonNode toolClasses = fields(read(STANDARD).get("scopes").get(0).get("properties"))
+        .get("camunda:inputParameter:toolClasses");
+
+    assertThat(toolClasses).as("the Tool classes field").isNotNull();
+    assertThat(text(toolClasses, "description"))
+        .contains("\"" + AgenticAdHocParseListener.AD_HOC_TEMPLATE_NAME + "\"");
   }
 
   @Test
