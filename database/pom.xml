@@ -33,29 +33,26 @@
     <camunda.version.old>7.23.0</camunda.version.old>
     <cibseven.version.old>2.2.0</cibseven.version.old>
 
-    <!--
-      Appended to the Testcontainers JDBC URL parameters, which are part of the URL of the
+    <!-- Appended to the Testcontainers JDBC URL parameters, which are part of the URL of the
       testcontainers profile in settings/maven/nexus-settings.xml, too: ?TC_REUSABLE=true in the
-      QA tests (see qa/pom.xml), otherwise an empty string.
-    -->
+      QA tests (see qa/pom.xml), otherwise an empty string. -->
     <database.tc.reuse />
+
     <!-- Testcontainers JDBC URL parameters. By default, only database.tc.reuse -->
     <database.tc.params>${database.tc.reuse}</database.tc.params>
-    <!--
-      JDBC driver of the Maven plugins below: they load the driver class directly, and a
+
+    <!-- JDBC driver of the Maven plugins below: they load the driver class directly, and a
       Testcontainers JDBC URL needs the Testcontainers driver. Set by the database profiles that
-      use a Testcontainers URL, and reset by the profiles that point at an external database.
-    -->
+      use a Testcontainers URL, and reset by the profiles that point at an external database. -->
     <database.plugin.driver>${database.driver}</database.plugin.driver>
 
-    <!--
-      Raw variant of the password, for the consumers that read the Maven property directly (the
+    <!-- Raw variant of the password, for the consumers that read the Maven property directly (the
       sql-maven-plugin and liquibase-maven-plugin below, and properties-from-pom.properties of
       distro/sql-script) instead of through a filtered XML resource, which decodes the entities
       again. It defaults to the normal property. The jobs that test an externally hosted database
-      pass the password twice: XML encoded as database.password, as is as database.password.raw.
-    -->
+      pass the password twice: XML encoded as database.password, as is as database.password.raw. -->
     <database.password.raw>${database.password}</database.password.raw>
+
   </properties>
 
   <dependencyManagement>
@@ -295,14 +292,12 @@
         <database.driver>org.mariadb.jdbc.Driver</database.driver>
         <database.datasource.class>org.mariadb.jdbc.MySQLDataSource</database.datasource.class>
         <database.tc.url>cibmariadb:10.6</database.tc.url>
-        <!--
-          The parameters are separated by ? instead of &: Testcontainers accepts both and the URL
+        <!-- The parameters are separated by ? instead of &: Testcontainers accepts both and the URL
           then needs no XML escaping. With &amp;amp; the Maven plugins above read the escaped value,
           i.e. "amp;password", and would start a second container instead of using the one of the tests.
           TC_TMPFS puts the data directory in memory: the MariaDB/MySQL tests are I/O bound, which
           makes them about 30 % faster. Note that this is the memory of the Docker host, i.e. of the
-          Docker-in-Docker sidecar in CI.
-        -->
+          Docker-in-Docker sidecar in CI. -->
         <database.tc.params>/${database.name}?user=${database.username}?password=${database.password}?TC_TMPFS=/var/lib/mysql:rw${database.tc.reuse}</database.tc.params>
         <database.url>jdbc:tc:${database.tc.url}://localhost:${database.port}${database.tc.params}</database.url>
         <database.plugin.driver>org.testcontainers.jdbc.ContainerDatabaseDriver</database.plugin.driver>
@@ -528,23 +523,19 @@
       </properties>
     </profile>
 
-    <!--
-      Externally hosted databases, combined with the `database` profile and the profile of the
+    <!-- Externally hosted databases, combined with the `database` profile and the profile of the
       database technology. Host and credentials are supplied from outside:
 
         mvn test -Pdatabase,postgresql,aurora15 -Ddatabase.host=... -Ddatabase.username=... -Ddatabase.password=...
         mvn test -Pdatabase,sqlserver,azuresql  -Ddatabase.host=... -Ddatabase.username=... -Ddatabase.password=...
 
-      Declared after the profiles they refine, so that their database.url wins.
-    -->
-    <!--
-      Aurora: the connection parameters are in settings/maven/pg_service.conf, which the environment
-      variable PGSERVICEFILE has to point to - not in the URL, where an ampersand would need XML escaping.
-    -->
+      Declared after the profiles they refine, so that their database.url wins. -->
+
     <profile>
       <!-- Amazon Aurora PostgreSQL 15 -->
       <id>aurora15</id>
       <properties>
+        <!-- service=aurora: settings/maven/pg_service.conf, passed by mvn -Dorg.postgresql.pgservicefile=<that file> -->
         <database.url>jdbc:postgresql://${database.host}:${database.port}/${database.name}?service=aurora</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the postgresql profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
@@ -555,6 +546,7 @@
       <!-- Amazon Aurora PostgreSQL 16 -->
       <id>aurora16</id>
       <properties>
+        <!-- service=aurora: settings/maven/pg_service.conf, passed by mvn -Dorg.postgresql.pgservicefile=<that file> -->
         <database.url>jdbc:postgresql://${database.host}:${database.port}/${database.name}?service=aurora</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the postgresql profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
@@ -565,6 +557,7 @@
       <!-- Amazon Aurora PostgreSQL 17 -->
       <id>aurora17</id>
       <properties>
+        <!-- service=aurora: settings/maven/pg_service.conf, passed by mvn -Dorg.postgresql.pgservicefile=<that file> -->
         <database.url>jdbc:postgresql://${database.host}:${database.port}/${database.name}?service=aurora</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the postgresql profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
@@ -575,6 +568,7 @@
       <!-- Amazon Aurora PostgreSQL 18 -->
       <id>aurora18</id>
       <properties>
+        <!-- service=aurora: settings/maven/pg_service.conf, passed by mvn -Dorg.postgresql.pgservicefile=<that file> -->
         <database.url>jdbc:postgresql://${database.host}:${database.port}/${database.name}?service=aurora</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the postgresql profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
@@ -587,22 +581,18 @@
       <properties>
         <!-- the sqlserver profile names the database camengine, this one is called like the Aurora ones -->
         <database.name>process-engine</database.name>
-        <!--
-          loginTimeout is in seconds and covers the whole login including the TLS prelogin,
-          so it is the only knob needed while the database resumes from auto-pause (default 30).
-        -->
+        <!-- loginTimeout is in seconds and covers the whole login including the TLS prelogin,
+          so it is the only knob needed while the database resumes from auto-pause (default 30). -->
         <database.url>jdbc:sqlserver://${database.host}:${database.port};databaseName=${database.name};encrypt=true;trustServerCertificate=false;loginTimeout=90</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the sqlserver profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
       </properties>
     </profile>
 
-    <!--
-      One profile per tested database version, from Oleg's feat/tc-qa-tests. They only point the
-      Testcontainers alias at another image tag; everything else comes from the database profile
-      above. Only the versions of the support matrix are listed, of which the plain database
-      profiles pin the oldest one each (see the supported environments of the documentation).
-    -->
+    <!-- One profile per tested database version. They only point the Testcontainers alias at another image tag;
+      everything else comes from the database profile above. Only the versions of the support matrix are listed, 
+      of which the plain database profiles pin the oldest one each (see the supported environments of the documentation). -->
+
     <profile>
       <id>postgresql-15</id>
       <properties>
@@ -669,10 +659,8 @@
     </profile>
 
     <profile>
-      <!--
-        Oracle 19c Enterprise Edition. Needs a login to container-registry.oracle.com, creates its
-        database on the first container start (15-30 minutes) and wants about 3 GB per container.
-      -->
+      <!-- Oracle 19c Enterprise Edition. Needs a login to container-registry.oracle.com, creates its
+        database on the first container start (15-30 minutes) and wants about 3 GB per container. -->
       <id>oracle-19</id>
       <properties>
         <database.tc.url>ciboracle19:19.3.0.0</database.tc.url>

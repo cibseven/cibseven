@@ -175,15 +175,13 @@
       </modules>
     </profile>
 
-    <!--
-      Testcontainers databases (-Ptestcontainers,<database>): one QA test consists of several Maven
+    <!-- Testcontainers databases (-Ptestcontainers,<database>): one QA test consists of several Maven
       modules, plugin executions and JVMs, which must all use the same database. They therefore share
       one reusable container. The reuse has to be enabled (environment variable
       TESTCONTAINERS_REUSE_ENABLE=true) and the container has to be removed after the test, because
       Testcontainers does not remove a reusable container itself. Labelling the containers
       (cibseven.container.label, see test-utils/testcontainers) keeps parallel runs apart and makes
-      the containers of one run findable.
-    -->
+      the containers of one run findable. -->
     <profile>
       <id>testcontainers</id>
       <properties>
@@ -211,23 +209,19 @@
                   <version>${project.version}</version>
                 </dependency>
                 <dependency>
-                  <!--
-                    Testcontainers copies its default my.cnf into /etc/mysql/conf.d of every
+                  <!-- Testcontainers copies its default my.cnf into /etc/mysql/conf.d of every
                     MySQL and MariaDB container, which tars the file, for which commons-compress
                     needs commons-lang3 3.18 or newer (ArrayFill). Declared here because the
                     plugin itself drags in commons-lang3 3.4, which would win. The other
-                    databases copy nothing and never needed it.
-                  -->
+                    databases copy nothing and never needed it. -->
                   <groupId>org.apache.commons</groupId>
                   <artifactId>commons-lang3</artifactId>
                   <version>${version.commons-lang3}</version>
                 </dependency>
               </dependencies>
             </plugin>
-            <!--
-              Testcontainers loads the JDBC driver from the plugin classloader: unlike for
-              sql-maven-plugin, the database profiles do not add the drivers to this plugin.
-            -->
+            <!-- Testcontainers loads the JDBC driver from the plugin classloader: unlike for
+              sql-maven-plugin, the database profiles do not add the drivers to this plugin. -->
             <plugin>
               <groupId>org.liquibase</groupId>
               <artifactId>liquibase-maven-plugin</artifactId>
@@ -268,13 +262,11 @@
                   <version>${version.oracle}</version>
                 </dependency>
                 <dependency>
-                  <!--
-                    Testcontainers copies its default my.cnf into /etc/mysql/conf.d of every
+                  <!-- Testcontainers copies its default my.cnf into /etc/mysql/conf.d of every
                     MySQL and MariaDB container, which tars the file, for which commons-compress
                     needs commons-lang3 3.18 or newer (ArrayFill). Declared here because the
                     plugin itself drags in commons-lang3 3.4, which would win. The other
-                    databases copy nothing and never needed it.
-                  -->
+                    databases copy nothing and never needed it. -->
                   <groupId>org.apache.commons</groupId>
                   <artifactId>commons-lang3</artifactId>
                   <version>${version.commons-lang3}</version>
