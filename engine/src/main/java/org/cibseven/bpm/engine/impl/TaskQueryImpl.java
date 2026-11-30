@@ -1866,10 +1866,9 @@ public class TaskQueryImpl extends AbstractQuery<TaskQuery, Task> implements Tas
     }
   }
 
-  // A root query checks its or() branches too, so saving a filter rejects a disallowed
-  // expression in a branch (CIB7-2968). validate() calls this for every validator, so on
-  // execution the root's validators apply to all branches as well. The root is recognised by
-  // isOrQueryActive, not by its position in queries: extend() removes the root from that list.
+  // The root query also validates its or() branches, so a filter with a disallowed expression
+  // in a branch is rejected on save (CIB7-2968). The root is the query with isOrQueryActive ==
+  // false, not the first entry in queries, because extend() removes the root from that list.
   @Override
   public void validate(Validator<AbstractQuery<?, ?>> validator) {
     super.validate(validator);
