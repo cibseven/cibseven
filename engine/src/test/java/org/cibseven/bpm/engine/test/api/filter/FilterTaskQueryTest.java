@@ -106,11 +106,13 @@ public class FilterTaskQueryTest extends PluggableProcessEngineTest {
   protected JsonTaskQueryConverter queryConverter;
   protected boolean originalEnableExpressionsInAdhocQueries;
   protected boolean originalEnableFilterExpressionWhitelist;
+  protected boolean originalEnableExpressionsInStoredQueries;
 
   @BeforeEach
   public void setUp() {
     originalEnableExpressionsInAdhocQueries = processEngineConfiguration.isEnableExpressionsInAdhocQueries();
     originalEnableFilterExpressionWhitelist = processEngineConfiguration.isEnableFilterExpressionWhitelist();
+    originalEnableExpressionsInStoredQueries = processEngineConfiguration.isEnableExpressionsInStoredQueries();
 
     filter = filterService.newTaskFilter("name")
         .setOwner("owner")
@@ -136,6 +138,8 @@ public class FilterTaskQueryTest extends PluggableProcessEngineTest {
   public void tearDown() {
     processEngineConfiguration.setEnableExpressionsInAdhocQueries(originalEnableExpressionsInAdhocQueries);
     processEngineConfiguration.setEnableFilterExpressionWhitelist(originalEnableFilterExpressionWhitelist);
+    processEngineConfiguration.setEnableExpressionsInStoredQueries(originalEnableExpressionsInStoredQueries);
+    identityService.clearAuthentication();
 
     Mocks.reset();
 
@@ -515,30 +519,220 @@ public class FilterTaskQueryTest extends PluggableProcessEngineTest {
     assertTrue(e.getMessage().contains("task query criteria"));
   }
 
+  // CIB7-2968: saving a filter checks the expressions of or() branches like top-level ones
+
   @Test
-  public void testTaskQueryByBusinessKeyExpressionInOrQuery() {
+  public void testSaveFilterRejectsBusinessKeyExpressionInOrQuery() {
     // given
     processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
-
-    String aBusinessKey = "business key";
-    Mocks.register("aBusinessKey", aBusinessKey);
-
-    createDeploymentWithBusinessKey(aBusinessKey);
 
     TaskQueryImpl query = (TaskQueryImpl) taskService.createTaskQuery()
       .or()
         .taskName("aTaskName")
-        .processInstanceBusinessKeyExpression("${ " + Mocks.getMocks().keySet().toArray()[0] + " }")
+        .processInstanceBusinessKeyExpression("${ aBusinessKey }")
       .endOr();
 
     Filter filter = filterService.newTaskFilter("aFilterName");
     filter.setQuery(query);
-    filterService.saveFilter(filter);
+
+    // when/then: rejected when the filter is saved, like a top-level expression
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("is not allowed in task query criteria"));
+    assertEquals(0, filterService.createFilterQuery().filterName("aFilterName").count());
+  }
+
+  @Test
+  public void testSaveFilterRejectsDisallowedExpressionInSecondOrBranch() {
+    // given: the first branch is fine, only the second one is not
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    TaskQuery query = taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskName")
+          .taskAssigneeExpression("${currentUser()}")
+        .endOr()
+        .or()
+          .taskName("anotherTaskName")
+          .taskAssigneeExpression("${1+1}")
+        .endOr();
+
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(query);
 
     // when/then
     BadUserRequestException e = assertThrows(BadUserRequestException.class,
-        () -> filterService.list(filter.getId()));
-    assertTrue(e.getMessage().contains("task query criteria"));
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("'${1+1}' is not allowed in task query criteria"));
+    assertEquals(0, filterService.createFilterQuery().filterName("aFilterName").count());
+  }
+
+  @Test
+  public void testSaveFilterRejectsDisallowedExpressionInOrBranchAddedLikeRest() {
+    // given: or() branch added the way the REST layer deserializes orQueries
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    TaskQueryImpl query = (TaskQueryImpl) taskService.createTaskQuery();
+    TaskQueryImpl orQuery = new TaskQueryImpl();
+    orQuery.setOrQueryActive();
+    orQuery.taskAssigneeExpression("${1+1}");
+    query.addOrQuery(orQuery);
+
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(query);
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("is not allowed in task query criteria"));
+    assertEquals(0, filterService.createFilterQuery().filterName("aFilterName").count());
+  }
+
+  @Test
+  public void testUpdateFilterRejectsDisallowedExpressionInOrBranch() {
+    // given
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(taskService.createTaskQuery());
+    filterService.saveFilter(filter);
+
+    filter.setQuery(taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskName")
+          .taskAssigneeExpression("${1+1}")
+        .endOr());
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("is not allowed in task query criteria"));
+
+    TaskQueryImpl storedQuery = filterService.getFilter(filter.getId()).getQuery();
+    assertEquals(1, storedQuery.getQueries().size());
+    assertTrue(storedQuery.getExpressions().isEmpty());
+  }
+
+  @Test
+  public void testSaveFilterRejectsAnyExpressionInOrBranchWhenStoredExpressionsDisabled() {
+    // given: even an allow-listed expression
+    processEngineConfiguration.setEnableExpressionsInStoredQueries(false);
+    TaskQuery query = taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskName")
+          .taskAssigneeExpression("${currentUser()}")
+        .endOr();
+
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(query);
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("Expressions are forbidden in stored queries"));
+    assertEquals(0, filterService.createFilterQuery().filterName("aFilterName").count());
+  }
+
+  @Test
+  public void testSaveAndExecuteFilterWithAllowListedExpressionInOrBranch() {
+    // given
+    processEngineConfiguration.setEnableExpressionsInStoredQueries(true);
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    identityService.setAuthenticatedUserId("kermit");
+    TaskQuery query = taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskNameThatDoesNotExist")
+          .taskAssigneeExpression("${currentUser()}")
+        .endOr();
+
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(query);
+
+    // when
+    filterService.saveFilter(filter);
+
+    // then
+    long expected = taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskNameThatDoesNotExist")
+          .taskAssignee("kermit")
+        .endOr()
+        .count();
+    assertTrue(expected > 0, "test data must contain a task assigned to kermit");
+    assertEquals(expected, filterService.count(filter.getId()).longValue());
+  }
+
+  @Test
+  public void testSaveFilterChecksOrBranchesOfQueryReusedAfterExtend() {
+    // given: extend() removes the root from the extending query's queries list
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    Filter baseFilter = filterService.newTaskFilter("baseFilter").setQuery(taskService.createTaskQuery());
+    filterService.saveFilter(baseFilter);
+
+    TaskQuery reusedQuery = taskService.createTaskQuery();
+    reusedQuery.or().taskName("aTaskName").endOr();
+    TaskQuery secondBranch = reusedQuery.or().taskName("anotherTaskName");
+    secondBranch.endOr();
+    filterService.list(baseFilter.getId(), reusedQuery);
+
+    secondBranch.taskAssigneeExpression("${1+1}");
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(reusedQuery);
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("is not allowed in task query criteria"));
+  }
+
+  @Test
+  public void testExtendingOrBranchExpressionIsCheckedLikeTopLevelWhenStoredExpressionsDisabled() {
+    // given: the extended query runs with the stored filter's validators, for its own criteria
+    // and, since CIB7-2968, for every or() branch as well
+    processEngineConfiguration.setEnableExpressionsInAdhocQueries(true);
+    processEngineConfiguration.setEnableExpressionsInStoredQueries(false);
+    identityService.setAuthenticatedUserId("kermit");
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(taskService.createTaskQuery());
+    filterService.saveFilter(filter);
+
+    TaskQuery topLevel = taskService.createTaskQuery().taskAssigneeExpression("${currentUser()}");
+    TaskQuery inOrBranch = taskService.createTaskQuery()
+        .or()
+          .taskName("aTaskName")
+          .taskAssigneeExpression("${currentUser()}")
+        .endOr();
+
+    // when/then
+    BadUserRequestException topLevelException = assertThrows(BadUserRequestException.class,
+        () -> filterService.list(filter.getId(), topLevel));
+    assertTrue(topLevelException.getMessage().contains("Expressions are forbidden in stored queries"));
+
+    BadUserRequestException orBranchException = assertThrows(BadUserRequestException.class,
+        () -> filterService.list(filter.getId(), inOrBranch));
+    assertTrue(orBranchException.getMessage().contains("Expressions are forbidden in stored queries"));
+  }
+
+  @Test
+  public void testExecuteAlreadyStoredFilterWithDisallowedExpressionInOrBranchFails() {
+    // given: a filter stored before CIB7-2968, i.e. without the or() branch being checked
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    FilterEntity storedFilter = (FilterEntity) filterService.newTaskFilter("aFilterName")
+        .setQuery(taskService.createTaskQuery()
+            .or()
+              .taskName("aTaskName")
+              .taskAssigneeExpression("${1+1}")
+            .endOr());
+    processEngineConfiguration.getCommandExecutorTxRequired().execute(commandContext -> {
+      commandContext.getDbEntityManager().insert(storedFilter);
+      return null;
+    });
+
+    // when/then: still rejected on execution, before the expression is evaluated
+    BadUserRequestException countException = assertThrows(BadUserRequestException.class,
+        () -> filterService.count(storedFilter.getId()));
+    assertTrue(countException.getMessage().contains("is not allowed in task query criteria"));
+    BadUserRequestException listException = assertThrows(BadUserRequestException.class,
+        () -> filterService.list(storedFilter.getId()));
+    assertTrue(listException.getMessage().contains("is not allowed in task query criteria"));
+
+    // and it cannot be saved again without removing the expression, e.g. when renamed
+    Filter loadedFilter = filterService.getFilter(storedFilter.getId());
+    loadedFilter.setName("aNewFilterName");
+    BadUserRequestException saveException = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(loadedFilter));
+    assertTrue(saveException.getMessage().contains("is not allowed in task query criteria"));
+    assertEquals("aFilterName", filterService.getFilter(storedFilter.getId()).getName());
   }
 
   @Test
