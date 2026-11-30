@@ -52,10 +52,16 @@
       "label": "Result per activity",
       "type": "String",
       "group": "output",
-      "description": "Evaluated when an activity completes; the value is added to the list, null is skipped. Needs the field above.",
+      "description": "An expression (${…}) evaluated on the activity that completed; the value is added to the list, null is skipped. Needs the field above.",
       "binding": {
         "type": "camunda:property",
         "name": "outputElement"
+      },
+      "constraints": {
+        "pattern": {
+          "value": "^(\\s*|.*[$#]\\{.*)$",
+          "message": "Enter an expression in ${…}."
+        }
       }
     }
   ]

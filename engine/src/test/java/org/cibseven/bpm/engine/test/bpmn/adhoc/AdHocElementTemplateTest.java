@@ -124,6 +124,29 @@ public class AdHocElementTemplateTest extends PluggableProcessEngineTest {
   }
 
   /**
+   * The result is an expression: text without one would be gathered as the same constant for every activity, and
+   * neither the parser nor the engine would object. The field refuses it while typing.
+   */
+  @Test
+  public void theResultFieldTakesOnlyAnExpression() throws IOException {
+    JsonObject field = propertiesByBinding(template()).get(BpmnParse.AD_HOC_OUTPUT_ELEMENT_PROPERTY);
+    assertThat(field.has("constraints")).as("the result field checks its input").isTrue();
+    Pattern pattern = Pattern.compile(
+        field.getAsJsonObject("constraints").getAsJsonObject("pattern").get("value").getAsString(),
+        Pattern.UNICODE_CHARACTER_CLASS);
+
+    List<String> accepted = Arrays.asList("", " ", "${finding}", "#{finding}",
+        "${execution.currentActivityId == 'checkLogs' ? finding : null}");
+    for (String value : accepted) {
+      assertThat(pattern.matcher(value).find()).as("'" + value + "'").isTrue();
+    }
+    List<String> refused = Arrays.asList("finding", "findings list");
+    for (String value : refused) {
+      assertThat(pattern.matcher(value).find()).as("'" + value + "'").isFalse();
+    }
+  }
+
+  /**
    * The model as the template writes it deploys and runs: entry, gathering only what the result expression
    * selects, and a completion condition that leaves the scope while another activity is still active.
    */
