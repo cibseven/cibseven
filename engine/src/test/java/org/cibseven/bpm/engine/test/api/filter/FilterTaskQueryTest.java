@@ -704,6 +704,32 @@ public class FilterTaskQueryTest extends PluggableProcessEngineTest {
   }
 
   @Test
+  public void testExtendedFilterReportsStoredQuerySwitchBeforeAllowList() {
+    // given: an expression both the stored-query switch and the allow-list reject, in a
+    // filter stored without validation; extend() copies the stored filter's validators and
+    // must keep their order, so the stored-query switch reports first (as without extending)
+    processEngineConfiguration.setEnableExpressionsInAdhocQueries(true);
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    FilterEntity storedFilter = (FilterEntity) filterService.newTaskFilter("aFilterName")
+        .setQuery(taskService.createTaskQuery()
+            .taskAssigneeExpression("${1+1}")
+            .or()
+              .taskName("aTaskName")
+              .taskOwnerExpression("${2+2}")
+            .endOr());
+    processEngineConfiguration.getCommandExecutorTxRequired().execute(commandContext -> {
+      commandContext.getDbEntityManager().insert(storedFilter);
+      return null;
+    });
+    processEngineConfiguration.setEnableExpressionsInStoredQueries(false);
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.list(storedFilter.getId(), taskService.createTaskQuery().taskName("x")));
+    assertTrue(e.getMessage().contains("Expressions are forbidden in stored queries"), e.getMessage());
+  }
+
+  @Test
   public void testExecuteAlreadyStoredFilterWithDisallowedExpressionInOrBranchFails() {
     // given: a filter stored before CIB7-2968, i.e. without the or() branch being checked
     processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
