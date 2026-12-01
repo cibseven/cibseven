@@ -16,6 +16,7 @@
  */
 package org.cibseven.bpm.engine.impl.scripting.engine;
 
+import static org.cibseven.bpm.engine.impl.scripting.engine.ScriptingEngines.GRAAL_JS_NASHORN_COMPAT_ECMASCRIPT_VERSION;
 import static org.cibseven.bpm.engine.impl.scripting.engine.ScriptingEngines.GRAAL_JS_SCRIPT_ENGINE_NAME;
 import static org.cibseven.bpm.engine.impl.scripting.engine.ScriptingEngines.GROOVY_SCRIPTING_LANGUAGE;
 import static org.cibseven.bpm.engine.impl.util.ReflectUtil.CAMUNDA_NAMESPACE;
@@ -48,6 +49,8 @@ public class CamundaScriptEngineManager extends ScriptEngineManager {
   private static final String JS_LOAD_OPTION = "js.load";
   private static final String JS_PRINT_OPTION = "js.print";
   private static final String JS_GLOBAL_ARGUMENTS_OPTION = "js.global-arguments";
+  private static final String JS_NASHORN_COMPAT_OPTION = "js.nashorn-compat";
+  private static final String JS_ECMASCRIPT_VERSION_OPTION = "js.ecmascript-version";
   
   protected final Map<String, Runnable> engineNameToInitLogicMappings = Map.of(
       GRAAL_JS_SCRIPT_ENGINE_NAME, this::disableGraalVMInterpreterOnlyModeWarnings
@@ -192,29 +195,58 @@ public class CamundaScriptEngineManager extends ScriptEngineManager {
       builder = optionMethod.invoke(builder, JS_GLOBAL_ARGUMENTS_OPTION, "true");
       builder = optionMethod.invoke(builder, JS_SCRIPT_ENGINE_GLOBAL_SCOPE_IMPORT_OPTION, "true");
 
+      boolean narrowNumbers = config.isConfigureScriptEngineHostAccess()
+          && GraalJsNumberNarrowing.isNarrowing(config.getJavaScriptNumberNarrowing());
       if (config.isConfigureScriptEngineHostAccess()) {
-        // make sure Graal JS can provide access to the host and can lookup classes
-        var allField = hostAccessClass.getField("ALL");
-        var hostAccessAll = allField.get(null);
+        // make sure Graal JS can provide access to the host and can lookup classes,
+        // with the number types of javaScriptNumberNarrowing
+        var hostAccess = narrowNumbers
+            ? GraalJsNumberNarrowing.getHostAccess(this, graalJSEngineClass,
+                config.isEnableScriptEngineNashornCompatibility())
+            : hostAccessClass.getField("ALL").get(null);
         var allowHostAccess = builderClass.getMethod("allowHostAccess", hostAccessClass);
-        builder = allowHostAccess.invoke(builder, hostAccessAll);
+        builder = allowHostAccess.invoke(builder, hostAccess);
         var allowHostClassLookup = builderClass.getMethod("allowHostClassLookup", Predicate.class);
         builder = allowHostClassLookup.invoke(builder, (Predicate<String>) className -> true);
       }
       if (config.isEnableScriptEngineLoadExternalResources()) {
         // make sure Graal JS can load external scripts
-        var allowIO = builderClass.getMethod("allowIO", boolean.class);
-        builder = allowIO.invoke(builder, true);
+        try {
+          Class<?> ioAccessClass = Class.forName("org.graalvm.polyglot.io.IOAccess");
+          var allowIO = builderClass.getMethod("allowIO", ioAccessClass);
+          var ioAccessAll = ioAccessClass.getField("ALL").get(null);
+          builder = allowIO.invoke(builder, ioAccessAll);
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+          var allowIO = builderClass.getMethod("allowIO", boolean.class);
+          builder = allowIO.invoke(builder, true);
+        }
       }
       if (config.isEnableScriptEngineNashornCompatibility()) {
         // enable Nashorn compatibility mode
+        builder = optionMethod.invoke(builder, JS_NASHORN_COMPAT_OPTION, "true");
+        builder = optionMethod.invoke(builder, JS_ECMASCRIPT_VERSION_OPTION, GRAAL_JS_NASHORN_COMPAT_ECMASCRIPT_VERSION);
         var allowAllAccess = builderClass.getMethod("allowAllAccess", boolean.class);
         builder = allowAllAccess.invoke(builder, true);
+        if (narrowNumbers) {
+          // what the attribute polyglot.js.nashorn-compat sets too, which DefaultScriptEngineResolver does not set on
+          // a script engine with its own host access
+          try {
+            var useSystemExit = builderClass.getMethod("useSystemExit", boolean.class);
+            builder = useSystemExit.invoke(builder, true);
+          } catch (NoSuchMethodException e) {
+            // GraalJS 21.3 does not have it, and its Nashorn compatibility mode does not set it either
+          }
+        }
       }
 
       // GraalJSScriptEngine.create(null, builder)
       var createMethod = graalJSEngineClass.getMethod("create", engineClass, builderClass);
-      return (ScriptEngine) createMethod.invoke(null, null, builder);
+      ScriptEngine scriptEngine = (ScriptEngine) createMethod.invoke(null, null, builder);
+      if (narrowNumbers) {
+        // DefaultScriptEngineResolver must not replace this host access with HostAccess.ALL
+        GraalJsNumberNarrowing.markOwnHostAccess(scriptEngine);
+      }
+      return scriptEngine;
 
     } catch (Exception e) {
       System.err.println("Failed to create GraalJS script engine with CibSevenClassLoader: " + e.getMessage());

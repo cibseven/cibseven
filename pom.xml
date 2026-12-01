@@ -11,7 +11,7 @@
 
   <groupId>org.cibseven.bpm</groupId>
   <artifactId>cibseven-root</artifactId>
-  <version>3.0.0-SNAPSHOT</version>
+  <version>3.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>CIB seven - Root Pom</name>
   <inceptionYear>2024</inceptionYear>
@@ -32,14 +32,28 @@
     <version.mybatis>3.5.15</version.mybatis>
     <version.joda-time>2.12.5</version.joda-time>
     <version.uuid-generator>4.3.0</version.uuid-generator>
-    <version.feel-scala>1.19.3</version.feel-scala>
+    <!-- json-path 3.0.0 is the first release with the Jackson 3 providers Spin JSON uses
+         (Jackson3JsonProvider); json-smart and accessors-smart are runtime dependencies of json-path -->
+    <version.json-path>3.0.0</version.json-path>
+    <version.json-smart>2.6.0</version.json-smart>
+    <version.accessors-smart>2.6.0</version.accessors-smart>
+    <version.feel-scala>1.19.6</version.feel-scala>
     <version.license-maven-plugin>2.4.0</version.license-maven-plugin>
     <!-- Version for cibseven-webclient-web -->
     <cibseven-webapp.version>${project.version}</cibseven-webapp.version>
+    <!-- Version for cibseven-mcp-restapi -->
+    <cibseven-mcp-restapi.version>0.0.6</cibseven-mcp-restapi.version>
+    <!-- swagger-core-jakarta (and -models, -annotations) of springdoc in cibseven-webclient (springdoc 3.1.0).
+         Run ships it in internal/webapps/ (webclient) and in configuration/userlib-ai/ (MCP REST API, and the
+         annotations for Spring AI); both folders must have the same version, because userlib-ai/ comes first
+         on the loader path. Update it together with springdoc in the webclient. -->
+    <version.swagger-core-jakarta>2.2.52</version.swagger-core-jakarta>
     <version.junit5>5.13.4</version.junit5>
     <!-- The Spring Framework 7 / Spring Boot 4 trees run on JUnit 6; spring-test 7 is
          compiled against it and calls ExtensionContext.Store.computeIfAbsent, absent from JUnit 5. -->
     <version.junit6>6.0.3</version.junit6>
+    <!-- last open source release of the legacy webapps, used only by the tests (see webapps/README.md) -->
+    <version.legacy-webapps>2.2.0</version.legacy-webapps>
   </properties>
 
   <build>
@@ -129,7 +143,6 @@
         <module>engine-plugins</module>
 
         <module>distro/license-book</module>
-        <module>distro/jboss</module>
         <module>distro/tomcat</module>
         <module>distro/sql-script</module>
         <module>distro/run</module>
@@ -283,8 +296,6 @@
         <module>freemarker-template-engine</module>
 
         <module>javaee/ejb-client</module>
-
-        <module>webapps</module>
 
         <module>engine-plugins</module>
 

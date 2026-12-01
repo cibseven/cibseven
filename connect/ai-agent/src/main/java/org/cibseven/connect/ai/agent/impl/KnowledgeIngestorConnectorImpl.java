@@ -33,10 +33,12 @@ import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.pgvector.PgVectorEmbeddingStore;
 
+import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.KnowledgeIngestorConnector;
 import org.cibseven.connect.ai.agent.KnowledgeIngestorRequest;
 import org.cibseven.connect.ai.agent.KnowledgeIngestorResponse;
 import org.cibseven.connect.impl.AbstractConnector;
+import org.cibseven.connect.impl.ConnectorEndpointPolicy;
 
 /**
  * Core implementation of the knowledge ingestor connector.
@@ -68,6 +70,10 @@ public class KnowledgeIngestorConnectorImpl
 
   @Override
   public KnowledgeIngestorResponse execute(KnowledgeIngestorRequest request) {
+    ConnectorEndpointPolicy policy = ConnectorEndpointPolicy.forConnector(getId());
+    AgentConnectorImpl.checkPgEndpoint(policy, request.getPgHost(), request.getPgPort());
+    AgentConnectorImpl.checkEmbeddingEndpoint(policy, request.getEmbeddingModelName());
+
     Document document = buildDocument(request);
     LOG.debug("Ingesting document: contentLength={} chars, source={}, chunkSize={}, chunkOverlap={}, dimension={}",
         document.text().length(), request.getSource(),
@@ -114,18 +120,18 @@ public class KnowledgeIngestorConnectorImpl
 
   /**
    * Factory method — override in tests to inject a stubbed embedding model.
-   * Uses {@code OpenAiEmbeddingModel} when {@code embeddingModelName} is set,
-   * otherwise falls back to the local {@code AllMiniLmL6V2EmbeddingModel}.
+   * Uses {@code OpenAiEmbeddingModel} at {@link AgentConnectorConstants#DEFAULT_BASE_URL} when
+   * {@code embeddingModelName} is set, otherwise falls back to the local
+   * {@code AllMiniLmL6V2EmbeddingModel}. {@code OPENAI_API_KEY} is only used if
+   * {@code OPENAI_BASE_URL} is that endpoint too.
    */
   protected EmbeddingModel createEmbeddingModel(KnowledgeIngestorRequest request) {
     String modelName = request.getEmbeddingModelName();
     if (modelName != null && !modelName.isEmpty()) {
-      String apiKey = request.getApiKey();
-      if (apiKey == null || apiKey.isEmpty()) {
-        apiKey = System.getenv("OPENAI_API_KEY");
-      }
       return OpenAiEmbeddingModel.builder()
-          .apiKey(apiKey)
+          // same URL as checkEmbeddingEndpoint
+          .baseUrl(AgentConnectorConstants.DEFAULT_BASE_URL)
+          .apiKey(AgentConnectorImpl.resolveEmbeddingApiKey(request.getApiKey()))
           .modelName(modelName)
           .build();
     }

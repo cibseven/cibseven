@@ -269,11 +269,12 @@ public class AdHocElementTemplateTest {
       Pattern.CASE_INSENSITIVE);
 
   /**
-   * A key read from a process variable is stored in the runtime tables and, with history on, in
-   * the history, where Cockpit and the REST API show it after the process has ended; a key
-   * written into a field is stored in the deployed model. So no text of this module's templates
-   * may suggest either (see {@link #CREDENTIAL}). The connector takes the server's key when the
-   * field is empty. Every template in the folder is read, so a new one is checked as well.
+   * A key read from a process variable is stored in the runtime tables and, at history level audit
+   * or full, in the history tables, where Cockpit and the REST API show it after the process has
+   * ended; a key written into a field is stored in the BPMN XML of the deployment. So no text of
+   * this module's templates may suggest either (see {@link #CREDENTIAL}). The connector takes the
+   * server's key when the field is empty. Every template in the folder is read, so a new one is
+   * checked as well.
    */
   @Test
   public void noTemplateSuggestsAKeyInAProcessVariableOrInTheModel() throws IOException {
@@ -308,8 +309,10 @@ public class AdHocElementTemplateTest {
 
   /**
    * The guidance itself is kept, not only the absence of bad examples: every API key field names
-   * the server's {@code OPENAI_API_KEY}, warns against a process variable and against the model,
-   * and has no placeholder to copy; every field for headers warns against the model.
+   * the server's {@code OPENAI_API_KEY}, warns against a process variable and against the BPMN
+   * XML, and has no placeholder to copy; every field for headers says where a token is stored
+   * (the BPMN XML, or with the process variable) and that there is no server-side place yet,
+   * without forbidding the field: the connector reads these headers only from there.
    */
   @Test
   public void everyCredentialFieldSaysWhereTheKeyGoesAndWhereNot() throws IOException {
@@ -329,7 +332,7 @@ public class AdHocElementTemplateTest {
         if (AgentConnector.PARAM_NAME_API_KEY.equals(name)) {
           apiKeyFields++;
           for (String needed : new String[] { "OPENAI_API_KEY", "process variable",
-              "history", "deployed model" }) {
+              "history", "BPMN XML" }) {
             if (!description.contains(needed)) {
               missing.add(where + ": no '" + needed + "'");
             }
@@ -339,8 +342,16 @@ public class AdHocElementTemplateTest {
           }
         } else if (AgentConnector.PARAM_NAME_CUSTOM_HEADERS.equals(name)
             || AgentConnector.PARAM_NAME_MCP_SERVERS.equals(name)) {
-          if (!description.contains("deployed model")) {
-            missing.add(where + ": no 'deployed model'");
+          for (String needed : new String[] { "BPMN XML", "stored with the variable",
+              "no server-side place" }) {
+            if (!description.contains(needed)) {
+              missing.add(where + ": no '" + needed + "'");
+            }
+          }
+          for (String forbidding : new String[] { "Do not write", "Not for" }) {
+            if (description.contains(forbidding)) {
+              missing.add(where + ": '" + forbidding + "'");
+            }
           }
         }
       }
@@ -411,6 +422,33 @@ public class AdHocElementTemplateTest {
       }
     }
     assertThat(unknown).as("quoted names that are no choice of their dropdown").isEmpty();
+  }
+
+  /**
+   * An activity whose Model field is empty runs on the server's default model, so the field
+   * stays empty and shows that default, in its placeholder and its text, in both templates: what
+   * the modeller sees in an empty field is what runs. The ad hoc template's text also names the
+   * minimum for agentic work. A preset value would hide the
+   * server's default from every new activity.
+   */
+  @Test
+  public void anEmptyModelFieldShowsTheServersDefaultAndTheMinimumForAgenticWork()
+      throws IOException {
+    String binding = "camunda:inputParameter:" + AgentConnector.PARAM_NAME_MODEL;
+    String fallback = AgentConnectorConstants.DEFAULT_MODEL;
+    for (String resource : new String[] { STANDARD, AD_HOC }) {
+      JsonNode model = fields(read(resource).get("scopes").get(0).get("properties")).get(binding);
+      assertThat(model.has("value")).as(resource + ": no preset model").isFalse();
+      assertThat(text(model, "placeholder")).as(resource + ": the placeholder").isEqualTo(fallback);
+      assertThat(text(model, "description")).as(resource + ": the text")
+          .contains("Empty: the server's default model, " + fallback)
+          .contains("the default can be configured")
+          .contains("openai/" + fallback);
+    }
+    JsonNode adHoc = fields(read(AD_HOC).get("scopes").get(0).get("properties")).get(binding);
+    assertThat(text(adHoc, "description"))
+        .contains("built for agentic tool calling")
+        .contains(fallback + " or stronger");
   }
 
   /** Same label, type and binding as the service task's field; defaults and texts may differ. */

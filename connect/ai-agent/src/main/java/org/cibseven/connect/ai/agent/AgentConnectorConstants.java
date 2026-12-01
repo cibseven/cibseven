@@ -36,8 +36,11 @@ public final class AgentConnectorConstants {
    * </ul>
    *
    * <p>Resolution order is implemented by {@link #resolveDefaultModel()}.
+   *
+   * <p>The smallest OpenAI model that runs an agentic ad hoc scope reliably: a weaker one
+   * starts a tool that waits for a person a second time and passes made-up arguments.
    */
-  public static final String DEFAULT_MODEL = "gpt-5.4-nano";
+  public static final String DEFAULT_MODEL = "gpt-6-luna";
 
   /**
    * JVM system property that overrides {@link #DEFAULT_MODEL} for the deployment.
@@ -81,6 +84,9 @@ public final class AgentConnectorConstants {
    * Set to e.g. {@code https://openrouter.ai/api/v1} to route requests through OpenRouter.
    */
   public static final String ENV_BASE_URL = "OPENAI_BASE_URL";
+
+  /** Environment variable with the fallback API key; sent only to the {@link #ENV_BASE_URL} endpoint. */
+  public static final String ENV_API_KEY = "OPENAI_API_KEY";
 
   // ── RAG / pgvector defaults ────────────────────────────────────────────────
 

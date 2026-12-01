@@ -20,6 +20,10 @@ import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import javax.script.AbstractScriptEngine;
 import javax.script.Bindings;
@@ -31,11 +35,21 @@ import javax.script.ScriptException;
 import javax.script.SimpleBindings;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
+import org.cibseven.bpm.engine.delegate.VariableScope;
+import org.cibseven.bpm.engine.impl.ProcessEngineLogger;
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.el.ExpressionFactoryResolver;
+import org.cibseven.bpm.engine.impl.el.ExpressionManager;
+import org.cibseven.bpm.engine.impl.el.JuelExpressionManager;
+import org.cibseven.bpm.engine.impl.el.ProcessEngineElContext;
+import org.cibseven.bpm.engine.impl.scripting.ScriptLogger;
+import org.cibseven.bpm.impl.juel.ExpressionAccessPolicy;
+import org.cibseven.bpm.impl.juel.JuelBeanELResolver;
+import org.cibseven.bpm.impl.juel.RestrictedELResolver;
 import org.cibseven.bpm.impl.juel.SimpleResolver;
 
 import jakarta.el.ArrayELResolver;
-import jakarta.el.BeanELResolver;
 import jakarta.el.CompositeELResolver;
 import jakarta.el.ELException;
 import jakarta.el.ELResolver;
@@ -59,6 +73,12 @@ import org.cibseven.bpm.engine.impl.util.ReflectUtil;
  * @author Frederik Heremans
  */
 public class JuelScriptEngine extends AbstractScriptEngine {
+
+  private static final ScriptLogger LOG = ProcessEngineLogger.SCRIPT_LOGGER;
+
+  // warn once per expression manager
+  private static final Map<ExpressionManager, Boolean> WARNED_EXPRESSION_MANAGERS =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   private ScriptEngineFactory scriptEngineFactory;
   private ExpressionFactory expressionFactory;
@@ -105,14 +125,62 @@ public class JuelScriptEngine extends AbstractScriptEngine {
     }
   }
 
-  private ELResolver createElResolver() {
+  /** Like attribute expressions, plus the variable scope key (e.g. {@code connector}). */
+  private ELResolver createEngineElResolver(ELResolver expressionManagerResolver) {
+    CompositeELResolver compositeResolver = new CompositeELResolver();
+    compositeResolver.add(new ResourceBundleELResolver());
+    compositeResolver.add(expressionManagerResolver);
+    compositeResolver.add(new VariableScopeKeyElResolver());
+    return compositeResolver;
+  }
+
+  private ELResolver createDefaultElResolver() {
     CompositeELResolver compositeResolver = new CompositeELResolver();
     compositeResolver.add(new ArrayELResolver());
     compositeResolver.add(new ListELResolver());
     compositeResolver.add(new MapELResolver());
     compositeResolver.add(new ResourceBundleELResolver());
-    compositeResolver.add(new BeanELResolver());
+    compositeResolver.add(new JuelBeanELResolver());
     return new SimpleResolver(compositeResolver);
+  }
+
+  private ELResolver getExpressionManagerResolver() {
+    ProcessEngineConfigurationImpl configuration = Context.getProcessEngineConfiguration();
+    if (configuration == null) {
+      // no command context
+      return null;
+    }
+    ExpressionManager expressionManager = configuration.getExpressionManager();
+    if (expressionManager instanceof JuelExpressionManager) {
+      JuelExpressionManager juelExpressionManager = (JuelExpressionManager) expressionManager;
+      if (!juelExpressionManager.isAppliedToJuelScripts()) {
+        return null;
+      }
+      // restricted again in createElContext; keep a restriction the customer added
+      ELResolver chain = juelExpressionManager.getElResolver();
+      if (chain instanceof RestrictedELResolver
+          && ((RestrictedELResolver) chain).getPolicy() == juelExpressionManager.getExpressionAccessPolicy()) {
+        return ((RestrictedELResolver) chain).getDelegate();
+      }
+      return chain;
+    }
+    if (expressionManager != null && WARNED_EXPRESSION_MANAGERS.putIfAbsent(expressionManager, Boolean.TRUE) == null) {
+      LOG.warnJuelScriptWithoutExpressionManagerResolver(expressionManager.getClass().getName());
+    }
+    return null;
+  }
+
+  // the same policy as the engine's expressions, fixed when the engine was built
+  private static ExpressionAccessPolicy getExpressionAccessPolicy() {
+    ProcessEngineConfigurationImpl configuration = Context.getProcessEngineConfiguration();
+    if (configuration == null) {
+      return ExpressionAccessPolicy.DEFAULT;
+    }
+    ExpressionManager expressionManager = configuration.getExpressionManager();
+    if (expressionManager instanceof JuelExpressionManager) {
+      return ((JuelExpressionManager) expressionManager).getExpressionAccessPolicy();
+    }
+    return configuration.getExpressionAccessPolicy();
   }
 
   private String readFully(Reader reader) throws ScriptException {
@@ -146,40 +214,65 @@ public class JuelScriptEngine extends AbstractScriptEngine {
 
     scriptCtx.setAttribute("context", scriptCtx, ScriptContext.ENGINE_SCOPE);
 
-    // Built-in function are added to ScriptCtx
-    scriptCtx.setAttribute("out:print", getPrintMethod(), ScriptContext.ENGINE_SCOPE);
+    // the deny list applies to every script, with or without the expression manager's chain
+    final ExpressionAccessPolicy accessPolicy = getExpressionAccessPolicy();
+
+    // Built-in functions are added to ScriptCtx; a blocked one stays out of it, since a script could
+    // invoke it via 'context', and only the function mapper knows it, to reject it by name.
+    Map<String, Method> blockedFunctions = new HashMap<>();
+    addFunction(scriptCtx, accessPolicy, blockedFunctions, "out", "print", getPrintMethod());
 
     SecurityManager securityManager = System.getSecurityManager();
     if (securityManager == null) {
-      scriptCtx.setAttribute("lang:import", getImportMethod(), ScriptContext.ENGINE_SCOPE);
+      addFunction(scriptCtx, accessPolicy, blockedFunctions, "lang", "import", getImportMethod());
     }
 
-    ELContext elContext = new ELContext() {
-
-      ELResolver resolver = createElResolver();
-      VariableMapper varMapper = new ScriptContextVariableMapper(scriptCtx);
-      FunctionMapper funcMapper = new ScriptContextFunctionMapper(scriptCtx);
-
-      @Override
-      public ELResolver getELResolver() {
-        return resolver;
+    ELResolver expressionManagerResolver = getExpressionManagerResolver();
+    Bindings engineBindings = scriptCtx.getBindings(ScriptContext.ENGINE_SCOPE);
+    // in the engine, resolve names through the expression manager's chain
+    final boolean useExpressionManager = expressionManagerResolver != null && engineBindings instanceof ScriptBindings;
+    if (expressionManagerResolver != null && !useExpressionManager) {
+      ExpressionManager expressionManager = Context.getProcessEngineConfiguration().getExpressionManager();
+      if (WARNED_EXPRESSION_MANAGERS.putIfAbsent(expressionManager, Boolean.TRUE) == null) {
+        LOG.warnJuelScriptWithoutScriptBindings(expressionManager.getClass().getName());
       }
+    }
+    final ELResolver elResolver = accessPolicy.restrict(useExpressionManager
+        ? createEngineElResolver(expressionManagerResolver)
+        : createDefaultElResolver());
+
+    // ProcessEngineElContext converts with the factory put into the context, i.e. with JUEL, on
+    // every EL API, not with the server's EL implementation (CIB7-2609)
+    ELContext elContext = new ProcessEngineElContext(
+        accessPolicy.restrict(new ScriptContextFunctionMapper(scriptCtx, blockedFunctions)), elResolver) {
+
+      final VariableMapper varMapper = new ScriptContextVariableMapper(scriptCtx, !useExpressionManager);
 
       @Override
       public VariableMapper getVariableMapper() {
         return varMapper;
       }
-
-      @Override
-      public FunctionMapper getFunctionMapper() {
-        return funcMapper;
-      }
     };
-    // convert with JUEL instead of the global jakarta.el.ELManager (CIB7-2609)
     elContext.putContext(ExpressionFactory.class, expressionFactory);
+    if (useExpressionManager) {
+      VariableScope variableScope = ((ScriptBindings) engineBindings).getVariableScope();
+      if (variableScope != null) {
+        elContext.putContext(VariableScope.class, variableScope);
+      }
+    }
     // Store the elcontext in the scriptContext to be able to reuse
     scriptCtx.setAttribute("elcontext", elContext, ScriptContext.ENGINE_SCOPE);
     return elContext;
+  }
+
+  private static void addFunction(ScriptContext scriptCtx, ExpressionAccessPolicy accessPolicy,
+      Map<String, Method> blockedFunctions, String prefix, String localName, Method method) {
+    String name = prefix + ":" + localName;
+    if (accessPolicy.blocksFunction(prefix, localName, method)) {
+      blockedFunctions.put(name, method);
+    } else {
+      scriptCtx.setAttribute(name, method, ScriptContext.ENGINE_SCOPE);
+    }
   }
 
   private static Method getPrintMethod() {
@@ -213,10 +306,12 @@ public class JuelScriptEngine extends AbstractScriptEngine {
     } else {
       throw new ELException("Class or class name is missing");
     }
+    // a blocked function is not imported: a script could invoke it via 'context'
+    ExpressionAccessPolicy accessPolicy = getExpressionAccessPolicy();
     Method[] methods = clazz.getMethods();
     for (Method m : methods) {
       int mod = m.getModifiers();
-      if (Modifier.isStatic(mod) && Modifier.isPublic(mod)) {
+      if (Modifier.isStatic(mod) && Modifier.isPublic(mod) && !accessPolicy.blocksFunction(namespace, m.getName(), m)) {
         String name = namespace + ":" + m.getName();
         ctx.setAttribute(name, m, ScriptContext.ENGINE_SCOPE);
       }
@@ -255,13 +350,19 @@ public class JuelScriptEngine extends AbstractScriptEngine {
   private class ScriptContextVariableMapper extends VariableMapper {
 
     private ScriptContext scriptContext;
+    private boolean bindVariables;
 
-    ScriptContextVariableMapper(ScriptContext scriptCtx) {
+    ScriptContextVariableMapper(ScriptContext scriptCtx, boolean bindVariables) {
       this.scriptContext = scriptCtx;
+      this.bindVariables = bindVariables;
     }
 
     @Override
     public ValueExpression resolveVariable(String variableName) {
+      if (!bindVariables) {
+        // resolved by the EL resolver
+        return null;
+      }
       int scope = scriptContext.getAttributesScope(variableName);
       if (scope != -1) {
         Object value = scriptContext.getAttribute(variableName, scope);
@@ -284,6 +385,42 @@ public class JuelScriptEngine extends AbstractScriptEngine {
     }
   }
 
+  /** Resolves the variable scope key, e.g. {@code connector}. */
+  private static class VariableScopeKeyElResolver extends ELResolver {
+
+    @Override
+    public Object getValue(ELContext context, Object base, Object property) {
+      if (base == null && property instanceof String) {
+        VariableScope variableScope = (VariableScope) context.getContext(VariableScope.class);
+        if (variableScope != null && property.equals(variableScope.getVariableScopeKey())) {
+          context.setPropertyResolved(true);
+          return variableScope;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public Class<?> getType(ELContext context, Object base, Object property) {
+      return null;
+    }
+
+    @Override
+    public void setValue(ELContext context, Object base, Object property, Object value) {
+    }
+
+    @Override
+    public boolean isReadOnly(ELContext context, Object base, Object property) {
+      return true;
+    }
+
+
+    @Override
+    public Class<?> getCommonPropertyType(ELContext context, Object base) {
+      return base == null ? String.class : null;
+    }
+  }
+
   /**
    * FunctionMapper that uses the ScriptContext to resolve functions in EL.
    *
@@ -292,9 +429,12 @@ public class JuelScriptEngine extends AbstractScriptEngine {
   private class ScriptContextFunctionMapper extends FunctionMapper {
 
     private ScriptContext scriptContext;
+    // blocked built-in functions, resolved only to be rejected by name
+    private final Map<String, Method> blockedFunctions;
 
-    ScriptContextFunctionMapper(ScriptContext ctx) {
+    ScriptContextFunctionMapper(ScriptContext ctx, Map<String, Method> blockedFunctions) {
       this.scriptContext = ctx;
+      this.blockedFunctions = blockedFunctions;
     }
 
     private String getFullFunctionName(String prefix, String localName) {
@@ -310,7 +450,7 @@ public class JuelScriptEngine extends AbstractScriptEngine {
         Object attributeValue = scriptContext.getAttribute(functionName);
         return (attributeValue instanceof Method) ? (Method) attributeValue : null;
       } else {
-        return null;
+        return blockedFunctions.get(functionName);
       }
     }
   }

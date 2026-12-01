@@ -5,7 +5,7 @@
     <groupId>org.cibseven.bpm</groupId>
     <artifactId>cibseven-database-settings</artifactId>
     <relativePath>../database</relativePath>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>3.1.0-SNAPSHOT</version>
   </parent>
 
   <groupId>org.cibseven.bpm.springboot.project</groupId>
@@ -57,6 +57,25 @@
         <version>${version.jackson3}</version>
         <scope>import</scope>
         <type>pom</type>
+      </dependency>
+
+      <!-- json-path of the Spin JSON data format: Spring Boot 4.1 manages json-path 2.10.0, which has
+           no Jackson 3 provider (Jackson3JsonProvider, json-path 3.0.0 or later). Declared before the
+           spring-boot-dependencies import, so this version wins. -->
+      <dependency>
+        <groupId>com.jayway.jsonpath</groupId>
+        <artifactId>json-path</artifactId>
+        <version>${version.json-path}</version>
+      </dependency>
+      <dependency>
+        <groupId>net.minidev</groupId>
+        <artifactId>json-smart</artifactId>
+        <version>${version.json-smart}</version>
+      </dependency>
+      <dependency>
+        <groupId>net.minidev</groupId>
+        <artifactId>accessors-smart</artifactId>
+        <version>${version.accessors-smart}</version>
       </dependency>
 
       <dependency>
@@ -130,6 +149,9 @@
         <module>starter-client/spring-boot</module>
         <module>starter-webapp-core</module>
         <module>starter-webapp</module>
+        <!-- legacy webapps, only for the tests that still drive the engine through them; never published -->
+        <module>starter-webapp-legacy</module>
+        <module>starter-security-legacy</module>
         <module>starter-qa</module>
       </modules>
     </profile>
@@ -144,6 +166,8 @@
         <module>starter-security</module>
         <module>starter-client/spring-boot</module>
         <module>starter-webapp-core</module>
+        <module>starter-webapp-legacy</module>
+        <module>starter-security-legacy</module>
       </modules>
       <build>
         <plugins>

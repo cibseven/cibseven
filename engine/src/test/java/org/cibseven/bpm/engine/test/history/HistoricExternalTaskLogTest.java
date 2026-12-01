@@ -25,16 +25,27 @@ import static org.cibseven.bpm.engine.test.api.runtime.migration.models.builder.
 import static org.cibseven.bpm.engine.test.api.runtime.migration.models.builder.DefaultExternalTaskModelBuilder.createDefaultExternalTaskModel;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.cibseven.bpm.engine.ExternalTaskService;
 import org.cibseven.bpm.engine.HistoryService;
 import org.cibseven.bpm.engine.ProcessEngineConfiguration;
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.RuntimeService;
+import org.cibseven.bpm.engine.delegate.DelegateExecution;
+import org.cibseven.bpm.engine.delegate.JavaDelegate;
 import org.cibseven.bpm.engine.externaltask.ExternalTask;
+import org.cibseven.bpm.engine.externaltask.LockedExternalTask;
+import org.cibseven.bpm.engine.history.HistoricActivityInstance;
 import org.cibseven.bpm.engine.history.HistoricExternalTaskLog;
+import org.cibseven.bpm.engine.history.HistoricProcessInstance;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExternalTaskEntity;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
 import org.cibseven.bpm.engine.repository.ProcessDefinition;
@@ -44,6 +55,7 @@ import org.cibseven.bpm.engine.test.RequiredHistoryLevel;
 import org.cibseven.bpm.engine.test.api.authorization.util.AuthorizationTestRule;
 import org.cibseven.bpm.engine.test.util.ProcessEngineTestRule;
 import org.cibseven.bpm.engine.test.util.ProvidedProcessEngineRule;
+import org.cibseven.bpm.model.bpmn.Bpmn;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Order;
@@ -84,6 +96,7 @@ public class HistoricExternalTaskLogTest {
     for (ExternalTask externalTask : list) {
       externalTaskService.unlock(externalTask.getId());
     }
+    ClockUtil.reset();
   }
 
   @Test
@@ -495,10 +508,170 @@ public class HistoricExternalTaskLogTest {
   }
 
   /**
-   * Only valid if the event is fired in ExternalTaskEntity#lock(),
-   * which is also used by ExternalTaskService#lock(...).
-   * Remove this test if the event is fired in FetchExternalTasksCmd only.
+   * fetchAndLock nested in a delegate runs in the command context of the enclosing process.
+   * Writing the locks early must not flush the pending history of that process: its end
+   * times would then never be written.
    */
+  @Test
+  public void testFetchInDelegateKeepsHistoryOfEnclosingProcess() {
+
+    // given an external task to fetch
+    ExternalTask task = startExternalTaskProcess();
+
+    // and a process whose service task fetches it
+    BpmnModelInstance fetchingProcess = Bpmn.createExecutableProcess("fetchingProcess")
+        .startEvent()
+        .serviceTask("fetchingTask")
+          .camundaClass(FetchAndLockDelegate.class.getName())
+        .endEvent()
+        .done();
+    testRule.deploy(fetchingProcess);
+
+    // when
+    String processInstanceId = runtimeService.startProcessInstanceByKey("fetchingProcess").getId();
+
+    // then the task is fetched
+    HistoricExternalTaskLog log = historyService.createHistoricExternalTaskLogQuery()
+        .fetchedLog()
+        .singleResult();
+    assertNotNull(log);
+    assertEquals(task.getId(), log.getExternalTaskId());
+    assertEquals(WORKER_ID, log.getWorkerId());
+
+    // and the history of the enclosing process is complete
+    HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
+        .processInstanceId(processInstanceId)
+        .singleResult();
+    assertNotNull(historicProcessInstance.getEndTime());
+
+    HistoricActivityInstance fetchingTask = historyService.createHistoricActivityInstanceQuery()
+        .processInstanceId(processInstanceId)
+        .activityId("fetchingTask")
+        .singleResult();
+    assertNotNull(fetchingTask.getEndTime());
+  }
+
+  /**
+   * A failure with error details reported in the same command before the fetch: the error
+   * details are a new byte array that the task references. Writing the lock early must
+   * insert it first, otherwise the UPDATE of the task violates the foreign key, which is
+   * handled like a lost lock, and the failure is lost.
+   */
+  @Test
+  public void testFailureAndFetchInSameCommandKeepsFailure() {
+
+    // given a fetched task whose lock expired
+    ExternalTask task = startExternalTaskProcess();
+    fetchExternalTasks();
+    ClockUtil.setCurrentTime(new Date(ClockUtil.getCurrentTime().getTime() + LOCK_DURATION + 1000L));
+
+    // when the worker reports a failure and fetches the task again in one command
+    List<LockedExternalTask> fetched = engineRule.getProcessEngineConfiguration()
+        .getCommandExecutorTxRequired()
+        .execute(commandContext -> {
+          externalTaskService.handleFailure(task.getId(), WORKER_ID, ERROR_MESSAGE, ERROR_DETAILS, 1, 0L);
+          return externalTaskService.fetchAndLock(1, WORKER_ID)
+              .topic(DEFAULT_TOPIC, LOCK_DURATION)
+              .execute();
+        });
+
+    // then the task is fetched
+    assertEquals(1, fetched.size());
+    assertEquals(task.getId(), fetched.get(0).getId());
+
+    // and the failure is kept
+    ExternalTask failedTask = externalTaskService.createExternalTaskQuery().externalTaskId(task.getId()).singleResult();
+    assertEquals(ERROR_MESSAGE, failedTask.getErrorMessage());
+    assertEquals(Integer.valueOf(1), failedTask.getRetries());
+    assertEquals(WORKER_ID, failedTask.getWorkerId());
+    assertEquals(ERROR_DETAILS, externalTaskService.getExternalTaskErrorDetails(task.getId()));
+
+    // and both fetches and the failure are logged
+    assertEquals(2, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+    HistoricExternalTaskLog failureLog = historyService.createHistoricExternalTaskLogQuery()
+        .failureLog()
+        .singleResult();
+    assertEquals(ERROR_DETAILS, historyService.getHistoricExternalTaskLogErrorDetails(failureLog.getId()));
+  }
+
+  public static class FetchAndLockDelegate implements JavaDelegate {
+    @Override
+    public void execute(DelegateExecution execution) {
+      List<LockedExternalTask> tasks = execution.getProcessEngineServices().getExternalTaskService()
+          .fetchAndLock(1, "aWorkerId")
+          .topic(DEFAULT_TOPIC, 5 * 60L * 1000L)
+          .execute();
+      assertEquals(1, tasks.size());
+    }
+  }
+
+  @Test
+  public void testNoFetchedLogWhenOwnerLocksAgain() {
+
+    // given a task locked by the worker
+    ExternalTask task = startExternalTaskProcess();
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // when the same worker locks it again while the lock is still valid
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then the lock is only extended, no second 'fetched' entry
+    assertEquals(1, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  @Test
+  public void testNoFetchedLogWhenOwnerLocksFetchedTaskAgain() {
+
+    // given a task fetched by the worker
+    ExternalTask task = startExternalTaskProcess();
+    fetchExternalTasks();
+
+    // when the worker extends the lock through lock(...)
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then
+    assertEquals(1, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  @Test
+  public void testFetchedLogWhenOwnerLocksAgainAfterExpiry() {
+
+    // given a task locked by the worker
+    ExternalTask task = startExternalTaskProcess();
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // when the lock expired and the worker locks the task again
+    ClockUtil.setCurrentTime(new Date(ClockUtil.getCurrentTime().getTime() + LOCK_DURATION + 1000L));
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then it counts as a new fetch
+    assertEquals(2, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  @Test
+  public void testFetchedLogWhenOtherWorkerLocksAfterExpiry() {
+
+    // given a task locked by another worker
+    ExternalTask task = startExternalTaskProcess();
+    externalTaskService.lock(task.getId(), "anotherWorkerId", LOCK_DURATION);
+
+    // when the lock expired and the worker locks the task
+    ClockUtil.setCurrentTime(new Date(ClockUtil.getCurrentTime().getTime() + LOCK_DURATION + 1000L));
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then both locks are logged
+    // (compared as a set: the sort order of worker ids depends on the database collation)
+    List<HistoricExternalTaskLog> logs = historyService.createHistoricExternalTaskLogQuery()
+        .fetchedLog()
+        .list();
+    assertEquals(2, logs.size());
+    Set<String> workerIds = new HashSet<>();
+    for (HistoricExternalTaskLog log : logs) {
+      workerIds.add(log.getWorkerId());
+    }
+    assertEquals(new HashSet<>(Arrays.asList(WORKER_ID, "anotherWorkerId")), workerIds);
+  }
+
   @Test
   public void testFetchedLogWhenLockedById() {
 
@@ -517,6 +690,142 @@ public class HistoricExternalTaskLogTest {
     assertHistoricLogPropertiesAreProperlySet(task, log);
     assertEquals(WORKER_ID, log.getWorkerId());
     assertLogIsInFetchedState(log);
+  }
+
+  /**
+   * After a failure the task keeps the worker id until the retry pause ends, so it looks
+   * locked by that worker. Locking it during the pause starts a new attempt: without a
+   * 'fetched' entry its processing time could not be read from the log.
+   */
+  @Test
+  public void testFetchedLogWhenOwnerLocksDuringRetryPause() {
+
+    // given a fetched task that failed with a retry pause
+    ExternalTask task = startExternalTaskProcess();
+    ensureEnoughTimePassedByForTimestampOrdering();
+    fetchExternalTasks();
+    ensureEnoughTimePassedByForTimestampOrdering();
+    failWithRetryPause(task.getId());
+
+    // when the worker locks it during the pause
+    ensureEnoughTimePassedByForTimestampOrdering();
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then the new attempt is logged
+    List<HistoricExternalTaskLog> logs = historyService.createHistoricExternalTaskLogQuery()
+        .externalTaskId(task.getId())
+        .orderByTimestamp().asc()
+        .list();
+    assertEquals(4, logs.size());
+    assertLogIsInCreatedState(logs.get(0));
+    assertLogIsInFetchedState(logs.get(1));
+    assertLogIsInFailedState(logs.get(2));
+    assertLogIsInFetchedState(logs.get(3));
+    assertEquals(WORKER_ID, logs.get(3).getWorkerId());
+  }
+
+  @Test
+  public void testNoFetchedLogWhenOwnerExtendsLockAfterRetryPause() {
+
+    // given a task that failed with a retry pause and was locked again during the pause
+    ExternalTask task = startExternalTaskProcess();
+    fetchExternalTasks();
+    failWithRetryPause(task.getId());
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // when the worker locks it once more while working on the new attempt
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then the lock is only extended: one 'fetched' entry per attempt
+    assertEquals(2, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  @Test
+  public void testNoFetchedLogWhenOwnerExtendsLockOfRetriedAttempt() {
+
+    // given a task that failed and was fetched again after the pause
+    ExternalTask task = startExternalTaskProcess();
+    reportExternalTaskFailure(task.getId());       // fetch #1 + failure
+    ensureEnoughTimePassedByForTimestampOrdering();
+    fetchExternalTasks();                          // fetch #2
+
+    // when the worker extends the lock of the second attempt
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then
+    assertEquals(2, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  @Test
+  public void testFetchedLogWhenFailureAndLockInSameCommand() {
+
+    // given a fetched task
+    ExternalTask task = startExternalTaskProcess();
+    fetchExternalTasks();
+
+    // when the worker reports a failure and locks the task again in one command,
+    // so the 'failed' entry is not yet written to the database
+    engineRule.getProcessEngineConfiguration()
+        .getCommandExecutorTxRequired()
+        .execute(commandContext -> {
+          failWithRetryPause(task.getId());
+          externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+          return null;
+        });
+
+    // then the new attempt is logged
+    assertEquals(2, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  /**
+   * A failure logged before the task was ever logged as 'fetched' (written before 3.0 or
+   * below history level FULL) must not make a held lock look like a retry pause.
+   */
+  @Test
+  public void testFailureBeforeFirstFetchedLogIsIgnored() {
+
+    // given a task that failed before its fetch was logged
+    ExternalTask task = startExternalTaskProcess();
+    fetchExternalTasks();
+    externalTaskService.handleFailure(task.getId(), WORKER_ID, ERROR_MESSAGE, ERROR_DETAILS, 1, 0L);
+    deleteFetchedLogs(task.getId());
+
+    // and that was fetched again after the pause
+    ensureEnoughTimePassedByForTimestampOrdering();
+    fetchExternalTasks();
+
+    // when the worker extends the lock
+    externalTaskService.lock(task.getId(), WORKER_ID, LOCK_DURATION);
+
+    // then only the fetch is logged
+    assertEquals(1, historyService.createHistoricExternalTaskLogQuery().fetchedLog().count());
+  }
+
+  protected void failWithRetryPause(String externalTaskId) {
+    externalTaskService.handleFailure(externalTaskId, WORKER_ID, ERROR_MESSAGE, ERROR_DETAILS, 1, 10 * LOCK_DURATION);
+  }
+
+  protected void deleteFetchedLogs(String externalTaskId) {
+    List<HistoricExternalTaskLog> fetchedLogs = historyService.createHistoricExternalTaskLogQuery()
+        .externalTaskId(externalTaskId)
+        .fetchedLog()
+        .list();
+    // the table prefix is set when the tests run with -Pdb-table-prefix
+    String tablePrefix = engineRule.getProcessEngineConfiguration().getDatabaseTablePrefix();
+    engineRule.getProcessEngineConfiguration()
+        .getCommandExecutorTxRequired()
+        .execute(commandContext -> {
+          Connection connection = commandContext.getDbSqlSession().getSqlSession().getConnection();
+          try (PreparedStatement delete = connection.prepareStatement("DELETE FROM " + tablePrefix + "ACT_HI_EXT_TASK_LOG WHERE ID_ = ?")) {
+            for (HistoricExternalTaskLog log : fetchedLogs) {
+              delete.setString(1, log.getId());
+              delete.executeUpdate();
+            }
+          } catch (SQLException e) {
+            throw new ProcessEngineException(e);
+          }
+          return null;
+        });
   }
 
   protected void fetchExternalTasks() {

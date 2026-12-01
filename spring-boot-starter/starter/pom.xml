@@ -3,7 +3,7 @@
   <parent>
     <groupId>org.cibseven.bpm.springboot.project</groupId>
     <artifactId>cibseven-bpm-spring-boot-starter-root</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>3.1.0-SNAPSHOT</version>
   </parent>
 
   <groupId>org.cibseven.bpm.springboot</groupId>
@@ -56,6 +56,29 @@
     <dependency>
       <groupId>org.cibseven.spin</groupId>
       <artifactId>cibseven-spin-dataformat-json-jackson</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- Jackson 2 modules for Java 8 types, registered only with the deprecated Jackson 2 variant
+         of Spin (cibseven-spin-dataformat-json-jackson2), see CamundaBpmPluginConfiguration -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.datatype</groupId>
+      <artifactId>jackson-datatype-jsr310</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.datatype</groupId>
+      <artifactId>jackson-datatype-jdk8</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.module</groupId>
+      <artifactId>jackson-module-parameter-names</artifactId>
       <optional>true</optional>
     </dependency>
 

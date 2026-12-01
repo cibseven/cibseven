@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.cibseven.bpm.wildfly</groupId>
     <artifactId>cibseven-wildfly</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>3.1.0-SNAPSHOT</version>
   </parent>
 
   <artifactId>cibseven-bpm-wildfly</artifactId>
@@ -42,13 +42,6 @@
       <artifactId>cibseven-engine-rest</artifactId>
       <version>${project.version}</version>
       <classifier>wildfly</classifier>
-      <type>war</type>
-    </dependency>
-
-    <dependency>
-      <groupId>org.cibseven.bpm.webapp</groupId>
-      <artifactId>cibseven-webapp-wildfly</artifactId>
-      <version>${project.version}</version>
       <type>war</type>
     </dependency>
 
@@ -98,6 +91,20 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>legacy-webapps</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.cibseven.bpm.webapp</groupId>
+          <artifactId>cibseven-webapp-wildfly</artifactId>
+          <version>${version.legacy-webapps}</version>
+          <type>war</type>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
 
   <description>
     Description of CIB seven - Wildfly Distro
