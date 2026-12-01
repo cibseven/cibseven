@@ -82,6 +82,19 @@ public class AdHocElementTemplateTest extends PluggableProcessEngineTest {
   }
 
   /**
+   * The Modeler shows the reference of the element from the template's header and from the template chooser; the
+   * reference explains how to write the result expression, which the field's tooltip only names.
+   */
+  @Test
+  public void itLinksTheReferenceOfTheElement() throws IOException {
+    JsonObject template = template();
+
+    assertThat(template.has("documentationRef")).as("the template links its reference").isTrue();
+    assertThat(template.get("documentationRef").getAsString()).isEqualTo(
+        "https://docs.cibseven.org/manual/latest/reference/bpmn20/subprocesses/ad-hoc-subprocess/#camunda-extensions");
+  }
+
+  /**
    * A template cannot set the completion condition, a child element of the ad hoc sub process.
    * The Modeler's own groups stay visible so that "Completion" can still be edited.
    */
