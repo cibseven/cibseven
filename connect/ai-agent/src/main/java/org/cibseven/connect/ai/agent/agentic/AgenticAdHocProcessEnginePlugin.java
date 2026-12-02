@@ -84,23 +84,58 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
   /**
    * Post, so it runs inside the command context the engine opens, in both chains: what each
    * command began with tells whether a BPMN error came from one of its own operations
-   * (CIB7-2438, see {@link AgenticCommandStart}). One instance per chain.
+   * (CIB7-2438, see {@link AgenticCommandStart}). One instance per chain, each into a list of its
+   * own: a list set before may not take additions, or may be the other chain's too. Its cost is
+   * one push and pop per command, on every command of the engine.
    */
   protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
-    List<CommandInterceptor> required =
-        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequired();
-    if (required == null) {
-      required = new ArrayList<CommandInterceptor>();
-      processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(required);
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequired()));
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequiresNew(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew()));
+  }
+
+  /** A copy of {@code interceptors} with a new {@link AgenticCommandStart} last, in place of any. */
+  protected static List<CommandInterceptor> withCommandStart(List<CommandInterceptor> interceptors) {
+    List<CommandInterceptor> copy = (interceptors == null)
+        ? new ArrayList<CommandInterceptor>() : new ArrayList<CommandInterceptor>(interceptors);
+    for (CommandInterceptor interceptor : copy) {
+      if (interceptor instanceof AgenticCommandStart) {
+        copy.remove(interceptor);
+        break;
+      }
     }
-    required.add(new AgenticCommandStart());
-    List<CommandInterceptor> requiresNew =
-        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew();
-    if (requiresNew == null) {
-      requiresNew = new ArrayList<CommandInterceptor>();
-      processEngineConfiguration.setCustomPostCommandInterceptorsTxRequiresNew(requiresNew);
+    copy.add(new AgenticCommandStart());
+    return copy;
+  }
+
+  /**
+   * Says so in the log when a chain the engine built has no {@link AgenticCommandStart}, as when
+   * a plugin after this one replaced the lists: an error a person or a worker ends a task with is
+   * then told from one a delegate throws by the command that runs, less precisely (CIB7-2438).
+   */
+  protected void checkCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    if (!hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequired())
+        || !hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequiresNew())) {
+      LOG.warn("Engine '{}' runs commands without {}, so a BPMN error that nothing catches in an"
+          + " agentic ad hoc sub process is attributed to the tool that threw it by the command"
+          + " that runs, not by the operation; a plugin configured after the AI agent connector's"
+          + " may have replaced the custom post command interceptors.",
+          processEngineConfiguration.getProcessEngineName(),
+          AgenticCommandStart.class.getSimpleName());
     }
-    requiresNew.add(new AgenticCommandStart());
+  }
+
+  private static boolean hasCommandStart(List<CommandInterceptor> chain) {
+    if (chain == null) {
+      return false;
+    }
+    for (CommandInterceptor interceptor : chain) {
+      if (interceptor instanceof AgenticCommandStart) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -134,6 +169,7 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
       processEngineConfiguration.setFailedJobCommandFactory(
           new AgenticTurnFailedJobCommandFactory(factory));
     }
+    checkCommandStart(processEngineConfiguration);
     // The function toolParameter (CIB7-2136) is not registered here: the connect plugin does,
     // so a model using it still parses while this plugin is absent.
   }

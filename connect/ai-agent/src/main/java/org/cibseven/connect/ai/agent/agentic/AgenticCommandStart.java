@@ -19,6 +19,7 @@ package org.cibseven.connect.ai.agent.agentic;
 import java.util.ArrayDeque;
 import java.util.Deque;
 
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.context.CoreExecutionContext;
 import org.cibseven.bpm.engine.impl.interceptor.Command;
@@ -48,10 +49,13 @@ public class AgenticCommandStart extends CommandInterceptor {
 
   private static final class Start {
     private final CommandInvocationContext invocation;
+    private final ProcessEngineConfigurationImpl engine;
     private final CoreExecutionContext<?> context;
 
-    private Start(CommandInvocationContext invocation, CoreExecutionContext<?> context) {
+    private Start(CommandInvocationContext invocation, ProcessEngineConfigurationImpl engine,
+        CoreExecutionContext<?> context) {
       this.invocation = invocation;
+      this.engine = engine;
       this.context = context;
     }
   }
@@ -63,7 +67,8 @@ public class AgenticCommandStart extends CommandInterceptor {
       starts = new ArrayDeque<Start>();
       STARTS.set(starts);
     }
-    starts.push(new Start(Context.getCommandInvocationContext(), Context.getCoreExecutionContext()));
+    starts.push(new Start(Context.getCommandInvocationContext(),
+        Context.getProcessEngineConfiguration(), Context.getCoreExecutionContext()));
     try {
       return next.execute(command);
     } finally {
@@ -77,7 +82,8 @@ public class AgenticCommandStart extends CommandInterceptor {
   /**
    * Whether {@code context} is the one the running command began with, and so not one of its own
    * operations: true or false; null when not known, because this interceptor is not in the chain
-   * the running command came through.
+   * the running command came through, of this engine: a command of another engine, which a
+   * delegate called, is not this one's.
    */
   static Boolean isWhatTheCommandBeganWith(CoreExecutionContext<?> context) {
     Deque<Start> starts = STARTS.get();
@@ -85,7 +91,8 @@ public class AgenticCommandStart extends CommandInterceptor {
       return null;
     }
     Start start = starts.peek();
-    if (start.invocation == null || start.invocation != Context.getCommandInvocationContext()) {
+    if (start.invocation == null || start.invocation != Context.getCommandInvocationContext()
+        || start.engine != Context.getProcessEngineConfiguration()) {
       return null;
     }
     return start.context == context;

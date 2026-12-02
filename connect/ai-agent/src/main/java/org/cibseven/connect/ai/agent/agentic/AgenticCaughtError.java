@@ -25,11 +25,11 @@ import javax.script.ScriptException;
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
-import org.cibseven.bpm.engine.impl.cmd.CompleteExternalTaskCmd;
-import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskBpmnErrorCmd;
-import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskFailureCmd;
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskCmd;
 import org.cibseven.bpm.engine.impl.cmd.HandleTaskBpmnErrorCmd;
 import org.cibseven.bpm.engine.impl.context.Context;
+import org.cibseven.bpm.engine.impl.context.CoreExecutionContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContextListener;
@@ -174,6 +174,12 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     private final String exceptionClass;
     /** For a note of a watch on an agentic scope, that scope; null otherwise. */
     private final ActivityImpl scope;
+    /**
+     * For a note of a watch on an agentic scope, the command invocation the error was thrown in:
+     * the end of the task that threw it runs in the same one, and a task that ends in another
+     * command run inside the same outer one, normally, is not the one that threw it.
+     */
+    private final Object invocation;
 
     private Caught(CommandContext command, String attachedTo, String handlerActivityId,
         String errorCode, String exceptionClass) {
@@ -188,6 +194,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       this.errorCode = errorCode;
       this.exceptionClass = exceptionClass;
       this.scope = scope;
+      this.invocation = (scope == null) ? null : Context.getCommandInvocationContext();
     }
 
     String handlerActivityId() {
@@ -215,7 +222,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    * itself: its id alone is no name for it, a process a call activity tool calls may have an
    * agentic scope of the same id. Null for every other kind.
    */
-  private final ActivityImpl scope;
+  private final transient ActivityImpl scope;
 
   /** Whether this is the watch on an agentic scope. */
   private final boolean onScope;
@@ -290,6 +297,24 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     } else if (!onScope) {
       note(UNCAUGHT, new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
     } else {
+      watchScope(command, errorCode);
+    }
+    return catches;
+  }
+
+  /**
+   * The watch on an agentic scope, offered an error nothing inside it caught (CIB7-2438). Never
+   * fails: the engine is propagating an error, and telling the agent about it must not turn it
+   * into another.
+   */
+  private void watchScope(CommandContext command, String errorCode) {
+    try {
+      ProcessEngineConfigurationImpl engine = Context.getProcessEngineConfiguration();
+      if (engine != null && engine.isEnableExceptionsAfterUnhandledBpmnError()) {
+        // The engine fails the command instead of ending the activity as if it had completed:
+        // nothing is swallowed, nothing to tell.
+        return;
+      }
       ExecutionEntity thrower = thrower();
       if (thrower == null) {
         // Thrown from no operation, by a person through the task service or by an external task
@@ -298,23 +323,11 @@ public class AgenticCaughtError extends ErrorEventDefinition {
             new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, scope));
       } else {
         // Known where it was thrown: recorded there, or not this scope's; nothing to leave open.
-        recordThrown(thrower, errorCode);
+        AgenticUncaughtErrorRecorder.recordThrownBy(thrower, scope, attachedTo, errorCode);
       }
-    }
-    return catches;
-  }
-
-  /**
-   * Records the error on the tool whose execution {@code thrower} threw it (see {@link
-   * AgenticUncaughtErrorRecorder#recordThrownBy}). Never fails: the engine is propagating an
-   * error, and telling the agent about it must not turn it into another.
-   */
-  private void recordThrown(ExecutionEntity thrower, String errorCode) {
-    try {
-      AgenticUncaughtErrorRecorder.recordThrownBy(thrower, scope, errorCode);
     } catch (RuntimeException e) {
-      LOG.warn("Could not record the BPMN error nothing caught in '{}' where it was thrown; the"
-          + " agent is told the tool finished.", attachedTo, e);
+      LOG.warn("Could not record the BPMN error nothing caught in '{}'; the agent is told the tool"
+          + " finished.", attachedTo, e);
     }
   }
 
@@ -326,20 +339,22 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    * with, none or the calling delegate's, which did not throw it (see {@link AgenticCommandStart}).
    */
   private static ExecutionEntity thrower() {
-    BpmnExecutionContext context = Context.getBpmnExecutionContext();
-    if (context == null) {
+    CoreExecutionContext<?> current = Context.getCoreExecutionContext();
+    // None, or a case execution's: no BPMN operation threw it.
+    if (!(current instanceof BpmnExecutionContext)) {
       return null;
     }
+    BpmnExecutionContext context = (BpmnExecutionContext) current;
     Boolean began = AgenticCommandStart.isWhatTheCommandBeganWith(context);
     if (began == null) {
-      // Not known: an engine built without the interceptor. The commands that end a task with an
-      // error from no operation are the ones to tell by name.
+      // Not known: no interceptor in the chain the command came through (the engine warns of it
+      // at start). The commands that end a task with an error from no operation are told by
+      // name: a person's, and a worker's, whose external task may throw on completion or failure
+      // too (camunda:errorEventDefinition).
       CommandInvocationContext invocation = Context.getCommandInvocationContext();
       Object command = (invocation == null) ? null : invocation.getCommand();
       began = command instanceof HandleTaskBpmnErrorCmd
-          || command instanceof HandleExternalTaskBpmnErrorCmd
-          || command instanceof CompleteExternalTaskCmd
-          || command instanceof HandleExternalTaskFailureCmd;
+          || command instanceof HandleExternalTaskCmd;
     }
     return began ? null : context.getExecution();
   }
@@ -424,7 +439,8 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     // The newest: one an earlier error left behind is not this one's.
     for (int i = uncaught.size() - 1; i >= 0 && found == null; i--) {
       Caught one = uncaught.get(i);
-      if (one.command == command && AgenticUncaughtErrorRecorder.isSameScope(one.scope, scope)) {
+      if (one.command == command && one.invocation == Context.getCommandInvocationContext()
+          && AgenticUncaughtErrorRecorder.isWatched(scope, one.scope, one.attachedTo)) {
         found = one;
       }
     }

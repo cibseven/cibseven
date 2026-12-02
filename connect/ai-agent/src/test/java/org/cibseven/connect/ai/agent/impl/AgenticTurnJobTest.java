@@ -60,6 +60,7 @@ import org.cibseven.bpm.engine.delegate.JavaDelegate;
 import org.cibseven.bpm.engine.externaltask.LockedExternalTask;
 import org.cibseven.bpm.engine.history.HistoricVariableInstance;
 import org.cibseven.bpm.engine.history.HistoricVariableUpdate;
+import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
@@ -118,6 +119,10 @@ public class AgenticTurnJobTest {
   private String defaultSerializationFormat;
   /** Whether the next {@code start}'s engine uses Spin JSON with the map type detector. */
   private boolean spinJsonWithMapTypeDetector;
+  /** Builds the engine without the AI agent's command start interceptor (CIB7-2438). */
+  private boolean withoutCommandStart;
+  /** Builds the engine with {@code enableExceptionsAfterUnhandledBpmnError} on. */
+  private boolean exceptionsAfterUnhandledBpmnError;
   private final ConcurrentLinkedQueue<String> script = new ConcurrentLinkedQueue<>();
   private ProcessEngine engine;
 
@@ -4190,6 +4195,7 @@ public class AgenticTurnJobTest {
         .contains("\"status\":\"waiting\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\"}]")
         .contains("'erstatten' has not finished: a branch of its flow ended in a BPMN error")
+        .contains("Do not treat its work as done, and check whether any of it took effect")
         .doesNotContain("did not complete");
 
     engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
@@ -4331,6 +4337,89 @@ public class AgenticTurnJobTest {
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"pruefen\"}]");
     assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * Without the command start interceptor, as when a later plugin replaced the interceptor lists:
+   * a person's error and one a delegate of another process ends a tool's task with are still told
+   * apart from a delegate's own by the command that runs, and reported on the task.
+   */
+  @Test
+  public void withoutTheCommandStartAPersonsAndADelegatesErrorAreStillReported()
+      throws IOException {
+    withoutCommandStart = true;
+    script.add(twoToolCalls("pruefen", "worker"));
+    script.add(answer("Warte."));
+    script.add(answer("Abgelehnt."));
+    script.add(answer("Wieder abgelehnt."));
+    ProcessInstance pi = startWith("      <userTask id='pruefen' name='Pruefen' />"
+        + "      <userTask id='worker' name='Worker' />");
+    assertThat(((ProcessEngineConfigurationImpl) engine.getProcessEngineConfiguration())
+        .getCommandInterceptorsTxRequired())
+        .noneMatch(i -> i.getClass().getSimpleName().equals("AgenticCommandStart"));
+    engine.getRepositoryService().createDeployment().addString("aufraeumen.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/aufraeumen'>"
+        + "<process id='aufraeumen' isExecutable='true'>"
+        + "<startEvent id='as' /><sequenceFlow id='a0' sourceRef='as' targetRef='beenden' />"
+        + "<serviceTask id='beenden' camunda:class='" + EndsPruefenWithAnError.class.getName()
+        + "' /><sequenceFlow id='a1' sourceRef='beenden' targetRef='ae' /><endEvent id='ae' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+    engine.getRuntimeService().startProcessInstanceByKey("aufraeumen");
+    runWaitingTurn();
+    engine.getTaskService().handleBpmnError(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("worker").singleResult().getId(), "NEIN");
+    runWaitingTurn();
+
+    assertThat(laterStateBlocks())
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"pruefen\"}]")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"NEIN\",\"thrownAt\":\"worker\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * With {@code enableExceptionsAfterUnhandledBpmnError} on, the engine does not end the tool as
+   * if it had completed: it fails the command. Nothing is recorded as an error nothing caught.
+   */
+  @Test
+  public void withExceptionsAfterUnhandledErrorsNothingIsRecordedAsUncaught() throws IOException {
+    exceptionsAfterUnhandledBpmnError = true;
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      " + throwingTool("buchen", "KEIN_BESTAND"));
+
+    try {
+      runWaitingTurn();
+    } catch (RuntimeException expected) {
+      // The engine's own handling: the command fails.
+    }
+
+    assertThat(String.join("\n", requestBodies)).doesNotContain("uncaughtError");
+  }
+
+  /**
+   * A listener on the sequence flow after a tool throws an error nothing catches: the execution
+   * is at no activity then, and the error is recorded on the activity the flow leaves.
+   */
+  @Test
+  public void anErrorThrownOnTheFlowAfterAToolIsReportedOnTheTool() throws IOException {
+    script.add(toolCall("anfang", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='anfang' name='Anfang' camunda:expression='${true}' />"
+        + "      <sequenceFlow id='e0' sourceRef='anfang' targetRef='danach'><extensionElements>"
+        + "<camunda:executionListener event='take' class='" + ThrowsTheCode.class.getName()
+        + "'><camunda:field name='code' stringValue='GESPERRT' /></camunda:executionListener>"
+        + "</extensionElements></sequenceFlow>"
+        + "      <serviceTask id='danach' name='Danach' camunda:expression='${true}' />");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"anfang\"}]");
   }
 
   /**
@@ -5495,6 +5584,16 @@ public class AgenticTurnJobTest {
     }
     List<ProcessEnginePlugin> plugins = new ArrayList<ProcessEnginePlugin>();
     plugins.add(new ConnectProcessEnginePlugin());
+    if (withoutCommandStart) {
+      plugins.add(new AbstractProcessEnginePlugin() {
+        @Override
+        public void preInit(ProcessEngineConfigurationImpl c) {
+          c.getCustomPostCommandInterceptorsTxRequired().removeIf(
+              i -> i.getClass().getSimpleName().equals("AgenticCommandStart"));
+        }
+      });
+    }
+    configuration.setEnableExceptionsAfterUnhandledBpmnError(exceptionsAfterUnhandledBpmnError);
     if (spinJsonWithMapTypeDetector) {
       configuration.setDefaultSerializationFormat(Variables.SerializationDataFormats.JSON.getName());
       plugins.add(new SpinWithMapTypeDetector());
