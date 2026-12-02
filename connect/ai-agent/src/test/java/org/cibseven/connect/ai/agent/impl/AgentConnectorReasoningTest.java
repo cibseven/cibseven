@@ -243,12 +243,18 @@ public class AgentConnectorReasoningTest {
   }
 
   @Test
-  public void serverDefaultAppliesToAnyEndpointWithoutTools() {
+  public void serverDefaultAppliesToOtherEndpointWithoutTools() {
     System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "medium");
     AgentRequest request = connector.createRequest().model("llama3");
 
     assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
         "http://localhost:11434/v1", false)).isEqualTo("medium");
+  }
+
+  @Test
+  public void serverDefaultAppliesOnResponsesPathWithTools() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "medium");
+
     assertThat(AgentConnectorImpl.effectiveReasoningEffort(
         connector.createRequest().reasoningSummary("auto"), OPENAI, true)).isEqualTo("medium");
   }
@@ -310,6 +316,15 @@ public class AgentConnectorReasoningTest {
         .isNull();
   }
 
+  /** Matched exactly as sent: a padded name is not the default model and fails anyway. */
+  @Test
+  public void noFallbackForPaddedModelName() {
+    AgentRequest request = connector.createRequest()
+        .model(" " + AgentConnectorConstants.DEFAULT_MODEL + " ");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true)).isNull();
+  }
+
   @Test
   public void noFallbackOnResponsesPath() {
     AgentRequest request = connector.createRequest().reasoningSummary("auto");
@@ -346,6 +361,16 @@ public class AgentConnectorReasoningTest {
         connector -> connector.createRequest().agentName("agent").message("hi")
             .mcpServers("[{\"url\": \"http://localhost:8081/mcp\"}]")))
         .isEqualTo("none");
+  }
+
+  /** execute() and createChatModel pick the Responses API by the same rule. */
+  @Test
+  public void executeSendsNothingOnResponsesPathWithTool() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .reasoningSummary("auto")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isNull();
   }
 
   @Test

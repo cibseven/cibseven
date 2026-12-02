@@ -82,8 +82,8 @@ public final class AgentConnectorConstants {
    * {@link #DEFAULT_REASONING_EFFORT_ENV_VAR} when both are set.
    *
    * <p>Like {@link #DEFAULT_MODEL_PROPERTY} it applies to every endpoint and to both the
-   * Chat Completions and the Responses API. The value is passed on unchanged, without
-   * validation (e.g. {@code none}, {@code low}, {@code medium}, {@code high}).
+   * Chat Completions and the Responses API. The value is passed on as configured, only with
+   * surrounding whitespace removed: without validation and without changing its case (e.g. {@code none}, {@code low}, {@code medium}, {@code high}).
    * Because it is sent to every provider and model, set it only if all of them accept the
    * value; any value other than {@code none} makes OpenAI reject tools for
    * {@link #DEFAULT_MODEL} over Chat Completions again.

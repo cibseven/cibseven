@@ -63,12 +63,15 @@ public class AdHocReasoningEffortTest {
 
   @AfterEach
   public void tearDown() {
-    connectorSwap.restore();
-    if (engine != null) {
-      engine.close();
-      engine = null;
+    try {
+      connectorSwap.restore();
+      if (engine != null) {
+        engine.close();
+        engine = null;
+      }
+    } finally {
+      serverDefaults.restore();
     }
-    serverDefaults.restore();
   }
 
   @Test

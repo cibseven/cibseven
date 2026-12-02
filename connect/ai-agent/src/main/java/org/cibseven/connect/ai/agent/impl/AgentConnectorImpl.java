@@ -2531,7 +2531,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     String model = request.getModel();
     String origin = originOf(baseUrl);
     boolean fallbackApplies = toolsSent && chatCompletions
-        && model != null && AgentConnectorConstants.DEFAULT_MODEL.equals(model.trim())
+        && AgentConnectorConstants.DEFAULT_MODEL.equals(model)
         && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL));
     String fromServer = AgentConnectorConstants.resolveDefaultReasoningEffort();
     if (fromServer != null) {
@@ -2539,11 +2539,13 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           && SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED.compareAndSet(false, true)) {
         LOG.warn("The server default reasoning effort '{}' ({} / {}) replaces '{}' for model {}"
                 + " with tools on {}. OpenAI rejects function tools on that model over Chat"
-                + " Completions unless the effort is '{}', so these calls fail. Set the server"
-                + " default to '{}', or set reasoningEffort on the task.",
+                + " Completions unless the effort is '{}', so these calls fail. Remove the server"
+                + " default so that '{}' is sent there again, or set reasoningEffort on the task."
+                + " A server default goes to every endpoint and model, including tasks that set"
+                + " reasoningSummary.",
             fromServer, AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY,
             AgentConnectorConstants.DEFAULT_REASONING_EFFORT_ENV_VAR, FALLBACK_REASONING_EFFORT,
-            model.trim(), origin, FALLBACK_REASONING_EFFORT, FALLBACK_REASONING_EFFORT);
+            model, origin, FALLBACK_REASONING_EFFORT, FALLBACK_REASONING_EFFORT);
       }
       return fromServer;
     }
