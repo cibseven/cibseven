@@ -73,10 +73,10 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
         return;
       }
       ScopeImpl scope = agenticScopeOf(at.getActivity());
-      String errorCode = AgenticCaughtError.takeUncaughtIn(scope);
-      if (errorCode != null) {
+      AgenticCaughtError.Caught noted = AgenticCaughtError.takeUncaughtIn(scope);
+      if (noted != null) {
         AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(at.getActivity()),
-            chainActivityOf(at.getActivity(), scope), errorCode);
+            chainActivityOf(at.getActivity(), scope), noted.errorCode());
       }
     } catch (RuntimeException e) {
       LOG.warn("Could not record that '{}' ended in a BPMN error nothing caught; the agent is"
@@ -107,26 +107,42 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
 
   /**
    * Records an error with the code {@code errorCode} that {@code thrower} threw and nothing caught
-   * on its way out of the agentic scope {@code scopeId}, on the activity the thrower is at, or, in
+   * on its way out of the agentic scope {@code watched}, on the activity the thrower is at, or, in
    * a called process, on the call activity of the scope that called it.
    *
-   * @return true when recorded; false when the error is not this scope's to record: thrown by the
-   *     scope itself, or inside an agentic scope nested in it, whose own watch recorded it; null
-   *     when nothing was recorded and where the error was thrown is not known: {@code thrower} is
-   *     null, at no activity, at no agentic scope at all, or its tool's performance is gone
+   * @return whether it is recorded; not when the error is not this scope's to record: thrown by
+   *     the scope itself, or inside an agentic scope nested in it, whose own watch recorded it; nor
+   *     when the thrower is at no activity or the tool's performance is gone
    */
-  static Boolean recordThrownBy(ExecutionEntity thrower, String scopeId, String errorCode) {
+  static boolean recordThrownBy(ExecutionEntity thrower, ScopeImpl watched, String errorCode) {
     ExecutionEntity at = (thrower == null) ? null : toolExecutionOf(thrower);
     if (at == null) {
-      return null;
+      return false;
     }
     ActivityImpl activity = at.getActivity();
     ScopeImpl scope = agenticScopeOf(activity);
-    if (!scope.getId().equals(scopeId)) {
-      return Boolean.FALSE;
+    if (!isSameScope(scope, watched)) {
+      return false;
     }
     return AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
-        chainActivityOf(activity, scope), errorCode) ? Boolean.TRUE : null;
+        chainActivityOf(activity, scope), errorCode);
+  }
+
+  /**
+   * Whether {@code one} and {@code other} are the same scope: the same object, or, should the
+   * definition have been parsed again, of the same id in the same process definition. The id
+   * alone is no name for it, a process a call activity tool calls may have a scope of the same id.
+   */
+  static boolean isSameScope(ScopeImpl one, ScopeImpl other) {
+    if (one == other) {
+      return true;
+    }
+    if (one == null || other == null || !one.getId().equals(other.getId())) {
+      return false;
+    }
+    String oneDefinition = one.getProcessDefinition().getId();
+    return oneDefinition != null
+        && oneDefinition.equals(other.getProcessDefinition().getId());
   }
 
   /** The innermost agentic scope around {@code activity}, or null outside every one. */

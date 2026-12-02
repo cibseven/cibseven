@@ -235,6 +235,19 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     recordUncaughtErrorsOfWorkers(activity);
   }
 
+  /** A message intermediate throw event may be an external task too. */
+  @Override
+  public void parseIntermediateThrowEvent(Element intermediateEventElement, ScopeImpl scope,
+      ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  /** A message end event may be an external task too. */
+  @Override
+  public void parseEndEvent(Element endEventElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
   /**
    * An external task, whose worker may end it with a BPMN error, records such an error nothing
    * catches (CIB7-2438). So does a user task. In every process, not only inside an agentic scope:

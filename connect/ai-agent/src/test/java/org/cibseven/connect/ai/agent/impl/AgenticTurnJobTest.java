@@ -52,6 +52,7 @@ import org.cibseven.bpm.application.impl.EmbeddedProcessApplication;
 import org.cibseven.bpm.engine.OptimisticLockingException;
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.ProcessEngineConfiguration;
+import org.cibseven.bpm.engine.TaskService;
 import org.cibseven.bpm.engine.delegate.BpmnError;
 import org.cibseven.bpm.engine.delegate.DelegateExecution;
 import org.cibseven.bpm.engine.delegate.Expression;
@@ -3111,6 +3112,16 @@ public class AgenticTurnJobTest {
     assertThat(alive(pi)).isFalse();
   }
 
+  /** Ends the waiting task 'pruefen' through the task service with the BPMN error ABGELEHNT. */
+  public static class EndsPruefenWithAnError implements JavaDelegate {
+    @Override
+    public void execute(DelegateExecution execution) {
+      TaskService tasks = execution.getProcessEngineServices().getTaskService();
+      tasks.handleBpmnError(tasks.createTaskQuery().taskDefinitionKey("pruefen").singleResult()
+          .getId(), "ABGELEHNT");
+    }
+  }
+
   /** Throws the BPMN error whose code its field {@code code} names, with {@code message} if set. */
   public static class ThrowsTheCode implements JavaDelegate {
     private Expression code;
@@ -4257,6 +4268,165 @@ public class AgenticTurnJobTest {
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]");
     assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * A person ends a task in a sub process tool with an error nothing catches; the engine ends the
+   * task, the sub process completes, and in the same command the activity after it throws an
+   * error nothing catches either. Both are reported, each where it was thrown: the second came
+   * from an operation of that command, not from the person.
+   */
+  @Test
+  public void anErrorThrownFurtherAlongInThePersonsCommandIsReportedToo() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t1' sourceRef='ts' targetRef='pruefen' />"
+        + "<userTask id='pruefen' name='Pruefen' /></subProcess>"
+        + "      <sequenceFlow id='e0' sourceRef='teil' targetRef='werfen' />"
+        + "      " + throwingTool("werfen", "GESPERRT"));
+
+    runWaitingTurn();
+    engine.getTaskService().handleBpmnError(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("pruefen").singleResult().getId(), "ABGELEHNT");
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"teil\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"pruefen\"}")
+        .contains("{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * A delegate of another process that ends a tool's task through the task service, with an error
+   * nothing catches: the error is that task's, though the delegate's execution is the current one
+   * when it is thrown, and is reported on the tool.
+   */
+  @Test
+  public void aDelegateThatEndsAToolsTaskWithAnErrorLeavesItOnThatTask() throws IOException {
+    script.add(toolCall("pruefen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Abgelehnt."));
+    ProcessInstance pi = startWith("      <userTask id='pruefen' name='Pruefen' />");
+    engine.getRepositoryService().createDeployment().addString("aufraeumen.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/aufraeumen'>"
+        + "<process id='aufraeumen' isExecutable='true'>"
+        + "<startEvent id='as' /><sequenceFlow id='a0' sourceRef='as' targetRef='beenden' />"
+        + "<serviceTask id='beenden' camunda:class='" + EndsPruefenWithAnError.class.getName()
+        + "' /><sequenceFlow id='a1' sourceRef='beenden' targetRef='ae' /><endEvent id='ae' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+    engine.getRuntimeService().startProcessInstanceByKey("aufraeumen");
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"pruefen\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"pruefen\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * An error recorded without a code: the note must not point the model at a field that is not
+   * there.
+   */
+  @Test
+  public void anErrorWithoutACodeIsDescribedWithoutOne() {
+    Map<String, Object> uncaught = new TreeMap<String, Object>();
+    uncaught.put("thrownAt", "buchen");
+    uncaught.put("within", "buchen");
+    Map<String, Object> gathered = new TreeMap<String, Object>();
+    gathered.put("activityId", "buchen");
+    gathered.put("interruptedBy", Arrays.asList(uncaught));
+
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered, shown);
+
+    assertThat(shown.get("status")).isEqualTo("uncaughtError");
+    assertThat((List<?>) shown.get("uncaughtErrors")).singleElement()
+        .isEqualTo(Collections.singletonMap("thrownAt", "buchen"));
+    assertThat(note)
+        .contains("it ended in a BPMN error without a code that nothing in the process catches")
+        .doesNotContain("errorCode");
+  }
+
+  /**
+   * An error that leaves the agentic scope and is caught further out, by an error event sub
+   * process of the process: the engine cancels the scope and the agent with it, and nothing of the
+   * error reaches the model. The tool continues asynchronously: thrown within the agent's turn,
+   * the cancellation fails to flush, without this change too: an issue of its own.
+   */
+  @Test
+  public void anErrorCaughtOutsideTheAgentEndsTheAgentWithoutAWord() throws IOException {
+    script.add(toolCall("werfen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Nicht erwartet."));
+    ProcessInstance pi = start(connectorModel("",
+        "<camunda:inputParameter name='message'>Erledige das.</camunda:inputParameter>", "",
+        "stub-key", "      " + throwingTool("werfen", "GESPERRT")
+            .replace("<serviceTask ", "<serviceTask camunda:asyncBefore='true' "),
+        "    <subProcess id='auffangen' triggeredByEvent='true'><startEvent id='as'>"
+            + "<errorEventDefinition /></startEvent><sequenceFlow id='a1' sourceRef='as'"
+            + " targetRef='ae' /><endEvent id='ae' /></subProcess>\n"),
+        Collections.<String, Object>emptyMap());
+
+    runWaitingTurn();
+    for (Job job : engine.getManagementService().createJobQuery().list()) {
+      engine.getManagementService().executeJob(job.getId());
+    }
+
+    assertThat(String.join("\n", requestBodies)).as("no word of the error to the model")
+        .doesNotContain("GESPERRT");
+    assertThat(alive(pi)).isFalse();
+    assertThat(engine.getHistoryService().createHistoricActivityInstanceQuery()
+        .processInstanceId(pi.getId()).activityId("ae").count()).isOne();
+    assertThat(engine.getRuntimeService().createIncidentQuery()
+        .processInstanceId(pi.getId()).count()).isZero();
+  }
+
+  /**
+   * A tool interrupted by its own boundary event whose flow then ended further along in an error
+   * nothing catches: the tool did not complete because of the interruption, so it is interrupted,
+   * not uncaughtError; and still running, it has not finished and the agent is told to check.
+   */
+  @Test
+  public void anInterruptionOnTheToolWithAnErrorFurtherAlongIsReportedAsInterrupted() {
+    Map<String, Object> interruption = new TreeMap<String, Object>();
+    interruption.put("boundaryEvent", "frist");
+    interruption.put("eventType", "timer");
+    interruption.put("attachedTo", "buchen");
+    Map<String, Object> uncaught = new TreeMap<String, Object>();
+    uncaught.put("thrownAt", "nachbereiten");
+    uncaught.put("within", "nachbereiten");
+    uncaught.put("errorCode", "UNBEKANNT");
+    Map<String, Object> gathered = new TreeMap<String, Object>();
+    gathered.put("activityId", "buchen");
+    gathered.put("interruptedBy", Arrays.asList(interruption, uncaught));
+
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered, shown);
+
+    assertThat(shown.get("status")).isEqualTo("interrupted");
+    assertThat(note)
+        .startsWith("'buchen' did not complete: the timer boundary event 'frist' interrupted it")
+        .contains("its flow ended at 'nachbereiten' in a BPMN error")
+        .contains("check whether any of it took effect");
+
+    gathered.put("stillRunning", Boolean.TRUE);
+    Map<String, Object> running = new LinkedHashMap<String, Object>();
+    String runningNote = AdHocResults.describeEnd(gathered, running);
+
+    assertThat(running).doesNotContainKey("status");
+    assertThat(runningNote)
+        .startsWith("'buchen' has not finished:")
+        .contains("check whether any of it took effect");
   }
 
   /** An error end event inside a sub process tool, nothing catching it: the tool did not complete. */

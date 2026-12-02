@@ -23,6 +23,7 @@ import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParseListener;
 import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.jobexecutor.FailedJobCommandFactory;
 import org.cibseven.bpm.engine.impl.jobexecutor.JobHandler;
 import org.cibseven.bpm.engine.impl.migration.validation.instance.MigratingActivityInstanceValidator;
@@ -77,6 +78,29 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     addParseListener(processEngineConfiguration);
     addTurnJobHandler(processEngineConfiguration);
     addConversationMigrationValidator(processEngineConfiguration);
+    addCommandStart(processEngineConfiguration);
+  }
+
+  /**
+   * Post, so it runs inside the command context the engine opens, in both chains: what each
+   * command began with tells whether a BPMN error came from one of its own operations
+   * (CIB7-2438, see {@link AgenticCommandStart}). One instance per chain.
+   */
+  protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    List<CommandInterceptor> required =
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequired();
+    if (required == null) {
+      required = new ArrayList<CommandInterceptor>();
+      processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(required);
+    }
+    required.add(new AgenticCommandStart());
+    List<CommandInterceptor> requiresNew =
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew();
+    if (requiresNew == null) {
+      requiresNew = new ArrayList<CommandInterceptor>();
+      processEngineConfiguration.setCustomPostCommandInterceptorsTxRequiresNew(requiresNew);
+    }
+    requiresNew.add(new AgenticCommandStart());
   }
 
   /**

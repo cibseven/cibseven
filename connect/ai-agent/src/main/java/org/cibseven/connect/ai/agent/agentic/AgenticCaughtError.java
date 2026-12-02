@@ -25,7 +25,9 @@ import javax.script.ScriptException;
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
+import org.cibseven.bpm.engine.impl.cmd.CompleteExternalTaskCmd;
 import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskBpmnErrorCmd;
+import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskFailureCmd;
 import org.cibseven.bpm.engine.impl.cmd.HandleTaskBpmnErrorCmd;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
@@ -170,14 +172,22 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     private final String handlerActivityId;
     private final String errorCode;
     private final String exceptionClass;
+    /** For a note of a watch on an agentic scope, that scope; null otherwise. */
+    private final ActivityImpl scope;
 
     private Caught(CommandContext command, String attachedTo, String handlerActivityId,
         String errorCode, String exceptionClass) {
+      this(command, attachedTo, handlerActivityId, errorCode, exceptionClass, null);
+    }
+
+    private Caught(CommandContext command, String attachedTo, String handlerActivityId,
+        String errorCode, String exceptionClass, ActivityImpl scope) {
       this.command = command;
       this.attachedTo = attachedTo;
       this.handlerActivityId = handlerActivityId;
       this.errorCode = errorCode;
       this.exceptionClass = exceptionClass;
+      this.scope = scope;
     }
 
     String handlerActivityId() {
@@ -200,7 +210,14 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   /** Whether this is a watch, which catches nothing. */
   private final boolean watchOnly;
 
-  /** Whether this is the watch on an agentic scope, {@code attachedTo}, for its tools' errors. */
+  /**
+   * For the watch on an agentic scope, for its tools' errors, that scope, {@code attachedTo}
+   * itself: its id alone is no name for it, a process a call activity tool calls may have an
+   * agentic scope of the same id. Null for every other kind.
+   */
+  private final ActivityImpl scope;
+
+  /** Whether this is the watch on an agentic scope. */
   private final boolean onScope;
 
   /** In place of {@code original}, a definition on {@code attachedTo}: catches what it caught. */
@@ -214,6 +231,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.attachedTo = attachedTo.getId();
     this.watchOnly = false;
     this.onScope = false;
+    this.scope = null;
   }
 
   /**
@@ -227,6 +245,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.attachedTo = attachedTo.getId();
     this.watchOnly = true;
     this.onScope = onScope;
+    this.scope = onScope ? attachedTo : null;
     if (onScope) {
       setPrecedence(LAST);
     }
@@ -270,46 +289,59 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       remember(command, errorCode, null);
     } else if (!onScope) {
       note(UNCAUGHT, new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
-    } else if (recordThrown(errorCode) == null) {
-      // Thrown where no execution is running, by a person through the task service or by an
-      // external task worker: the throwing activity is the one whose end takes the note.
-      note(UNCAUGHT_IN_SCOPE,
-          new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
+    } else {
+      ExecutionEntity thrower = thrower();
+      if (thrower == null) {
+        // Thrown from no operation, by a person through the task service or by an external task
+        // worker: the end of the task that threw it, which the engine runs next, takes the note.
+        note(UNCAUGHT_IN_SCOPE,
+            new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, scope));
+      } else {
+        // Known where it was thrown: recorded there, or not this scope's; nothing to leave open.
+        recordThrown(thrower, errorCode);
+      }
     }
     return catches;
   }
 
   /**
-   * Records the error on the tool whose execution threw it (see {@link
-   * AgenticUncaughtErrorRecorder#recordThrownBy}); null when where it was thrown is not known, or
-   * recording failed. Never fails: the engine is propagating an error, and telling the agent about
-   * it must not turn it into another.
+   * Records the error on the tool whose execution {@code thrower} threw it (see {@link
+   * AgenticUncaughtErrorRecorder#recordThrownBy}). Never fails: the engine is propagating an
+   * error, and telling the agent about it must not turn it into another.
    */
-  private Boolean recordThrown(String errorCode) {
+  private void recordThrown(ExecutionEntity thrower, String errorCode) {
     try {
-      return AgenticUncaughtErrorRecorder.recordThrownBy(thrower(), attachedTo, errorCode);
+      AgenticUncaughtErrorRecorder.recordThrownBy(thrower, scope, errorCode);
     } catch (RuntimeException e) {
-      LOG.warn("Could not record the BPMN error nothing caught in '{}' where it was thrown; it is"
-          + " recorded where an activity ends, if one does.", attachedTo, e);
-      return null;
+      LOG.warn("Could not record the BPMN error nothing caught in '{}' where it was thrown; the"
+          + " agent is told the tool finished.", attachedTo, e);
     }
   }
 
   /**
-   * The execution that threw the error being offered: the one the running operation belongs to,
-   * as a delegate, a script or an error end event throws. Null when a person or an external task
-   * worker ends a task with an error: no operation of the task's runs then, and one that does, a
-   * delegate that ended another's task through the services, is not the thrower.
+   * The execution that threw the error being offered: the one whose operation runs, as a delegate,
+   * a script or an error end event throws. Null when the error comes from no operation of the
+   * running command, as when a person or an external task worker ends a task with an error, or a
+   * delegate does so through the services: the current context is then the one the command began
+   * with, none or the calling delegate's, which did not throw it (see {@link AgenticCommandStart}).
    */
   private static ExecutionEntity thrower() {
-    CommandInvocationContext invocation = Context.getCommandInvocationContext();
-    Object command = (invocation == null) ? null : invocation.getCommand();
-    if (command instanceof HandleTaskBpmnErrorCmd
-        || command instanceof HandleExternalTaskBpmnErrorCmd) {
+    BpmnExecutionContext context = Context.getBpmnExecutionContext();
+    if (context == null) {
       return null;
     }
-    BpmnExecutionContext context = Context.getBpmnExecutionContext();
-    return (context == null) ? null : context.getExecution();
+    Boolean began = AgenticCommandStart.isWhatTheCommandBeganWith(context);
+    if (began == null) {
+      // Not known: an engine built without the interceptor. The commands that end a task with an
+      // error from no operation are the ones to tell by name.
+      CommandInvocationContext invocation = Context.getCommandInvocationContext();
+      Object command = (invocation == null) ? null : invocation.getCommand();
+      began = command instanceof HandleTaskBpmnErrorCmd
+          || command instanceof HandleExternalTaskBpmnErrorCmd
+          || command instanceof CompleteExternalTaskCmd
+          || command instanceof HandleExternalTaskFailureCmd;
+    }
+    return began ? null : context.getExecution();
   }
 
   /** Whether a watch on a scope noted an error on this thread that nothing has taken yet. */
@@ -377,29 +409,29 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   }
 
   /**
-   * The code of a BPMN error thrown inside the agentic scope {@code scope} in the running command,
-   * which nothing caught on its way out of it, or null (CIB7-2438). Taken with every other such
-   * note of the command, of the scopes further out too: one error is ended once, by the activity
-   * that threw it.
+   * The note of a BPMN error thrown inside the agentic scope {@code scope} in the running command
+   * from no operation, which nothing caught on its way out of it, or null (CIB7-2438); its code
+   * may be null, an error end event may throw one without. Taken with every other such note of the
+   * command, of the scopes further out too: one error is ended once, by the task that threw it.
    */
-  static String takeUncaughtIn(ScopeImpl scope) {
+  static Caught takeUncaughtIn(ScopeImpl scope) {
     List<Caught> uncaught = UNCAUGHT_IN_SCOPE.get();
     if (uncaught == null) {
       return null;
     }
     CommandContext command = Context.getCommandContext();
-    String errorCode = null;
+    Caught found = null;
     // The newest: one an earlier error left behind is not this one's.
-    for (int i = uncaught.size() - 1; i >= 0 && errorCode == null; i--) {
+    for (int i = uncaught.size() - 1; i >= 0 && found == null; i--) {
       Caught one = uncaught.get(i);
-      if (one.command == command && one.attachedTo.equals(scope.getId())) {
-        errorCode = one.errorCode;
+      if (one.command == command && AgenticUncaughtErrorRecorder.isSameScope(one.scope, scope)) {
+        found = one;
       }
     }
-    if (errorCode != null) {
+    if (found != null) {
       removeOf(UNCAUGHT_IN_SCOPE, command);
     }
-    return errorCode;
+    return found;
   }
 
   /** Whether {@code caught} is of the running command and of a definition on {@code attachedTo}. */

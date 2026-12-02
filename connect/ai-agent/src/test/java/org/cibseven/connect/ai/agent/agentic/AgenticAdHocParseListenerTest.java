@@ -180,13 +180,30 @@ public class AgenticAdHocParseListenerTest {
         + " targetRef='e1' /><endEvent id='e1' /></subProcess>"
         + "<serviceTask id='worker' camunda:type='external' camunda:topic='buchen' />"
         + "<serviceTask id='rechnen' camunda:expression='${1}' />"
+        + "<sendTask id='senden' camunda:type='external' camunda:topic='senden' />"
+        + "<businessRuleTask id='regeln' camunda:type='external' camunda:topic='regeln' />"
+        + "<subProcess id='melden'><startEvent id='m0' />"
+        + "<sequenceFlow id='m1' sourceRef='m0' targetRef='zwischen' />"
+        + "<intermediateThrowEvent id='zwischen'><messageEventDefinition"
+        + " camunda:type='external' camunda:topic='zwischen' /></intermediateThrowEvent>"
+        + "<sequenceFlow id='m2' sourceRef='zwischen' targetRef='nachricht' />"
+        + "<endEvent id='nachricht'><messageEventDefinition camunda:type='external'"
+        + " camunda:topic='nachricht' /></endEvent></subProcess>"
         + "</adHocSubProcess>"));
 
-    for (String id : new String[] {"draussen", "innen", "worker"}) {
+    String[] recording = {"draussen", "innen", "worker", "senden", "regeln", "zwischen",
+        "nachricht"};
+    for (String id : recording) {
       assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
     }
-    for (String id : new String[] {"adHoc", "sub", "s1", "e1", "rechnen"}) {
+    for (String id : new String[] {"adHoc", "sub", "s1", "e1", "rechnen", "melden", "m0"}) {
       assertThat(uncaughtErrorRecordersOn(id)).as(id).isZero();
+    }
+
+    // Parsed again, from a cache emptied: still once.
+    config.getDeploymentCache().discardProcessDefinitionCache();
+    for (String id : recording) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id + ", parsed again").isOne();
     }
   }
 
@@ -3001,8 +3018,8 @@ public class AgenticAdHocParseListenerTest {
   /**
    * How many listeners of ours sit on the activity, custom or built in. Counting all of them says
    * nothing: the engine puts two on every activity of its own accord. Not counted either: the
-   * recorder of errors nothing catches, which sits on every activity inside an agentic scope and
-   * only records (CIB7-2438).
+   * recorder of errors nothing catches, which sits on every user task and external task of every
+   * process and only records (CIB7-2438).
    *
    * <p>The deployment cache needs a command context, so this runs as a command.
    */

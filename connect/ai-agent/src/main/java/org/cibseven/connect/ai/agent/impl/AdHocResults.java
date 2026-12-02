@@ -447,8 +447,11 @@ public final class AdHocResults {
         uncaught.put(THROWN_AT, thrownAt);
         uncaught.put(WITHIN, within);
         // A code is what a script, a delegate or a worker threw: process data, capped like a name.
-        uncaught.put(ERROR_CODE,
-                AdHocSubProcessTool.truncate(errorCode, AdHocSubProcessTool.MAX_NAME_CHARS));
+        // An error declared without a code has none.
+        if (errorCode != null) {
+            uncaught.put(ERROR_CODE,
+                    AdHocSubProcessTool.truncate(errorCode, AdHocSubProcessTool.MAX_NAME_CHARS));
+        }
         List<Map<String, Object>> interrupted = interruptions(handle);
         if (!interrupted.contains(uncaught)) {
             interrupted.add(uncaught);
@@ -836,15 +839,19 @@ public final class AdHocResults {
             if (isUncaught(one)) {
                 int j = uncaughtShown.size();
                 Map<String, Object> fields = new LinkedHashMap<String, Object>();
-                fields.put(ERROR_CODE, one.get(ERROR_CODE));
+                if (one.get(ERROR_CODE) != null) {
+                    fields.put(ERROR_CODE, one.get(ERROR_CODE));
+                }
                 fields.put(THROWN_AT, one.get(THROWN_AT));
                 uncaughtShown.add(fields);
 
                 Object thrownAt = one.get(THROWN_AT);
                 boolean inIt = tool != null && tool.equals(one.get(WITHIN));
                 uncaughtInTheTool |= inIt;
-                String error = " in a BPMN error that nothing in the process catches, whose code is"
-                        + " in uncaughtErrors[" + j + "].errorCode";
+                String error = (one.get(ERROR_CODE) != null)
+                        ? " in a BPMN error that nothing in the process catches, whose code is in"
+                                + " uncaughtErrors[" + j + "].errorCode"
+                        : " in a BPMN error without a code that nothing in the process catches";
                 boolean running = Boolean.TRUE.equals(gathered.get(STILL_RUNNING));
                 uncaught.add(inIt && running
                         ? "a branch of its flow ended" + (thrownAt.equals(tool) ? ""
