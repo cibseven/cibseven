@@ -374,6 +374,27 @@ public class AgentConnectorReasoningTest {
   }
 
   @Test
+  public void executeSendsNothingForEmptyMcpServerList() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .mcpServers("[]")))
+        .isNull();
+  }
+
+  /** Malformed mcpServers still fails where the MCP clients are set up, after the model. */
+  @Test
+  public void executeStillReportsMalformedMcpServersAfterCreateChatModel() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .mcpServers("not json")))
+        .isEqualTo("none");
+    assertThat(AgentConnectorImpl.declaresMcpServers("not json")).isTrue();
+    assertThat(AgentConnectorImpl.declaresMcpServers("[]")).isFalse();
+    assertThat(AgentConnectorImpl.declaresMcpServers("  ")).isFalse();
+    assertThat(AgentConnectorImpl.declaresMcpServers(null)).isFalse();
+  }
+
+  @Test
   public void executeSendsNothingWithoutTools() {
     assertThat(reasoningEffortSeenByCreateChatModel(
         connector -> connector.createRequest().agentName("agent").message("hi")))

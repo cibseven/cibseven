@@ -337,7 +337,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       // else 'none' where OpenAI rejects tools without it (CIB7-3005). Written onto the request,
       // which lives for this call only, so createChatModel and its test overrides pick it up.
       boolean toolsSent = !tools.isEmpty()
-          || (request.getMcpServers() != null && !request.getMcpServers().isBlank())
+          || declaresMcpServers(request.getMcpServers())
           || agenticScope != null;
       String reasoningEffort = effectiveReasoningEffort(request, baseUrl, toolsSent);
       if (!Objects.equals(reasoningEffort, request.getReasoningEffort())) {
@@ -2496,6 +2496,19 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           .build();
     }
     return new AllMiniLmL6V2EmbeddingModel();
+  }
+
+  /**
+   * Whether {@code mcpServers} names at least one server, so the model gets MCP tools. An empty
+   * array names none. Malformed input counts as declared: it is reported where the MCP clients
+   * are set up, as before, not here.
+   */
+  static boolean declaresMcpServers(String raw) {
+    try {
+      return !parseMcpServers(raw).isEmpty();
+    } catch (AgentConnectorException e) {
+      return true;
+    }
   }
 
   /** The built-in reasoning effort fallback, see {@link #effectiveReasoningEffort}. */
