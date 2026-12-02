@@ -32,7 +32,10 @@ import org.cibseven.bpm.engine.delegate.VariableScope;
 import org.cibseven.bpm.engine.impl.Condition;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.CallableElementActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ClassDelegateActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.CustomActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.ExternalTaskActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ServiceTaskDelegateExpressionActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.ParallelMultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
@@ -235,28 +238,34 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     recordUncaughtErrorsOfWorkers(activity);
   }
 
-  /** A message intermediate throw event may be an external task too. */
+  /** A message intermediate throw event may be an external task, or a delegate, too. */
   @Override
   public void parseIntermediateThrowEvent(Element intermediateEventElement, ScopeImpl scope,
       ActivityImpl activity) {
     recordUncaughtErrorsOfWorkers(activity);
   }
 
-  /** A message end event may be an external task too. */
+  /** A message end event may be an external task, or a delegate, too. */
   @Override
   public void parseEndEvent(Element endEventElement, ScopeImpl scope, ActivityImpl activity) {
     recordUncaughtErrorsOfWorkers(activity);
   }
 
   /**
-   * An external task, whose worker may end it with a BPMN error, records such an error nothing
-   * catches (CIB7-2438). So does a user task. In every process, not only inside an agentic scope:
-   * the task may be in a process a call activity tool calls, and the error is the tool's. Neither
-   * a person nor a worker throws from an execution, so the agentic scope's watch cannot tell which
-   * activity threw; the task's own end, which the engine runs as if the task had completed, can.
+   * An activity that may throw a BPMN error from no operation of its own records such an error
+   * nothing catches (CIB7-2438): an external task, whose worker may end it with one, and a
+   * delegate the engine signals, through {@code RuntimeService.signal}, whose {@code signal()}
+   * may throw one. So does a user task. In every process, not only inside an agentic scope: the
+   * activity may be in a process a call activity tool calls, and the error is the tool's. None of
+   * them throws from an operation, so the agentic scope's watch cannot tell which activity threw;
+   * the activity's own end, which the engine runs as if it had completed, can.
    */
   protected static void recordUncaughtErrorsOfWorkers(ActivityImpl activity) {
-    if (activity.getActivityBehavior() instanceof ExternalTaskActivityBehavior) {
+    Object behavior = activity.getActivityBehavior();
+    if (behavior instanceof ExternalTaskActivityBehavior
+        || behavior instanceof ClassDelegateActivityBehavior
+        || behavior instanceof ServiceTaskDelegateExpressionActivityBehavior
+        || behavior instanceof CustomActivityBehavior) {
       addUncaughtErrorRecorder(activity);
     }
   }

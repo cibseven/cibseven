@@ -175,6 +175,30 @@ public final class AdHocResults {
     private static final String WITHIN = "within";
 
     /**
+     * How often the same error of the same activity was thrown, when more than once: another
+     * instance of a multi-instance tool, or another branch, threw it again.
+     */
+    private static final String TIMES = "times";
+
+    /**
+     * Marks an error a call activity ended in that was thrown in the process it called, as it left
+     * that process: the activity that threw it is in there, and {@link #THROWN_AT} names the call
+     * activity.
+     */
+    private static final String FROM_CALLED_PROCESS = "fromCalledProcess";
+
+    /**
+     * How many distinct uncaught BPMN errors one performance lists at most. A tool whose flow
+     * loops through a throwing activity, or a multi-instance tool with many failing instances, must
+     * not fill the variable and the prompt with them: the errors beyond are counted only, under
+     * {@link #NOT_LISTED}, in an entry of their own.
+     */
+    static final int MAX_UNCAUGHT_ERRORS = 10;
+
+    /** Key of the entry that counts the uncaught BPMN errors beyond {@link #MAX_UNCAUGHT_ERRORS}. */
+    private static final String NOT_LISTED = "uncaughtErrorsNotListed";
+
+    /**
      * Marks what {@link #describeEnd} is given as a performance that still runs: an error nothing
      * caught ended one activity of its flow, and the rest goes on (CIB7-2438). Never stored.
      */
@@ -433,12 +457,15 @@ public final class AdHocResults {
      * <p>Added after what was recorded before, and never forgotten: the activity's flow stopped
      * there, and a later completion of the same activity, by another instance of a multi-instance
      * tool or on another branch, does not undo it. The same error of the same activity is listed
-     * once.
+     * once, with how often it was thrown. At most {@link #MAX_UNCAUGHT_ERRORS} are listed; the
+     * errors beyond are counted only.
      *
+     * @param fromCalledProcess whether {@code thrownAt} is a call activity the error left the
+     *     process it called through
      * @return whether it is recorded on a performance, now or before
      */
     public static boolean recordUncaughtError(ExecutionEntity execution, String thrownAt,
-            String within, String errorCode) {
+            String within, String errorCode, boolean fromCalledProcess) {
         ExecutionEntity handle = performanceOf(execution);
         if (handle == null) {
             return false;
@@ -446,6 +473,9 @@ public final class AdHocResults {
         Map<String, Object> uncaught = new TreeMap<String, Object>();
         uncaught.put(THROWN_AT, thrownAt);
         uncaught.put(WITHIN, within);
+        if (fromCalledProcess) {
+            uncaught.put(FROM_CALLED_PROCESS, Boolean.TRUE);
+        }
         // A code is what a script, a delegate or a worker threw: process data, capped like a name.
         // An error declared without a code has none.
         if (errorCode != null) {
@@ -453,16 +483,48 @@ public final class AdHocResults {
                     AdHocSubProcessTool.truncate(errorCode, AdHocSubProcessTool.MAX_NAME_CHARS));
         }
         List<Map<String, Object>> interrupted = interruptions(handle);
-        if (!interrupted.contains(uncaught)) {
-            interrupted.add(uncaught);
-            handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
+        int listed = 0;
+        Map<String, Object> notListed = null;
+        Map<String, Object> same = null;
+        for (Map<String, Object> one : interrupted) {
+            if (one.get(NOT_LISTED) != null) {
+                notListed = one;
+            } else if (isUncaught(one)) {
+                listed++;
+                Map<String, Object> key = new TreeMap<String, Object>(one);
+                key.remove(TIMES);
+                if (key.equals(uncaught)) {
+                    same = one;
+                }
+            }
         }
+        if (same != null) {
+            same.put(TIMES, Integer.valueOf(timesOf(same, TIMES) + 1));
+        } else if (listed < MAX_UNCAUGHT_ERRORS) {
+            interrupted.add(uncaught);
+        } else if (notListed != null) {
+            notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED) + 1));
+        } else {
+            Map<String, Object> counter = new TreeMap<String, Object>();
+            counter.put(NOT_LISTED, Integer.valueOf(1));
+            interrupted.add(counter);
+        }
+        handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
         return true;
     }
 
-    /** Whether {@code one}, of what {@link #INTERRUPTED} holds, is a BPMN error nothing caught. */
+    /** The count under {@code key} in {@code one}: 1 when there is none. */
+    private static int timesOf(Map<?, ?> one, String key) {
+        Object times = one.get(key);
+        return (times instanceof Number) ? Math.max(1, ((Number) times).intValue()) : 1;
+    }
+
+    /**
+     * Whether {@code one}, of what {@link #INTERRUPTED} holds, is a BPMN error nothing caught, or
+     * the count of those not listed.
+     */
     private static boolean isUncaught(Map<?, ?> one) {
-        return one.get(THROWN_AT) != null;
+        return one.get(THROWN_AT) != null || one.get(NOT_LISTED) != null;
     }
 
     /**
@@ -616,7 +678,7 @@ public final class AdHocResults {
         gathered.put(STILL_RUNNING, Boolean.TRUE);
         Map<String, Object> described = new LinkedHashMap<String, Object>();
         String note = describeEnd(gathered, described);
-        for (String key : Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS)) {
+        for (String key : Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS, NOT_LISTED)) {
             if (described.get(key) != null) {
                 into.put(key, described.get(key));
             }
@@ -676,6 +738,9 @@ public final class AdHocResults {
             Map<String, Object> entry = describe(entries.get(index));
             // What the values take in the prompt as written, not their toString (CIB7-2233).
             budget -= AdHocToolProvider.writtenLength(entry.get("results"));
+            // So does how its flow ended: the lists of interruptions and of uncaught errors.
+            budget -= AdHocToolProvider.writtenLength(entry.get(INTERRUPTED_BY))
+                    + AdHocToolProvider.writtenLength(entry.get(UNCAUGHT_ERRORS));
             described.add(entry);
         }
         if (note != null) {
@@ -779,7 +844,11 @@ public final class AdHocResults {
      * caught, each with its code and the activity that threw it (CIB7-2438). The engine ended that
      * activity as if it had completed. {@code status} {@code uncaughtError} when one was thrown
      * by the tool or inside it, which then did not complete; it is how the tool itself ended, so
-     * it says more than {@code interrupted}. Thrown further along the chain, the tool ran.
+     * it says more than {@code interrupted}. Thrown further along the chain, the tool ran. An
+     * error thrown more than once there says how often in {@code times}; errors beyond
+     * {@link #MAX_UNCAUGHT_ERRORS} are counted in {@code uncaughtErrorsNotListed} only. Thrown in
+     * a process a call activity called, it names the call activity, marked
+     * {@code fromCalledProcess}.
      *
      * <p>A performance that completed gets no status here: the state block shows it as it did
      * before, and a tool result says {@code finished} itself.
@@ -835,7 +904,12 @@ public final class AdHocResults {
         boolean uncaughtInTheTool = false;
         List<String> what = new ArrayList<String>();
         List<String> uncaught = new ArrayList<String>();
+        int notListed = 0;
         for (Map<?, ?> one : interrupted) {
+            if (one.get(NOT_LISTED) != null) {
+                notListed += timesOf(one, NOT_LISTED);
+                continue;
+            }
             if (isUncaught(one)) {
                 int j = uncaughtShown.size();
                 Map<String, Object> fields = new LinkedHashMap<String, Object>();
@@ -843,15 +917,25 @@ public final class AdHocResults {
                     fields.put(ERROR_CODE, one.get(ERROR_CODE));
                 }
                 fields.put(THROWN_AT, one.get(THROWN_AT));
+                boolean called = Boolean.TRUE.equals(one.get(FROM_CALLED_PROCESS));
+                if (called) {
+                    fields.put(FROM_CALLED_PROCESS, Boolean.TRUE);
+                }
+                if (timesOf(one, TIMES) > 1) {
+                    fields.put(TIMES, Integer.valueOf(timesOf(one, TIMES)));
+                }
                 uncaughtShown.add(fields);
 
                 Object thrownAt = one.get(THROWN_AT);
                 boolean inIt = tool != null && tool.equals(one.get(WITHIN));
                 uncaughtInTheTool |= inIt;
+                String from = called
+                        ? " from the process '" + thrownAt + "' called" : "";
                 String error = (one.get(ERROR_CODE) != null)
-                        ? " in a BPMN error that nothing in the process catches, whose code is in"
-                                + " uncaughtErrors[" + j + "].errorCode"
-                        : " in a BPMN error without a code that nothing in the process catches";
+                        ? " in a BPMN error" + from + " that nothing in the process catches, whose"
+                                + " code is in uncaughtErrors[" + j + "].errorCode"
+                        : " in a BPMN error without a code" + from + " that nothing in the"
+                                + " process catches";
                 boolean running = Boolean.TRUE.equals(gathered.get(STILL_RUNNING));
                 uncaught.add(inIt && running
                         ? "a branch of its flow ended" + (thrownAt.equals(tool) ? ""
@@ -898,6 +982,11 @@ public final class AdHocResults {
         }
         if (!uncaughtShown.isEmpty()) {
             into.put(UNCAUGHT_ERRORS, uncaughtShown);
+            if (notListed > 0) {
+                into.put(NOT_LISTED, Integer.valueOf(notListed));
+                uncaught.add("further BPMN errors that nothing in the process catches ended"
+                        + " activities of its flow, how many is in uncaughtErrorsNotListed");
+            }
             parts.addAll(uncaught);
         }
         String events = String.join("; ", parts);

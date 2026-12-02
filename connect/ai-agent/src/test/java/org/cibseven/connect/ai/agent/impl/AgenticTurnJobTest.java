@@ -55,8 +55,10 @@ import org.cibseven.bpm.engine.ProcessEngineConfiguration;
 import org.cibseven.bpm.engine.TaskService;
 import org.cibseven.bpm.engine.delegate.BpmnError;
 import org.cibseven.bpm.engine.delegate.DelegateExecution;
+import org.cibseven.bpm.engine.delegate.DelegateTask;
 import org.cibseven.bpm.engine.delegate.Expression;
 import org.cibseven.bpm.engine.delegate.JavaDelegate;
+import org.cibseven.bpm.engine.delegate.TaskListener;
 import org.cibseven.bpm.engine.externaltask.LockedExternalTask;
 import org.cibseven.bpm.engine.history.HistoricVariableInstance;
 import org.cibseven.bpm.engine.history.HistoricVariableUpdate;
@@ -68,6 +70,8 @@ import org.cibseven.bpm.engine.impl.el.ReadOnlyMapELResolver;
 import org.cibseven.bpm.engine.impl.jobexecutor.JobExecutor;
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.DeploymentCache;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
+import org.cibseven.bpm.engine.impl.pvm.delegate.ActivityExecution;
+import org.cibseven.bpm.engine.impl.pvm.delegate.SignallableActivityBehavior;
 import org.cibseven.bpm.engine.repository.DeploymentBuilder;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
 import org.cibseven.bpm.engine.impl.variable.serializer.AbstractObjectValueSerializer;
@@ -121,8 +125,6 @@ public class AgenticTurnJobTest {
   private boolean spinJsonWithMapTypeDetector;
   /** Builds the engine without the AI agent's command start interceptor (CIB7-2438). */
   private boolean withoutCommandStart;
-  /** Builds the engine with {@code enableExceptionsAfterUnhandledBpmnError} on. */
-  private boolean exceptionsAfterUnhandledBpmnError;
   private final ConcurrentLinkedQueue<String> script = new ConcurrentLinkedQueue<>();
   private ProcessEngine engine;
 
@@ -3127,6 +3129,38 @@ public class AgenticTurnJobTest {
     }
   }
 
+  /** Ends the locked external task of {@code buchen} with a BPMN error, as its worker. */
+  public static class EndsBuchenWithAnError implements JavaDelegate {
+    @Override
+    public void execute(DelegateExecution execution) {
+      org.cibseven.bpm.engine.ExternalTaskService tasks =
+          execution.getProcessEngineServices().getExternalTaskService();
+      tasks.handleBpmnError(tasks.createExternalTaskQuery().activityId("buchen").singleResult()
+          .getId(), "worker", "KEIN_BESTAND");
+    }
+  }
+
+  /** Waits, and throws a BPMN error when signalled. */
+  public static class ThrowsWhenSignalled implements SignallableActivityBehavior {
+    @Override
+    public void execute(ActivityExecution execution) {
+      // waits for the signal
+    }
+
+    @Override
+    public void signal(ActivityExecution execution, String signalEvent, Object signalData) {
+      throw new BpmnError("SIGNALISIERT");
+    }
+  }
+
+  /** A task listener that throws a BPMN error, whatever its event. */
+  public static class ThrowsOnTaskEvent implements TaskListener {
+    @Override
+    public void notify(DelegateTask task) {
+      throw new BpmnError("VERWORFEN");
+    }
+  }
+
   /** Throws the BPMN error whose code its field {@code code} names, with {@code message} if set. */
   public static class ThrowsTheCode implements JavaDelegate {
     private Expression code;
@@ -4056,7 +4090,9 @@ public class AgenticTurnJobTest {
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]")
         .contains("'anfang' ran; its flow ended at 'werfen' in a BPMN error that nothing in the"
             + " process catches")
-        .doesNotContain("did not complete");
+        .doesNotContain("did not complete")
+        .as("the tool ran: nothing of its work to check")
+        .doesNotContain("Do not treat its work as done");
   }
 
   /**
@@ -4076,7 +4112,175 @@ public class AgenticTurnJobTest {
 
     assertThat(toolResults(requestBodies.get(1)))
         .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\","
+            + "\"times\":2}]");
+  }
+
+  /**
+   * A multi-instance tool whose many instances each throw an error of their own that nothing
+   * catches: the first ten are listed, the rest only counted, so the prompt stays bounded.
+   */
+  @Test
+  public void manyErrorsNothingCatchesAreListedUpToALimitAndCounted() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='buchen' name='Buchen' camunda:class='"
+        + ThrowsTheCode.class.getName() + "'><extensionElements><camunda:field name='code'>"
+        + "<camunda:expression>E${loopCounter}</camunda:expression></camunda:field>"
+        + "</extensionElements><multiInstanceLoopCharacteristics><loopCardinality>13"
+        + "</loopCardinality></multiInstanceLoopCharacteristics></serviceTask>");
+
+    runWaitingTurn();
+
+    String result = toolResults(requestBodies.get(1));
+    assertThat(result)
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrorsNotListed\":3")
+        .contains("further BPMN errors that nothing in the process catches ended activities of"
+            + " its flow, how many is in uncaughtErrorsNotListed");
+    assertThat(result.split("\"thrownAt\"", -1)).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
+  }
+
+  /**
+   * A tool whose delegate waits and throws, when signalled, an error nothing catches: the engine
+   * runs the signal without an operation of its own, yet the tool is reported with the error.
+   */
+  @Test
+  public void aDelegateThatThrowsWhenSignalledIsReportedWithTheError() throws IOException {
+    script.add(toolCall("warten", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      <serviceTask id='warten' name='Warten' camunda:class='"
+        + ThrowsWhenSignalled.class.getName() + "' />");
+
+    runWaitingTurn();
+    engine.getRuntimeService().signal(engine.getRuntimeService().createExecutionQuery()
+        .activityId("warten").singleResult().getId());
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"warten\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"SIGNALISIERT\",\"thrownAt\":\"warten\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * A task listener on complete that throws an error nothing catches as a person completes a
+   * tool's task: the task ends in the error, and is reported with it.
+   */
+  @Test
+  public void aCompleteListenerThatThrowsIsReportedOnItsTask() throws IOException {
+    script.add(toolCall("pruefen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Abgelehnt."));
+    ProcessInstance pi = startWith("      <userTask id='pruefen' name='Pruefen'><extensionElements>"
+        + "<camunda:taskListener event='complete' class='" + ThrowsOnTaskEvent.class.getName()
+        + "' /></extensionElements></userTask>");
+
+    runWaitingTurn();
+    engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("pruefen").singleResult().getId());
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"pruefen\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"VERWORFEN\",\"thrownAt\":\"pruefen\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * A task listener on timeout that throws an error nothing catches as its timer fires, in a job
+   * of its own: the tool's task ends in the error, and is reported with it.
+   */
+  @Test
+  public void aTimeoutListenerThatThrowsIsReportedOnItsTask() throws IOException {
+    script.add(toolCall("pruefen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Zu spaet."));
+    ProcessInstance pi = startWith("      <userTask id='pruefen' name='Pruefen'><extensionElements>"
+        + "<camunda:taskListener event='timeout' id='frist' class='"
+        + ThrowsOnTaskEvent.class.getName() + "'><timerEventDefinition><timeDuration>PT1H"
+        + "</timeDuration></timerEventDefinition></camunda:taskListener></extensionElements>"
+        + "</userTask>");
+
+    // The turn runs the process's jobs to the end, the timer of the listener among them.
+    runWaitingTurn();
+
+    assertThat(laterStateBlocks())
+        .contains("\"activityId\":\"pruefen\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"VERWORFEN\",\"thrownAt\":\"pruefen\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * An external task whose {@code camunda:errorEventDefinition} turns the worker's completion into
+   * an error nothing catches: the tool is reported with that error, not as finished.
+   */
+  @Test
+  public void aWorkersCompletionAnErrorEventDefinitionTurnsIntoAnErrorIsReported()
+      throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      <serviceTask id='buchen' name='Buchen'"
+        + " camunda:type='external' camunda:topic='buchen'><extensionElements>"
+        + "<camunda:errorEventDefinition id='pruefung' errorRef='errPruefung'"
+        + " expression='${true}' /></extensionElements></serviceTask>",
+        "  <error id='errPruefung' errorCode='PRUEFUNG' />");
+
+    runWaitingTurn();
+    List<LockedExternalTask> locked = engine.getExternalTaskService().fetchAndLock(1, "worker")
+        .topic("buchen", 60000L).execute();
+    assertThat(locked).hasSize(1);
+    engine.getExternalTaskService().complete(locked.get(0).getId(), "worker");
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"buchen\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"PRUEFUNG\",\"thrownAt\":\"buchen\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * Without the command start interceptor: a delegate of another process ends a tool's external
+   * task through the external task service with an error nothing catches. The delegate's execution
+   * is the current one; the command tells the error is the external task's.
+   */
+  @Test
+  public void withoutTheCommandStartADelegatesErrorOnAnExternalTaskIsReportedOnIt()
+      throws IOException {
+    withoutCommandStart = true;
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      <serviceTask id='buchen' name='Buchen'"
+        + " camunda:type='external' camunda:topic='buchen' />");
+    engine.getRepositoryService().createDeployment().addString("aufraeumen.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/aufraeumen'>"
+        + "<process id='aufraeumen' isExecutable='true'>"
+        + "<startEvent id='as' /><sequenceFlow id='a0' sourceRef='as' targetRef='beenden' />"
+        + "<serviceTask id='beenden' camunda:class='" + EndsBuchenWithAnError.class.getName()
+        + "' /><sequenceFlow id='a1' sourceRef='beenden' targetRef='ae' /><endEvent id='ae' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+    assertThat(engine.getExternalTaskService().fetchAndLock(1, "worker").topic("buchen", 60000L)
+        .execute()).hasSize(1);
+    engine.getRuntimeService().startProcessInstanceByKey("aufraeumen");
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"buchen\"")
+        .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]");
+    assertThat(alive(pi)).isFalse();
   }
 
   /**
@@ -4193,10 +4397,14 @@ public class AgenticTurnJobTest {
 
     assertThat(toolResults(requestBodies.get(1)))
         .contains("\"status\":\"waiting\"")
-        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\"}]")
-        .contains("'erstatten' has not finished: a branch of its flow ended in a BPMN error")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\","
+            + "\"fromCalledProcess\":true}]")
+        .contains("'erstatten' has not finished: a branch of its flow ended in a BPMN error from"
+            + " the process 'erstatten' called that nothing in the process catches")
         .contains("Do not treat its work as done, and check whether any of it took effect")
-        .doesNotContain("did not complete");
+        .doesNotContain("did not complete")
+        .as("an error nothing caught is no interruption")
+        .doesNotContain("interruptedBy");
 
     engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
         .taskDefinitionKey("warten").singleResult().getId());
@@ -4205,7 +4413,8 @@ public class AgenticTurnJobTest {
     assertThat(lastUserMessage(requestBodies.get(2)))
         .contains("\"activityId\":\"erstatten\"")
         .contains("\"status\":\"uncaughtError\"")
-        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\"}]");
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\","
+            + "\"fromCalledProcess\":true}]");
     assertThat(alive(pi)).isFalse();
   }
 
@@ -4248,7 +4457,8 @@ public class AgenticTurnJobTest {
     assertThat(lastUserMessage(requestBodies.get(2)))
         .contains("\"activityId\":\"erstatten\"")
         .contains("\"status\":\"uncaughtError\"")
-        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"erstatten\"}]");
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"erstatten\","
+            + "\"fromCalledProcess\":true}]");
     assertThat(alive(pi)).isFalse();
   }
 
@@ -4379,26 +4589,6 @@ public class AgenticTurnJobTest {
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"pruefen\"}]")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"NEIN\",\"thrownAt\":\"worker\"}]");
     assertThat(alive(pi)).isFalse();
-  }
-
-  /**
-   * With {@code enableExceptionsAfterUnhandledBpmnError} on, the engine does not end the tool as
-   * if it had completed: it fails the command. Nothing is recorded as an error nothing caught.
-   */
-  @Test
-  public void withExceptionsAfterUnhandledErrorsNothingIsRecordedAsUncaught() throws IOException {
-    exceptionsAfterUnhandledBpmnError = true;
-    script.add(toolCall("buchen", "{}"));
-    script.add(answer("Gescheitert."));
-    startWith("      " + throwingTool("buchen", "KEIN_BESTAND"));
-
-    try {
-      runWaitingTurn();
-    } catch (RuntimeException expected) {
-      // The engine's own handling: the command fails.
-    }
-
-    assertThat(String.join("\n", requestBodies)).doesNotContain("uncaughtError");
   }
 
   /**
@@ -5593,7 +5783,6 @@ public class AgenticTurnJobTest {
         }
       });
     }
-    configuration.setEnableExceptionsAfterUnhandledBpmnError(exceptionsAfterUnhandledBpmnError);
     if (spinJsonWithMapTypeDetector) {
       configuration.setDefaultSerializationFormat(Variables.SerializationDataFormats.JSON.getName());
       plugins.add(new SpinWithMapTypeDetector());

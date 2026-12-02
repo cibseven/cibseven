@@ -41,6 +41,13 @@ import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
  *
  * <p>After the engine's command context interceptor, so the command's invocation context is set;
  * one instance per interceptor chain, since an interceptor knows its next.
+ * {@link AgenticAdHocProcessEnginePlugin} adds it to the custom post command interceptors of both
+ * chains. An engine configured with chains of its own, or a plugin after this one that replaces
+ * those lists, keeps it by adding a new instance to each chain after the command context
+ * interceptor, and the plugin warns at start when a chain lacks one. Without it, errors are
+ * attributed by the command that runs: a person's or a worker's error by the task or external
+ * task service command, every other one, a task listener's among them, to the operation it was
+ * thrown from, which for a listener of a task the command ends may name the wrong activity.
  */
 public class AgenticCommandStart extends CommandInterceptor {
 

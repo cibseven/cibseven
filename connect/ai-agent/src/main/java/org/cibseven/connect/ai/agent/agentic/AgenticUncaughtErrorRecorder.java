@@ -76,7 +76,7 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       AgenticCaughtError.Caught noted = AgenticCaughtError.takeUncaughtIn(scope);
       if (noted != null) {
         AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activityOf(at)),
-            chainActivityOf(activityOf(at), scope), noted.errorCode());
+            chainActivityOf(activityOf(at), scope), noted.errorCode(), isInCalledProcess(entity, at));
       }
     } catch (RuntimeException e) {
       LOG.warn("Could not record that '{}' ended in a BPMN error nothing caught; the agent is"
@@ -87,16 +87,15 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
   /**
    * {@code execution} itself when it is inside an agentic scope; otherwise, in a called process,
    * the first execution up the chain of calling executions that is: a call activity tool. Null
-   * outside every agentic scope, or where an execution is at no activity.
+   * outside every agentic scope.
    */
   static ExecutionEntity toolExecutionOf(ExecutionEntity execution) {
     ExecutionEntity at = execution;
     while (at != null) {
       ActivityImpl activity = activityOf(at);
-      if (activity == null) {
-        return null;
-      }
-      if (agenticScopeOf(activity) != null) {
+      // At no activity, as a listener of the process throws: in a called process, its call
+      // activity is still the tool.
+      if (activity != null && agenticScopeOf(activity) != null) {
         return at;
       }
       ExecutionEntity instance = at.getProcessInstance();
@@ -107,16 +106,15 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
 
   /**
    * Records an error with the code {@code errorCode} that {@code thrower} threw and nothing caught
-   * on its way out of the agentic scope {@code watched}, on the activity the thrower is at, or, in
-   * a called process, on the call activity of the scope that called it.
+   * on its way out of the agentic scope {@code watch} is on, on the activity the thrower is at,
+   * or, in a called process, on the call activity of the scope that called it.
    *
-   * @param watched the scope, or null when the watch lost it, a definition read back from a
-   *     cache that serializes: then {@code watchedId} names it
+   * @param watch the watch on the agentic scope that was offered the error
    * @return whether it is recorded; not when the error is not this scope's to record: thrown by
    *     the scope itself, or inside an agentic scope nested in it, whose own watch recorded it; nor
    *     when the thrower is at no activity or the tool's performance is gone
    */
-  static boolean recordThrownBy(ExecutionEntity thrower, ScopeImpl watched, String watchedId,
+  static boolean recordThrownBy(ExecutionEntity thrower, AgenticCaughtError watch,
       String errorCode) {
     ExecutionEntity at = (thrower == null) ? null : toolExecutionOf(thrower);
     if (at == null) {
@@ -124,11 +122,20 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
     }
     ActivityImpl activity = activityOf(at);
     ScopeImpl scope = agenticScopeOf(activity);
-    if (!isWatched(scope, watched, watchedId)) {
+    if (!watch.isOn(scope)) {
       return false;
     }
     return AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
-        chainActivityOf(activity, scope), errorCode);
+        chainActivityOf(activity, scope), errorCode, isInCalledProcess(thrower, at));
+  }
+
+  /**
+   * Whether {@code thrower} is in a process {@code at}, a call activity tool, called, rather than
+   * {@code at} itself or in its process.
+   */
+  static boolean isInCalledProcess(ExecutionEntity thrower, ExecutionEntity at) {
+    return thrower != at && thrower.getProcessInstanceId() != null
+        && !thrower.getProcessInstanceId().equals(at.getProcessInstanceId());
   }
 
   /**
@@ -159,15 +166,6 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       activity = (ActivityImpl) execution.getTransition().getSource();
     }
     return activity;
-  }
-
-  /**
-   * Whether {@code scope} is the one a watch is on: {@code watched}, or, when the watch lost it,
-   * the scope of the id {@code watchedId}.
-   */
-  static boolean isWatched(ScopeImpl scope, ScopeImpl watched, String watchedId) {
-    return (watched != null) ? isSameScope(scope, watched)
-        : scope != null && scope.getId().equals(watchedId);
   }
 
   /** The innermost agentic scope around {@code activity}, or null outside every one. */
