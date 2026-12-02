@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.ProcessEngineConfiguration;
@@ -31,7 +30,6 @@ import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguratio
 import org.cibseven.bpm.engine.runtime.ProcessInstance;
 import org.cibseven.connect.ConnectorSwap;
 import org.cibseven.connect.ai.agent.AgentConnector;
-import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.AgentRequest;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -53,16 +51,14 @@ public class AdHocReasoningEffortTest {
 
   private final ConnectorSwap connectorSwap = new ConnectorSwap(AgentConnector.ID);
   private final List<String> seenReasoningEfforts = new ArrayList<>();
-  private Function<String, String> previousSettingsEnv;
+  private ServerDefaultsIsolation serverDefaults;
   private ProcessEngine engine;
 
   @BeforeEach
   public void setUp() {
-    // No OPENAI_BASE_URL from the build machine, so the default base URL applies.
-    previousSettingsEnv = ConnectorSettings.ENV_READER;
-    ConnectorSettings.ENV_READER = name -> null;
-    System.clearProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY);
-    System.clearProperty(AgentConnectorConstants.DEFAULT_MODEL_PROPERTY);
+    // No server default or OPENAI_BASE_URL from the build machine: the 'none' asserted below can
+    // only come from the built-in fallback.
+    serverDefaults = ServerDefaultsIsolation.isolate();
   }
 
   @AfterEach
@@ -72,7 +68,7 @@ public class AdHocReasoningEffortTest {
       engine.close();
       engine = null;
     }
-    ConnectorSettings.ENV_READER = previousSettingsEnv;
+    serverDefaults.restore();
   }
 
   @Test

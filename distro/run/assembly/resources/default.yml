@@ -120,7 +120,8 @@ cibseven:
   # Completions when tools are sent, which OpenAI requires there (CIB7-3005).
   # The server default is sent to every provider and model, so set it only if
   # all of them accept the value. Any value other than `none` makes OpenAI
-  # reject tools for `gpt-6-luna` over Chat Completions again.
+  # reject tools for `gpt-6-luna` over Chat Completions again; the connector
+  # logs a warning the first time that happens.
   #
   # Chat memory is stored as a process variable, so it survives restarts and
   # works with multiple engine replicas. To restore the old JVM-local behaviour
