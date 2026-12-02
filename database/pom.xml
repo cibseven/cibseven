@@ -53,6 +53,9 @@
       pass the password twice: XML encoded as database.password, as is as database.password.raw. -->
     <database.password.raw>${database.password}</database.password.raw>
 
+    <!-- Ping pooled connections of the engine tests before use (camunda.cfg.xml of the engine). -->
+    <jdbcPingEnabled>false</jdbcPingEnabled>
+
   </properties>
 
   <dependencyManagement>
@@ -586,6 +589,9 @@
         <database.url>jdbc:sqlserver://${database.host}:${database.port};databaseName=${database.name};encrypt=true;trustServerCertificate=false;loginTimeout=90</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the sqlserver profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
+        <!-- the Azure SQL gateway closes connections idle for 30 minutes: the pool of the cached test engine
+          would hand them out dead to the next test class that uses it -->
+        <jdbcPingEnabled>true</jdbcPingEnabled>
       </properties>
     </profile>
 

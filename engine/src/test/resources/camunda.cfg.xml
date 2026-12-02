@@ -36,6 +36,11 @@
 
     <property name="jdbcBatchProcessing" value="${jdbcBatchProcessing}"/>
 
+    <!-- validate pooled connections idle for more than a minute before use (on for Azure SQL only, see database/pom.xml) -->
+    <property name="jdbcPingEnabled" value="${jdbcPingEnabled}" />
+    <property name="jdbcPingQuery" value="SELECT 1" />
+    <property name="jdbcPingConnectionNotUsedFor" value="60000" />
+
     <!--<property name="idGenerator" ref="uuidGenerator" />-->
 
     <property name="enforceHistoryTimeToLive" value="false" />
