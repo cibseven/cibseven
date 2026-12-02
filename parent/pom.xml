@@ -74,7 +74,11 @@
     <version.wildfly.core>34.0.0.Final</version.wildfly.core>
 
     <version.tomcat10>10.1.61</version.tomcat10>
-    <version.tomcat>11.0.27</version.tomcat>
+    <!-- 11.0.29 fixes CVE-2026-116600, -116830, -118028, -121649 (Important) and CVE-2026-95517,
+         -118436 (Moderate) on top of 11.0.27 (11.0.28 was never released). CVE-2026-133325
+         (Critical, cluster TLS-PSK with TLS 1.3) is fixed only in the unreleased 11.0.30; Tomcat
+         clustering is not used. Bump to 11.0.30 once released. -->
+    <version.tomcat>11.0.29</version.tomcat>
 
     <version.arquillian>1.10.0.Final</version.arquillian>
     <version.shrinkwrap.resolvers>2.2.7</version.shrinkwrap.resolvers>
