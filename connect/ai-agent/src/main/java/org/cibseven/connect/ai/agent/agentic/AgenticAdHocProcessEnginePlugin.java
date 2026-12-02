@@ -119,8 +119,8 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
         || !hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequiresNew())) {
       LOG.warn("Engine '{}' runs commands without {}, so a BPMN error that nothing catches in an"
           + " agentic ad hoc sub process is attributed to the tool that threw it by the command"
-          + " that runs, not by the operation, and one a task listener throws may be put on the"
-          + " wrong activity. A plugin configured after the AI agent connector's may have replaced"
+          + " that runs, not by the operation, and one a task listener or a signalled delegate"
+          + " throws may be put on the wrong activity. A plugin configured after the AI agent connector's may have replaced"
           + " the custom post command interceptors; add a new {} to each command interceptor"
           + " chain, after the command context interceptor.",
           processEngineConfiguration.getProcessEngineName(),

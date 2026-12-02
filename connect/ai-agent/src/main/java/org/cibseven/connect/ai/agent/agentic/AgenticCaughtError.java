@@ -34,7 +34,6 @@ import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContextListener;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
-import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
 import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
 import org.slf4j.Logger;
@@ -239,10 +238,11 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   private final transient ActivityImpl scope;
 
   /**
-   * For the watch on an agentic scope, the key of its process, which with {@code attachedTo}
-   * names the scope where the watch lost {@code scope}, read back from a cache that serializes.
+   * For the watch on an agentic scope, the id of its process definition, which with
+   * {@code attachedTo} names the scope where the watch lost {@code scope}, read back from a cache
+   * that serializes. The id, not the key: a tool may call another version of the same process.
    */
-  private final String scopeProcessKey;
+  private final String scopeDefinitionId;
 
   /** Whether this is the watch on an agentic scope. */
   private final boolean onScope;
@@ -259,7 +259,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.watchOnly = false;
     this.onScope = false;
     this.scope = null;
-    this.scopeProcessKey = null;
+    this.scopeDefinitionId = null;
   }
 
   /**
@@ -274,7 +274,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.watchOnly = true;
     this.onScope = onScope;
     this.scope = onScope ? attachedTo : null;
-    this.scopeProcessKey = onScope ? processKeyOf(attachedTo) : null;
+    this.scopeDefinitionId = onScope ? definitionIdOf(attachedTo) : null;
     if (onScope) {
       setPrecedence(LAST);
     }
@@ -293,18 +293,17 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     return new AgenticCaughtError(scope, leaf, true);
   }
 
-  /** The key of the process {@code activity} is in, or null when not known. */
-  private static String processKeyOf(ScopeImpl activity) {
-    Object definition = (activity == null) ? null : activity.getProcessDefinition();
-    return (definition instanceof ProcessDefinitionEntity)
-        ? ((ProcessDefinitionEntity) definition).getKey() : null;
+  /** The id of the process definition {@code activity} is in, or null when not known. */
+  static String definitionIdOf(ScopeImpl activity) {
+    return (activity == null || activity.getProcessDefinition() == null) ? null
+        : activity.getProcessDefinition().getId();
   }
 
   /**
    * Whether {@code scope} is the agentic scope this watch is on: the same, or, should the
-   * definition have been parsed again, of the same id in the same process definition; where the
-   * watch lost its scope, of the same id in a process of the same key (CIB7-2438). The id alone is
-   * no name for it: a process a call activity tool calls may have a scope of the same id.
+   * definition have been parsed again, of the same id in the same process definition, also where
+   * the watch lost its scope (CIB7-2438). The id alone is no name for it: a process a call activity
+   * tool calls, another version of this one too, may have a scope of the same id.
    */
   boolean isOn(ScopeImpl scope) {
     if (scope == null || !onScope) {
@@ -314,7 +313,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       return AgenticUncaughtErrorRecorder.isSameScope(scope, this.scope);
     }
     return attachedTo.equals(scope.getId())
-        && scopeProcessKey != null && scopeProcessKey.equals(processKeyOf(scope));
+        && scopeDefinitionId != null && scopeDefinitionId.equals(definitionIdOf(scope));
   }
 
   /** Whether this is the watch on an agentic scope, not on an activity with boundary events. */
@@ -358,8 +357,8 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       ProcessEngineConfigurationImpl engine = Context.getProcessEngineConfiguration();
       if (engine != null && engine.isEnableExceptionsAfterUnhandledBpmnError()) {
         // The engine fails the command instead of ending the activity as if it had completed:
-        // nothing is swallowed, nothing to tell. Defensive only: the failed command rolls back
-        // whatever would be recorded, so no test can tell this return from its absence.
+        // nothing is swallowed, nothing to tell. Not only defensive: a delegate that catches the
+        // failure of a command it ran inside its own commits whatever would be recorded here.
         return;
       }
       ExecutionEntity thrower = thrower();
@@ -370,8 +369,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
             new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, this));
       } else {
         // Known where it was thrown: recorded there, or not this scope's; nothing to leave open.
-        Object thrownBy = (thrower.getActivityInstanceId() != null)
-            ? thrower.getActivityInstanceId() : thrower;
+        Object thrownBy = thrownBy(thrower);
         if (!isRecorded(command, thrownBy, errorCode)
             && AgenticUncaughtErrorRecorder.recordThrownBy(thrower, this, errorCode)) {
           Caught recorded = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
@@ -384,6 +382,19 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       LOG.warn("Could not record the BPMN error nothing caught in '{}'; the agent is told the tool"
           + " finished.", attachedTo, e);
     }
+  }
+
+  /**
+   * What names one throw of {@code thrower}: its execution, its activity instance, and the
+   * activity or sequence flow it is at. The activity instance alone does not: an execution that
+   * takes a sequence flow has left its activity's instance for that of its flow scope, which
+   * concurrent executions taking flows share.
+   */
+  private static String thrownBy(ExecutionEntity thrower) {
+    ActivityImpl activity = thrower.getActivity();
+    Object flow = (thrower.getTransition() == null) ? null : thrower.getTransition().getId();
+    return thrower.getId() + "|" + thrower.getActivityInstanceId() + "|"
+        + (activity == null ? null : activity.getId()) + "|" + flow;
   }
 
   /**

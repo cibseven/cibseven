@@ -121,7 +121,7 @@ public class AgenticAdHocProcessEnginePluginTest {
     assertThat(log.list).anySatisfy(event -> {
       assertThat(event.getLevel()).isEqualTo(Level.WARN);
       assertThat(event.getFormattedMessage()).contains("without AgenticCommandStart")
-          .contains("one a task listener throws may be put on the wrong activity")
+          .contains("one a task listener or a signalled delegate throws may be put on the wrong")
           .contains("add a new " + AgenticCommandStart.class.getName());
     });
   }

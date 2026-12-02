@@ -125,6 +125,8 @@ public class AgenticTurnJobTest {
   private boolean spinJsonWithMapTypeDetector;
   /** Builds the engine without the AI agent's command start interceptor (CIB7-2438). */
   private boolean withoutCommandStart;
+  /** Builds the engine with {@code enableExceptionsAfterUnhandledBpmnError} on. */
+  private boolean exceptionsAfterUnhandledBpmnError;
   private final ConcurrentLinkedQueue<String> script = new ConcurrentLinkedQueue<>();
   private ProcessEngine engine;
 
@@ -3140,6 +3142,37 @@ public class AgenticTurnJobTest {
     }
   }
 
+  /** Waits, and takes its outgoing flow when signalled. */
+  public static class LeavesWhenSignalled implements SignallableActivityBehavior {
+    @Override
+    public void execute(ActivityExecution execution) {
+      // waits for the signal
+    }
+
+    @Override
+    public void signal(ActivityExecution execution, String signalEvent, Object signalData) {
+      new org.cibseven.bpm.engine.impl.bpmn.behavior.BpmnActivityBehavior()
+          .performDefaultOutgoingBehavior(execution);
+    }
+  }
+
+  /** Signals the tool {@code warten} and catches the engine's failure of that signal. */
+  public static class SignalsWartenAndSwallows implements JavaDelegate {
+    static final AtomicReference<Boolean> swallowed = new AtomicReference<Boolean>(false);
+
+    @Override
+    public void execute(DelegateExecution execution) {
+      org.cibseven.bpm.engine.RuntimeService runtime =
+          execution.getProcessEngineServices().getRuntimeService();
+      try {
+        runtime.signal(runtime.createExecutionQuery().activityId("warten").singleResult()
+            .getId());
+      } catch (org.cibseven.bpm.engine.ProcessEngineException expected) {
+        swallowed.set(true);
+      }
+    }
+  }
+
   /** Waits, and throws a BPMN error when signalled. */
   public static class ThrowsWhenSignalled implements SignallableActivityBehavior {
     @Override
@@ -4136,9 +4169,178 @@ public class AgenticTurnJobTest {
     assertThat(result)
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrorsNotListed\":3")
-        .contains("further BPMN errors that nothing in the process catches ended activities of"
-            + " its flow, how many is in uncaughtErrorsNotListed");
+        .contains("further BPMN errors that nothing in the process catches were thrown in it or"
+            + " its flow, how many times in all is in uncaughtErrorsNotListed");
     assertThat(result.split("\"thrownAt\"", -1)).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
+  }
+
+  /**
+   * Ten errors nothing catches further along the chain, and then more, one of them thrown by the
+   * tool itself: the cap lists the first ten only, yet the tool did not complete, and says so.
+   */
+  @Test
+  public void anErrorInTheToolBeyondTheCapStillSaysTheToolDidNotComplete() {
+    List<Map<String, Object>> recorded = new ArrayList<Map<String, Object>>();
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      Map<String, Object> uncaught = new TreeMap<String, Object>();
+      uncaught.put("thrownAt", "danach" + i);
+      uncaught.put("within", "danach" + i);
+      uncaught.put("errorCode", "E" + i);
+      recorded.add(uncaught);
+    }
+    Map<String, Object> notListed = new TreeMap<String, Object>();
+    notListed.put("uncaughtErrorsNotListed", 2);
+    notListed.put("notListedWithin", Arrays.asList("buchen", "danach0"));
+    recorded.add(notListed);
+    Map<String, Object> gathered = new TreeMap<String, Object>();
+    gathered.put("activityId", "buchen");
+    gathered.put("interruptedBy", recorded);
+
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered, shown);
+
+    assertThat(shown.get("status")).isEqualTo("uncaughtError");
+    assertThat((List<?>) shown.get("uncaughtErrors")).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS);
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(2);
+    assertThat(note).startsWith("'buchen' did not complete:")
+        .contains("further BPMN errors that nothing in the process catches were thrown in it or"
+            + " its flow");
+  }
+
+  /**
+   * What an entry costs against the state block's budget grows with how its flow ended, not only
+   * with its values: the lists of interruptions and uncaught errors, their count and the note.
+   */
+  @Test
+  public void anEntrysEndCountsAgainstTheBudget() {
+    Map<String, Object> entry = new LinkedHashMap<String, Object>();
+    entry.put("results", Collections.singletonMap("a", "b"));
+    int values = AdHocResults.writtenCost(entry);
+    for (String key : Arrays.asList("interruptedBy", "uncaughtErrors", "uncaughtErrorsNotListed",
+        "resultsNote")) {
+      int before = AdHocResults.writtenCost(entry);
+      entry.put(key, key.equals("uncaughtErrorsNotListed") ? (Object) 12
+          : Arrays.asList("ein Eintrag"));
+      assertThat(AdHocResults.writtenCost(entry)).as(key).isGreaterThan(before);
+    }
+    assertThat(values).isEqualTo(AdHocToolProvider.writtenLength(
+        Collections.singletonMap("a", "b")));
+  }
+
+  /**
+   * A sub process tool whose flow forks, one branch throwing an error nothing catches: the engine
+   * offers the error to the scope from the concurrent execution and from the scope's, and it is
+   * recorded once, with no count of repeats.
+   */
+  @Test
+  public void anErrorOnAConcurrentBranchIsRecordedOnce() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t0' sourceRef='ts' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='t1' sourceRef='gabel' targetRef='werfen' />"
+        + throwingTool("werfen", "GESPERRT")
+        + "<sequenceFlow id='t2' sourceRef='gabel' targetRef='rechnen' />"
+        + "<serviceTask id='rechnen' camunda:expression='${true}' />"
+        + "<sequenceFlow id='t3' sourceRef='rechnen' targetRef='te' /><endEvent id='te' />"
+        + "</subProcess>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]");
+  }
+
+  /** A sequential multi-instance tool whose three instances throw the same error: three times. */
+  @Test
+  public void aSequentialMultiInstanceToolCountsEachThrow() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      " + throwingTool("buchen", "KEIN_BESTAND").replace(
+        "</extensionElements></serviceTask>",
+        "</extensionElements><multiInstanceLoopCharacteristics isSequential='true'>"
+            + "<loopCardinality>3</loopCardinality></multiInstanceLoopCharacteristics>"
+            + "</serviceTask>"));
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\","
+            + "\"times\":3}]");
+  }
+
+  /**
+   * A call activity tool whose called process throws more errors nothing catches than are listed
+   * while it still runs on another branch: the tool result counts those not listed too.
+   */
+  @Test
+  public void aRunningToolCountsTheErrorsNotListed() throws IOException {
+    script.add(toolCall("erstatten", "{}"));
+    script.add(answer("Warte."));
+    startWith("      <callActivity id='erstatten' name='Erstatten' calledElement='buchung' />");
+    engine.getRepositoryService().createDeployment().addString("buchung.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/buchung'>"
+        + "<process id='buchung' isExecutable='true'>"
+        + "<startEvent id='bs' /><sequenceFlow id='b0' sourceRef='bs' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='b1' sourceRef='gabel' targetRef='werfen' />"
+        + "<serviceTask id='werfen' camunda:class='" + ThrowsTheCode.class.getName() + "'>"
+        + "<extensionElements><camunda:field name='code'><camunda:expression>E${loopCounter}"
+        + "</camunda:expression></camunda:field></extensionElements>"
+        + "<multiInstanceLoopCharacteristics><loopCardinality>13</loopCardinality>"
+        + "</multiInstanceLoopCharacteristics></serviceTask>"
+        + "<sequenceFlow id='b2' sourceRef='gabel' targetRef='warten' />"
+        + "<userTask id='warten' name='Warten' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"waiting\"")
+        .contains("\"uncaughtErrorsNotListed\":3")
+        .contains("how many times in all is in uncaughtErrorsNotListed");
+  }
+
+  /**
+   * With {@code enableExceptionsAfterUnhandledBpmnError} on, a delegate of another process that
+   * signals a tool, whose flow then throws an error nothing catches, and catches the failure:
+   * its command commits, and nothing of the error may be recorded, since the engine did not end
+   * the throwing activity as if it had completed.
+   */
+  @Test
+  public void withExceptionsAfterUnhandledErrorsAFailureCaughtAroundRecordsNothing()
+      throws IOException {
+    exceptionsAfterUnhandledBpmnError = true;
+    SignalsWartenAndSwallows.swallowed.set(false);
+    script.add(toolCall("warten", "{}"));
+    script.add(answer("Warte."));
+    startWith("      <serviceTask id='warten' name='Warten' camunda:class='"
+        + LeavesWhenSignalled.class.getName() + "' />"
+        + "      <sequenceFlow id='e0' sourceRef='warten' targetRef='werfen' />"
+        + "      " + throwingTool("werfen", "GESPERRT"));
+    engine.getRepositoryService().createDeployment().addString("stossen.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/stossen'>"
+        + "<process id='stossen' isExecutable='true'>"
+        + "<startEvent id='ss' /><sequenceFlow id='s0' sourceRef='ss' targetRef='signal' />"
+        + "<serviceTask id='signal' camunda:class='" + SignalsWartenAndSwallows.class.getName()
+        + "' /><sequenceFlow id='s1' sourceRef='signal' targetRef='se' /><endEvent id='se' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+    engine.getRuntimeService().startProcessInstanceByKey("stossen");
+
+    assertThat(SignalsWartenAndSwallows.swallowed.get()).as("the engine failed the signal")
+        .isTrue();
+    assertThat(engine.getRuntimeService().createVariableInstanceQuery()
+        .variableName("adHocAgentInterruptedBy").count()).isZero();
   }
 
   /**
@@ -4400,7 +4602,7 @@ public class AgenticTurnJobTest {
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\","
             + "\"fromCalledProcess\":true}]")
         .contains("'erstatten' has not finished: a branch of its flow ended in a BPMN error from"
-            + " the process 'erstatten' called that nothing in the process catches")
+            + " the process that 'erstatten' called that nothing in the process catches")
         .contains("Do not treat its work as done, and check whether any of it took effect")
         .doesNotContain("did not complete")
         .as("an error nothing caught is no interruption")
@@ -4640,7 +4842,7 @@ public class AgenticTurnJobTest {
    * An error that leaves the agentic scope and is caught further out, by an error event sub
    * process of the process: the engine cancels the scope and the agent with it, and nothing of the
    * error reaches the model. The tool continues asynchronously: thrown within the agent's turn,
-   * the cancellation fails to flush, without this change too: an issue of its own.
+   * the cancellation fails to flush, without this change too: CIB7-3013.
    */
   @Test
   public void anErrorCaughtOutsideTheAgentEndsTheAgentWithoutAWord() throws IOException {
@@ -5787,6 +5989,7 @@ public class AgenticTurnJobTest {
       configuration.setDefaultSerializationFormat(Variables.SerializationDataFormats.JSON.getName());
       plugins.add(new SpinWithMapTypeDetector());
     }
+    configuration.setEnableExceptionsAfterUnhandledBpmnError(exceptionsAfterUnhandledBpmnError);
     configuration.setProcessEnginePlugins(plugins);
     engine = configuration.buildProcessEngine();
 

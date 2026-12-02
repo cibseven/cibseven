@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import org.cibseven.connect.ai.agent.agentic.AdHocAgentState;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
@@ -195,8 +196,18 @@ public final class AdHocResults {
      */
     static final int MAX_UNCAUGHT_ERRORS = 10;
 
-    /** Key of the entry that counts the uncaught BPMN errors beyond {@link #MAX_UNCAUGHT_ERRORS}. */
+    /**
+     * Key of the entry that counts how often an uncaught BPMN error was thrown beyond
+     * {@link #MAX_UNCAUGHT_ERRORS} listed ones: throws, not distinct errors.
+     */
     private static final String NOT_LISTED = "uncaughtErrorsNotListed";
+
+    /**
+     * Key, on the {@link #NOT_LISTED} entry, of the activities of the scope's own flow the errors
+     * not listed were thrown in, or inside: so that one thrown by the tool itself still says the
+     * tool did not complete, however many errors further along came first.
+     */
+    private static final String NOT_LISTED_WITHIN = "notListedWithin";
 
     /**
      * Marks what {@link #describeEnd} is given as a performance that still runs: an error nothing
@@ -502,12 +513,18 @@ public final class AdHocResults {
             same.put(TIMES, Integer.valueOf(timesOf(same, TIMES) + 1));
         } else if (listed < MAX_UNCAUGHT_ERRORS) {
             interrupted.add(uncaught);
-        } else if (notListed != null) {
-            notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED) + 1));
         } else {
-            Map<String, Object> counter = new TreeMap<String, Object>();
-            counter.put(NOT_LISTED, Integer.valueOf(1));
-            interrupted.add(counter);
+            if (notListed == null) {
+                notListed = new TreeMap<String, Object>();
+                notListed.put(NOT_LISTED, Integer.valueOf(0));
+                interrupted.add(notListed);
+            }
+            notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED, 0) + 1));
+            // The few activities of the scope's own flow: a set of them stays small.
+            Set<String> withins = new TreeSet<String>(withinOf(notListed));
+            if (withins.add(String.valueOf(within))) {
+                notListed.put(NOT_LISTED_WITHIN, new ArrayList<String>(withins));
+            }
         }
         handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
         return true;
@@ -515,8 +532,25 @@ public final class AdHocResults {
 
     /** The count under {@code key} in {@code one}: 1 when there is none. */
     private static int timesOf(Map<?, ?> one, String key) {
+        return timesOf(one, key, 1);
+    }
+
+    /** The count under {@code key} in {@code one}, at least {@code least}. */
+    private static int timesOf(Map<?, ?> one, String key, int least) {
         Object times = one.get(key);
-        return (times instanceof Number) ? Math.max(1, ((Number) times).intValue()) : 1;
+        return (times instanceof Number) ? Math.max(least, ((Number) times).intValue()) : least;
+    }
+
+    /** The activities the errors the {@link #NOT_LISTED} entry {@code one} counts were within. */
+    private static List<String> withinOf(Map<?, ?> one) {
+        List<String> within = new ArrayList<String>();
+        Object raw = one.get(NOT_LISTED_WITHIN);
+        if (raw instanceof Collection) {
+            for (Object each : (Collection<?>) raw) {
+                within.add(String.valueOf(each));
+            }
+        }
+        return within;
     }
 
     /**
@@ -737,10 +771,7 @@ public final class AdHocResults {
             }
             Map<String, Object> entry = describe(entries.get(index));
             // What the values take in the prompt as written, not their toString (CIB7-2233).
-            budget -= AdHocToolProvider.writtenLength(entry.get("results"));
-            // So does how its flow ended: the lists of interruptions and of uncaught errors.
-            budget -= AdHocToolProvider.writtenLength(entry.get(INTERRUPTED_BY))
-                    + AdHocToolProvider.writtenLength(entry.get(UNCAUGHT_ERRORS));
+            budget -= writtenCost(entry);
             described.add(entry);
         }
         if (note != null) {
@@ -753,6 +784,23 @@ public final class AdHocResults {
         changes.put(REPORTED, reported.isEmpty() ? null : new ArrayList<String>(reported));
         AdHocAgentState.updateState(scope, changes);
         return described;
+    }
+
+    /**
+     * What an entry takes in the prompt as written against the per-turn budget: its values, as
+     * written, not their toString (CIB7-2233), and how its flow ended, which grows with every
+     * interruption and uncaught error: their lists, the count of those not listed, and the note
+     * that says one sentence of each (CIB7-2438).
+     */
+    static int writtenCost(Map<String, Object> entry) {
+        int cost = AdHocToolProvider.writtenLength(entry.get("results"));
+        for (String key : Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS, NOT_LISTED,
+                "resultsNote")) {
+            if (entry.get(key) != null) {
+                cost += AdHocToolProvider.writtenLength(entry.get(key));
+            }
+        }
+        return cost;
     }
 
     /** How many entries the scope has gathered so far; counted by name, none of them read. */
@@ -846,7 +894,8 @@ public final class AdHocResults {
      * by the tool or inside it, which then did not complete; it is how the tool itself ended, so
      * it says more than {@code interrupted}. Thrown further along the chain, the tool ran. An
      * error thrown more than once there says how often in {@code times}; errors beyond
-     * {@link #MAX_UNCAUGHT_ERRORS} are counted in {@code uncaughtErrorsNotListed} only. Thrown in
+     * {@link #MAX_UNCAUGHT_ERRORS} are counted, as throws, in {@code uncaughtErrorsNotListed}
+     * only, and one of them thrown in the tool still makes its status {@code uncaughtError}. Thrown in
      * a process a call activity called, it names the call activity, marked
      * {@code fromCalledProcess}.
      *
@@ -905,9 +954,14 @@ public final class AdHocResults {
         List<String> what = new ArrayList<String>();
         List<String> uncaught = new ArrayList<String>();
         int notListed = 0;
+        boolean notListedInTheTool = false;
         for (Map<?, ?> one : interrupted) {
             if (one.get(NOT_LISTED) != null) {
                 notListed += timesOf(one, NOT_LISTED);
+                if (tool != null && withinOf(one).contains(String.valueOf(tool))) {
+                    notListedInTheTool = true;
+                    uncaughtInTheTool = true;
+                }
                 continue;
             }
             if (isUncaught(one)) {
@@ -930,7 +984,7 @@ public final class AdHocResults {
                 boolean inIt = tool != null && tool.equals(one.get(WITHIN));
                 uncaughtInTheTool |= inIt;
                 String from = called
-                        ? " from the process '" + thrownAt + "' called" : "";
+                        ? " from the process that '" + thrownAt + "' called" : "";
                 String error = (one.get(ERROR_CODE) != null)
                         ? " in a BPMN error" + from + " that nothing in the process catches, whose"
                                 + " code is in uncaughtErrors[" + j + "].errorCode"
@@ -984,8 +1038,9 @@ public final class AdHocResults {
             into.put(UNCAUGHT_ERRORS, uncaughtShown);
             if (notListed > 0) {
                 into.put(NOT_LISTED, Integer.valueOf(notListed));
-                uncaught.add("further BPMN errors that nothing in the process catches ended"
-                        + " activities of its flow, how many is in uncaughtErrorsNotListed");
+                uncaught.add("further BPMN errors that nothing in the process catches were"
+                        + " thrown " + (notListedInTheTool ? "in it or its flow" : "in its flow")
+                        + ", how many times in all is in uncaughtErrorsNotListed");
             }
             parts.addAll(uncaught);
         }

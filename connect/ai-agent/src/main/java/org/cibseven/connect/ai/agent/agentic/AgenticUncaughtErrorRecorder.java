@@ -43,8 +43,9 @@ import org.slf4j.LoggerFactory;
  * the engine runs as if the task had completed, takes it here, in the same command. The task may
  * be in a process a call activity tool calls, which goes on running on another branch, so the
  * call activity does not end with it: the error is recorded on the call activity all the same.
- * For that, this listener is set on the end of every user task and external task of every
- * process, and returns at once while no note is open. Built in, so {@code skipCustomListeners}
+ * A delegate that waits, ended by a signal, throws from no operation too. For that, this
+ * listener is set on the end of every user task, external task and delegate (class, delegate
+ * expression, custom behaviour) of every process, and returns at once while no note is open. Built in, so {@code skipCustomListeners}
  * does not skip it.
  */
 public class AgenticUncaughtErrorRecorder implements ExecutionListener {
@@ -57,7 +58,8 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
    */
   @Override
   public void notify(DelegateExecution execution) {
-    // On every user task and external task of every process: nothing to do while no note is open.
+    // On every task a person, a worker or a signal ends, of every process: nothing to do while no
+    // note is open.
     if (!AgenticCaughtError.hasUncaughtInScope() || !(execution instanceof ExecutionEntity)) {
       return;
     }
@@ -85,9 +87,10 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
   }
 
   /**
-   * {@code execution} itself when it is inside an agentic scope; otherwise, in a called process,
-   * the first execution up the chain of calling executions that is: a call activity tool. Null
-   * outside every agentic scope.
+   * {@code execution} itself when it is inside an agentic scope; one at no activity, as a scope
+   * or concurrent execution, goes up to its parent in its own process first; from a called
+   * process's instance, the first execution up the chain of calling executions that is: a call
+   * activity tool. Null outside every agentic scope.
    */
   static ExecutionEntity toolExecutionOf(ExecutionEntity execution) {
     ExecutionEntity at = execution;
@@ -97,6 +100,11 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       // activity is still the tool.
       if (activity != null && agenticScopeOf(activity) != null) {
         return at;
+      }
+      if (activity == null && at.getParent() != null) {
+        // Inside its process still, whose own agentic scope it may be in.
+        at = at.getParent();
+        continue;
       }
       ExecutionEntity instance = at.getProcessInstance();
       at = (instance == null) ? null : instance.getSuperExecution();
@@ -150,9 +158,8 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
     if (one == null || other == null || !one.getId().equals(other.getId())) {
       return false;
     }
-    String oneDefinition = one.getProcessDefinition().getId();
-    return oneDefinition != null
-        && oneDefinition.equals(other.getProcessDefinition().getId());
+    String oneDefinition = AgenticCaughtError.definitionIdOf(one);
+    return oneDefinition != null && oneDefinition.equals(AgenticCaughtError.definitionIdOf(other));
   }
 
   /**

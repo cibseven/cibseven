@@ -60,6 +60,8 @@ public class AgenticUncaughtErrorRecorderTest {
     assertThat(AgenticUncaughtErrorRecorder.isSameScope(scope,
         definition("agent:1", "agent").createActivity("other"))).isFalse();
     assertThat(AgenticUncaughtErrorRecorder.isSameScope(scope, null)).isFalse();
+    assertThat(AgenticUncaughtErrorRecorder.isSameScope(scope, new ActivityImpl("ad", null)))
+        .as("a scope of no definition").isFalse();
   }
 
   @Test
@@ -77,16 +79,19 @@ public class AgenticUncaughtErrorRecorderTest {
 
   /**
    * A watch read back from a cache that serializes has lost its scope: it is on a scope of the
-   * same id in a process of the same key, not on one a called process has.
+   * same id in the same process definition, not on one a called process has, nor on one of
+   * another version of its own process, which a tool may call.
    */
   @Test
-  public void aWatchThatLostItsScopeGoesByIdAndProcessKey() throws Exception {
+  public void aWatchThatLostItsScopeGoesByIdAndProcessDefinition() throws Exception {
     ActivityImpl scope = scopeIn(definition("agent:1", "agent"));
     AgenticCaughtError watch = roundTrip(AgenticCaughtError.watchScope(scope, leafIn(scope)));
 
     assertThat(watch.isOn(scope)).isTrue();
     assertThat(watch.isOn(scopeIn(definition("agent:1", "agent")))).isTrue();
     assertThat(watch.isOn(scopeIn(definition("called:1", "called")))).isFalse();
+    assertThat(watch.isOn(scopeIn(definition("agent:2", "agent")))).as("another version")
+        .isFalse();
   }
 
   @Test
@@ -111,6 +116,41 @@ public class AgenticUncaughtErrorRecorderTest {
     assertThat(AgenticUncaughtErrorRecorder.activityOf(taking)).isSameAs(source);
     assertThat(AgenticUncaughtErrorRecorder.activityOf(at)).isSameAs(source);
     assertThat(AgenticUncaughtErrorRecorder.activityOf(mock(ExecutionEntity.class))).isNull();
+  }
+
+  /**
+   * An execution at no activity inside an agentic scope, a scope or concurrent execution, is the
+   * scope's own: the walk goes up to its parent in its process, not to the call activity of an
+   * outer agent that called the process. Only from the process instance does it leave the process.
+   */
+  @Test
+  public void anExecutionAtNoActivityStaysInItsOwnProcessFirst() {
+    ProcessDefinitionEntity inner = definition("inner:1", "inner");
+    ActivityImpl innerScope = scopeIn(inner);
+    innerScope.getProperties().set(AdHocToolDescriptor.CATALOG,
+        new ArrayList<AdHocToolDescriptor>());
+    ActivityImpl innerTool = innerScope.createActivity("werkzeug");
+    ProcessDefinitionEntity outer = definition("outer:1", "outer");
+    ActivityImpl outerScope = scopeIn(outer);
+    outerScope.getProperties().set(AdHocToolDescriptor.CATALOG,
+        new ArrayList<AdHocToolDescriptor>());
+    ActivityImpl call = outerScope.createActivity("aufrufen");
+
+    ExecutionEntity caller = mock(ExecutionEntity.class);
+    when(caller.getActivity()).thenReturn(call);
+    ExecutionEntity instance = mock(ExecutionEntity.class);
+    when(instance.getProcessInstance()).thenReturn(instance);
+    when(instance.getSuperExecution()).thenReturn(caller);
+    ExecutionEntity tool = mock(ExecutionEntity.class);
+    when(tool.getActivity()).thenReturn(innerTool);
+    when(tool.getParent()).thenReturn(instance);
+    ExecutionEntity concurrent = mock(ExecutionEntity.class);
+    when(concurrent.getParent()).thenReturn(tool);
+    when(concurrent.getProcessInstance()).thenReturn(instance);
+
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(concurrent)).isSameAs(tool);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(instance)).as("the instance itself")
+        .isSameAs(caller);
   }
 
   /** Recording that fails is logged, never thrown: the end it listens to must go on. */

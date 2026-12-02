@@ -166,10 +166,11 @@ public class AgenticAdHocParseListenerTest {
   }
 
   /**
-   * Every user task and external task records an error a person or a worker ends it with and
-   * nothing catches, once: inside an agentic scope at any depth, and outside every one, where it
-   * may be in a process a call activity tool calls. Nothing else does: what else throws, throws
-   * from an execution, and the scope's watch records it itself (CIB7-2438).
+   * Every user task, external task and delegate records an error a person, a worker or a signal
+   * ends it with and nothing catches, once: inside an agentic scope at any depth, and outside every
+   * one, where it may be in a process a call activity tool calls. A delegate may wait and throw
+   * when signalled, from no operation. Nothing else does: what else throws, throws from an
+   * execution, and the scope's watch records it itself (CIB7-2438).
    */
   @Test
   public void everyUserTaskAndExternalTaskRecordsAnErrorNothingCatchesOnce() {
@@ -180,6 +181,8 @@ public class AgenticAdHocParseListenerTest {
         + " targetRef='e1' /><endEvent id='e1' /></subProcess>"
         + "<serviceTask id='worker' camunda:type='external' camunda:topic='buchen' />"
         + "<serviceTask id='rechnen' camunda:expression='${1}' />"
+        + "<serviceTask id='klasse' camunda:class='java.lang.Object' />"
+        + "<serviceTask id='ausdruck' camunda:delegateExpression='${irgendwas}' />"
         + "<sendTask id='senden' camunda:type='external' camunda:topic='senden' />"
         + "<businessRuleTask id='regeln' camunda:type='external' camunda:topic='regeln' />"
         + "<subProcess id='melden'><startEvent id='m0' />"
@@ -192,7 +195,7 @@ public class AgenticAdHocParseListenerTest {
         + "</adHocSubProcess>"));
 
     String[] recording = {"draussen", "innen", "worker", "senden", "regeln", "zwischen",
-        "nachricht"};
+        "nachricht", "klasse", "ausdruck"};
     for (String id : recording) {
       assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
     }
