@@ -35,7 +35,9 @@ import java.util.TimeZone;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.calendar.CycleBusinessCalendar;
+import org.cibseven.bpm.engine.impl.calendar.DateTimeUtil;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
+import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,6 +47,14 @@ public class CycleBusinessCalendarTest {
 
   private static final String SPRING53 = "SPRING53";
   private static final String QUARTZ = "QUARTZ";
+
+  // DateTimeUtil and Joda-Time keep the default time zone of their first use for the rest of the JVM.
+  // Initialize them before the tests below switch it to Europe/Berlin: otherwise every later test of
+  // the same surefire fork computes its dates in Berlin time.
+  static {
+    DateTimeUtil.now();
+    DateTimeZone.getDefault();
+  }
 
   public static Collection<Object[]> data() {
     return Arrays.asList(new Object[][] {
