@@ -2535,7 +2535,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL));
     String fromServer = AgentConnectorConstants.resolveDefaultReasoningEffort();
     if (fromServer != null) {
-      if (fallbackApplies && !FALLBACK_REASONING_EFFORT.equalsIgnoreCase(fromServer)
+      if (fallbackApplies && !FALLBACK_REASONING_EFFORT.equals(fromServer)
           && SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED.compareAndSet(false, true)) {
         LOG.warn("The server default reasoning effort '{}' ({} / {}) replaces '{}' for model {}"
                 + " with tools on {}. OpenAI rejects function tools on that model over Chat"

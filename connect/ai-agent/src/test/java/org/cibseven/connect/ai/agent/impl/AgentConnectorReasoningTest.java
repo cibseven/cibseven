@@ -407,8 +407,9 @@ public class AgentConnectorReasoningTest {
   @Test
   public void noWarningWhenServerDefaultIsNoneOrFallbackDoesNotApply() {
     List<ILoggingEvent> warnings = warningsDuring(() -> {
-      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "None");
-      AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, true);
+      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "none");
+      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+          true)).isEqualTo("none");
       System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
       AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, false);
       AgentConnectorImpl.effectiveReasoningEffort(
@@ -420,6 +421,19 @@ public class AgentConnectorReasoningTest {
     });
 
     assertThat(warnings).isEmpty();
+  }
+
+  /** The value goes out unchanged and OpenAI only accepts lower case, so 'None' fails too. */
+  @Test
+  public void warnsWhenServerDefaultIsNoneInOtherCase() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "None");
+
+    List<ILoggingEvent> warnings = warningsDuring(() ->
+        assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+            true)).isEqualTo("None"));
+
+    assertThat(warnings).hasSize(1);
+    assertThat(warnings.get(0).getFormattedMessage()).contains("'None'");
   }
 
   private static List<ILoggingEvent> warningsDuring(Runnable action) {
