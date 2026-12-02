@@ -327,6 +327,17 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
             + " ad hoc sub process. Give the documents to an AI agent task inside it.");
       }
 
+      // The reasoning effort that goes to the model: the request's, else the server default,
+      // else 'none' where OpenAI rejects tools without it (CIB7-3005). Written onto the request,
+      // which lives for this call only, so createChatModel and its test overrides pick it up.
+      boolean toolsSent = !tools.isEmpty()
+          || (request.getMcpServers() != null && !request.getMcpServers().isBlank())
+          || agenticScope != null;
+      String reasoningEffort = effectiveReasoningEffort(request, baseUrl, toolsSent);
+      if (!Objects.equals(reasoningEffort, request.getReasoningEffort())) {
+        request.reasoningEffort(reasoningEffort);
+      }
+
       ChatModel chatModel = createChatModel(request, apiKey, baseUrl, customHeaders);
       // Taken at once, so the finally block writes the context and documents events recorded
       // below even when the invocation fails before the model is asked (CIB7-2156).
@@ -2481,6 +2492,49 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     return new AllMiniLmL6V2EmbeddingModel();
   }
 
+  /** The built-in reasoning effort fallback, see {@link #effectiveReasoningEffort}. */
+  static final String FALLBACK_REASONING_EFFORT = "none";
+
+  /**
+   * The reasoning effort to send to the model (CIB7-3005), in this order:
+   * <ol>
+   *   <li>the request's {@code reasoningEffort}, when not blank, unchanged;</li>
+   *   <li>the server default from {@link AgentConnectorConstants#resolveDefaultReasoningEffort()},
+   *       for every endpoint and both APIs;</li>
+   *   <li>{@value #FALLBACK_REASONING_EFFORT}, only when the model is
+   *       {@link AgentConnectorConstants#DEFAULT_MODEL}, the endpoint's origin is that of
+   *       {@link AgentConnectorConstants#DEFAULT_BASE_URL}, the Chat Completions API is used
+   *       (no {@code reasoningSummary}) and tools are sent: OpenAI rejects function tools on
+   *       that model over Chat Completions unless the effort is {@code none}.</li>
+   * </ol>
+   * Otherwise {@code null}: no reasoning effort is sent.
+   *
+   * @param baseUrl   the resolved chat endpoint
+   * @param toolsSent whether local tools, declared MCP servers or an agentic ad hoc scope give
+   *                  the model tools
+   */
+  static String effectiveReasoningEffort(AgentRequest request, String baseUrl, boolean toolsSent) {
+    String fromRequest = request.getReasoningEffort();
+    if (fromRequest != null && !fromRequest.isBlank()) {
+      return fromRequest;
+    }
+    String fromServer = AgentConnectorConstants.resolveDefaultReasoningEffort();
+    if (fromServer != null) {
+      return fromServer;
+    }
+    // Same test as createChatModel uses to pick the Responses API.
+    String reasoningSummary = request.getReasoningSummary();
+    boolean chatCompletions = reasoningSummary == null || reasoningSummary.isEmpty();
+    String model = request.getModel();
+    String origin = originOf(baseUrl);
+    if (toolsSent && chatCompletions
+        && model != null && AgentConnectorConstants.DEFAULT_MODEL.equals(model.trim())
+        && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL))) {
+      return FALLBACK_REASONING_EFFORT;
+    }
+    return null;
+  }
+
   /**
    * Factory method — override in tests to inject a stubbed chat model.
    *
@@ -2488,6 +2542,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
    * {@code reasoningEffort}, when present, is forwarded to whichever builder is used.
+   * By the time {@link #execute} calls this, the request already carries the effective
+   * value from {@link #effectiveReasoningEffort} (request value, server default or the
+   * built-in {@code none} fallback), so this method only reads it.
    */
   protected ChatModel createChatModel(AgentRequest request, String apiKey, String baseUrl,
       Map<String, String> customHeaders) {

@@ -76,6 +76,58 @@ public final class AgentConnectorConstants {
     return DEFAULT_MODEL;
   }
 
+  /**
+   * JVM system property with the deployment-wide default for the {@code reasoningEffort}
+   * input parameter, used when the BPMN activity does not set one. Wins over
+   * {@link #DEFAULT_REASONING_EFFORT_ENV_VAR} when both are set.
+   *
+   * <p>Like {@link #DEFAULT_MODEL_PROPERTY} it applies to every endpoint and to both the
+   * Chat Completions and the Responses API. The value is passed on unchanged, without
+   * validation (e.g. {@code none}, {@code low}, {@code medium}, {@code high}).
+   * Because it is sent to every provider and model, set it only if all of them accept the
+   * value; any value other than {@code none} makes OpenAI reject tools for
+   * {@link #DEFAULT_MODEL} over Chat Completions again.
+   *
+   * <p>Operators set it through one of:
+   * <ul>
+   *   <li>JVM system property {@value #DEFAULT_REASONING_EFFORT_PROPERTY}
+   *       (e.g. {@code -Dcibseven.connect.ai-agent.defaultReasoningEffort=low}),</li>
+   *   <li>or environment variable {@value #DEFAULT_REASONING_EFFORT_ENV_VAR}.</li>
+   * </ul>
+   * The connector reads no YAML keys; in the run distro both are documented in the comment
+   * under {@code cibseven} in {@code default.yml}.
+   *
+   * <p>Resolution order is implemented by {@link #resolveDefaultReasoningEffort()}. Without
+   * either there is no server default; the connector then sends {@code none} only for
+   * {@link #DEFAULT_MODEL} on {@link #DEFAULT_BASE_URL} over Chat Completions with tools,
+   * which OpenAI rejects otherwise (CIB7-3005).
+   */
+  public static final String DEFAULT_REASONING_EFFORT_PROPERTY =
+      "cibseven.connect.ai-agent.defaultReasoningEffort";
+
+  /** Environment-variable fallback for {@link #DEFAULT_REASONING_EFFORT_PROPERTY}. */
+  public static final String DEFAULT_REASONING_EFFORT_ENV_VAR =
+      "CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT";
+
+  /**
+   * Resolves the deployment-wide default reasoning effort from
+   * {@link #DEFAULT_REASONING_EFFORT_PROPERTY} → {@link #DEFAULT_REASONING_EFFORT_ENV_VAR}.
+   * Empty / blank values are treated as unset.
+   *
+   * @return the trimmed value, or {@code null} when neither is set
+   */
+  public static String resolveDefaultReasoningEffort() {
+    String fromSys = System.getProperty(DEFAULT_REASONING_EFFORT_PROPERTY);
+    if (fromSys != null && !fromSys.trim().isEmpty()) {
+      return fromSys.trim();
+    }
+    String fromEnv = ENV_READER.apply(DEFAULT_REASONING_EFFORT_ENV_VAR);
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) {
+      return fromEnv.trim();
+    }
+    return null;
+  }
+
   /** Default base URL for the OpenAI-compatible API endpoint. */
   public static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
