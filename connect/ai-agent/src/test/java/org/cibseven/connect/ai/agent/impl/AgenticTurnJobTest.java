@@ -3811,7 +3811,8 @@ public class AgenticTurnJobTest {
   /**
    * A retry that throws an error nothing catches: the engine ends the activity as if it had
    * completed, which repairs nothing, so the first error is still reported, and the uncaught one
-   * is no interruption: nothing on the boundary caught it.
+   * is no interruption: nothing on the boundary caught it. It is reported as an error nothing
+   * caught, further along the tool's chain, so the tool still ran (CIB7-2438).
    */
   @Test
   public void anUncaughtErrorOnTheRetryDoesNotRepairTheFirst() throws IOException {
@@ -3836,8 +3837,12 @@ public class AgenticTurnJobTest {
         .contains("\"errorCode\":\"ERSTER\"")
         .contains("\"attachedTo\":\"buchen\"")
         .contains("'anfang' ran; its flow was then interrupted at 'buchen'")
-        .doesNotContain("UNBEKANNT")
-        .doesNotContain("\"status\":\"interrupted\"");
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"UNBEKANNT\",\"thrownAt\":\"buchen\"}]")
+        .contains("its flow ended at 'buchen' in a BPMN error that nothing in the process"
+            + " catches, whose code is in uncaughtErrors[0].errorCode")
+        .doesNotContain("'UNBEKANNT'")
+        .doesNotContain("\"status\":\"interrupted\"")
+        .doesNotContain("\"status\":\"uncaughtError\"");
   }
 
   /**
@@ -3879,7 +3884,7 @@ public class AgenticTurnJobTest {
   /**
    * An activity with a timer on its boundary and no error event, interrupted by the timer, then
    * entered again and ended by an error nothing catches: the engine ends it as if it had completed,
-   * which repairs nothing, so the timer is still reported.
+   * which repairs nothing, so the timer is still reported, and so is the error (CIB7-2438).
    */
   @Test
   public void anUncaughtErrorOnAnActivityWithoutAnErrorEventRepairsNothing() throws IOException {
@@ -3919,7 +3924,162 @@ public class AgenticTurnJobTest {
         .contains("\"boundaryEvent\":\"zuLange\"")
         .contains("\"attachedTo\":\"teil\"")
         .contains("'anfang' ran; its flow was then interrupted at 'teil'")
-        .doesNotContain("UNBEKANNT");
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"UNBEKANNT\",\"thrownAt\":\"werfen\"}]")
+        .doesNotContain("\"status\":\"uncaughtError\"");
+  }
+
+  // --- a BPMN error nothing catches (CIB7-2438)
+
+  /** A tool that throws {@code code}, with no boundary event on it. */
+  protected static String throwingTool(String id, String code) {
+    return "<serviceTask id='" + id + "' name='Werfen' camunda:class='"
+        + ThrowsTheCode.class.getName() + "'><extensionElements>"
+        + "<camunda:field name='code' stringValue='" + code + "' /></extensionElements>"
+        + "</serviceTask>";
+  }
+
+  /**
+   * A tool without boundary events whose delegate throws a BPMN error nothing catches: the engine
+   * ends it as if it had completed, and the agent is no longer told it finished. Its result says
+   * so, with the code in a structured field only, not in the note's text.
+   */
+  @Test
+  public void aToolEndedByAnErrorNothingCatchesIsNotReportedAsFinished() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      " + throwingTool("buchen", "KEIN_BESTAND"));
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]")
+        .contains("'buchen' did not complete: it ended in a BPMN error that nothing in the"
+            + " process catches, whose code is in uncaughtErrors[0].errorCode")
+        .contains("Do not treat its work as done.")
+        .doesNotContain("'KEIN_BESTAND'")
+        .doesNotContain("interruptedBy")
+        .doesNotContain("\"status\":\"finished\"");
+    assertThat(engine.getRuntimeService().createIncidentQuery()
+        .processInstanceId(pi.getId()).count()).as("the engine's handling is unchanged").isZero();
+  }
+
+  /** A tool that completes is reported as before: finished, with no word of an error. */
+  @Test
+  public void aToolThatCompletesIsReportedWithNoErrorNothingCaught() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gebucht."));
+    startWith("      <serviceTask id='buchen' name='Buchen' camunda:expression='${true}' />");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"finished\"")
+        .doesNotContain("uncaughtError")
+        .doesNotContain("did not complete");
+  }
+
+  /** An error nothing catches, thrown inside a sub process tool: the tool did not complete. */
+  @Test
+  public void anErrorNothingCatchesInsideASubProcessToolIsReportedOnTheTool() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t1' sourceRef='ts' targetRef='werfen' />"
+        + throwingTool("werfen", "GESPERRT")
+        + "</subProcess>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]")
+        .contains("'teil' did not complete: it ended at 'werfen' inside it in a BPMN error");
+  }
+
+  /** An error a boundary event inside the tool catches is no error nothing catches. */
+  @Test
+  public void anErrorCaughtInsideTheToolIsNotReportedAsUncaught() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Erledigt."));
+    startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t1' sourceRef='ts' targetRef='werfen' />"
+        + throwingTool("werfen", "GESPERRT")
+        + "<boundaryEvent id='innen' attachedToRef='werfen'><errorEventDefinition />"
+        + "</boundaryEvent><sequenceFlow id='t2' sourceRef='innen' targetRef='te' />"
+        + "<endEvent id='te' />"
+        + "</subProcess>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"finished\"")
+        .doesNotContain("uncaughtError")
+        .doesNotContain("GESPERRT");
+  }
+
+  /** An error nothing catches further along the tool's chain: the tool ran, and is so reported. */
+  @Test
+  public void anErrorNothingCatchesFurtherAlongTheChainKeepsTheToolFinished() throws IOException {
+    script.add(toolCall("anfang", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='anfang' name='Anfang' camunda:expression='${true}' />"
+        + "      <sequenceFlow id='e0' sourceRef='anfang' targetRef='werfen' />"
+        + "      " + throwingTool("werfen", "GESPERRT"));
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"finished\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]")
+        .contains("'anfang' ran; its flow ended at 'werfen' in a BPMN error that nothing in the"
+            + " process catches")
+        .doesNotContain("did not complete");
+  }
+
+  /**
+   * A multi-instance tool whose instances all throw the same error nothing catches: reported once,
+   * on the tool, not on its multi-instance body.
+   */
+  @Test
+  public void aMultiInstanceToolEndedByAnErrorNothingCatchesIsReportedOnce() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      " + throwingTool("buchen", "KEIN_BESTAND").replace(
+        "</extensionElements></serviceTask>",
+        "</extensionElements><multiInstanceLoopCharacteristics><loopCardinality>2"
+            + "</loopCardinality></multiInstanceLoopCharacteristics></serviceTask>"));
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]");
+  }
+
+  /**
+   * A person who ends their task with a BPMN error nothing catches, after the agent waited: the
+   * next state block reports the task with the error's code, not as finished.
+   */
+  @Test
+  public void aTaskAPersonEndsWithAnErrorNothingCatchesIsReportedInTheNextStateBlock()
+      throws IOException {
+    script.add(toolCall("worker", "{}"));
+    script.add(answer("Gestartet."));
+    script.add(answer("Abgelehnt."));
+    ProcessInstance pi = startWithWorker("");
+
+    runWaitingTurn();
+    Task task = engine.getTaskService().createTaskQuery().processInstanceId(pi.getId())
+        .taskDefinitionKey("worker").singleResult();
+    engine.getTaskService().handleBpmnError(task.getId(), "ABGELEHNT");
+    runWaitingTurn();
+
+    assertThat(requestBodies).hasSize(3);
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"worker\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"worker\"}]");
   }
 
   /**

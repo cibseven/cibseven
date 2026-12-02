@@ -187,6 +187,13 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   protected static final AgenticToolEndRecorder RECORDER = new AgenticToolEndRecorder();
 
   /**
+   * Stateless too: one records, at the end of every activity inside every agentic scope, an error
+   * nothing caught that ended it (CIB7-2438).
+   */
+  protected static final AgenticUncaughtErrorRecorder UNCAUGHT_ERROR_RECORDER =
+      new AgenticUncaughtErrorRecorder();
+
+  /**
    * An AI agent service task: records the names of its connector's output parameters
    * ({@link #AGENT_TASK_OUTPUTS}). Nothing else of the task changes.
    */
@@ -358,6 +365,10 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       recordInterruptions(child);
     }
 
+    // How a tool ended, when an activity of its flow threw a BPMN error nothing catches: the engine
+    // ends it as if it had completed, and the agent was told the tool finished (CIB7-2438).
+    recordUncaughtErrors(activity);
+
     // How a failed turn is retried: the scope's cycle, the engine's, or a default that is not
     // immediate (CIB7-2149). A cycle that cannot be read refuses the deployment; on a parse
     // again the next one in that order retries the turns instead (CIB7-2367).
@@ -399,7 +410,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
           && !(definition instanceof AgenticCaughtError)) {
         definition = new AgenticCaughtError(definition, attachedTo);
       }
-      watched |= definition instanceof AgenticCaughtError;
+      // The watch on a nested agentic scope is about its own tools, not about it as a tool here.
+      watched |= definition instanceof AgenticCaughtError
+          && !((AgenticCaughtError) definition).isOnScope();
       replaced.add(definition);
     }
     if (!watched) {
@@ -412,6 +425,56 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     }
     // Records an error where it cancels, and forgets any interruption once the activity completes.
     addRecorder(attachedTo, ExecutionListener.EVENTNAME_END);
+  }
+
+  /**
+   * Makes the agentic scope {@code scope} note every BPMN error that leaves it uncaught, and every
+   * activity inside it, at any depth, record such an error as the engine ends it (see {@link
+   * AgenticUncaughtErrorRecorder}). An error is offered to the definitions of each scope on its
+   * way out, the agentic scope's among them, also when the activity that throws is no scope
+   * itself; the watch comes last of them, so an error event sub process inside the scope or a
+   * boundary error event on it catches first. A scope without an activity inside has no tool that
+   * could throw.
+   */
+  protected static void recordUncaughtErrors(ActivityImpl scope) {
+    ActivityImpl leaf = firstLeaf(scope);
+    if (leaf == null) {
+      return;
+    }
+    List<ErrorEventDefinition> definitions = new ArrayList<ErrorEventDefinition>();
+    for (ErrorEventDefinition definition : scope.getProperties()
+        .get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+      // Parsed again: the watch from before is replaced, not added a second time.
+      if (!(definition instanceof AgenticCaughtError
+          && ((AgenticCaughtError) definition).isOnScope())) {
+        definitions.add(definition);
+      }
+    }
+    definitions.add(AgenticCaughtError.watchScope(scope, leaf));
+    scope.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, definitions);
+    addUncaughtErrorRecorders(scope);
+  }
+
+  /** The uncaught-error recorder on the end of every activity inside {@code scope}, once. */
+  protected static void addUncaughtErrorRecorders(ScopeImpl scope) {
+    for (ActivityImpl child : scope.getActivities()) {
+      if (!child.getBuiltInListeners(ExecutionListener.EVENTNAME_END)
+          .contains(UNCAUGHT_ERROR_RECORDER)) {
+        child.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER);
+      }
+      addUncaughtErrorRecorders(child);
+    }
+  }
+
+  /** The first activity inside {@code scope}, depth first, that contains none, or null. */
+  protected static ActivityImpl firstLeaf(ScopeImpl scope) {
+    for (ActivityImpl child : scope.getActivities()) {
+      ActivityImpl leaf = child.getActivities().isEmpty() ? child : firstLeaf(child);
+      if (leaf != null) {
+        return leaf;
+      }
+    }
+    return null;
   }
 
   /** The recorder on {@code activity} for {@code event}, once, however many events need it. */

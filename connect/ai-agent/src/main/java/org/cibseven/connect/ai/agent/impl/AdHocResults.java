@@ -164,6 +164,20 @@ public final class AdHocResults {
     private static final String EXCEPTION_CLASS = "exceptionClass";
 
     /**
+     * Keys of a BPMN error nothing caught, held in {@link #INTERRUPTED} too, in the order it
+     * happened, but shown under {@code uncaughtErrors} (CIB7-2438): the activity that threw it,
+     * and the activity of the scope's own flow it is, or is inside, which is kept only to tell the
+     * tool from the rest of its chain. No boundary event, so no {@link #ATTACHED_TO}: nothing
+     * repairs it, and no interruption replaces it.
+     */
+    private static final String UNCAUGHT_ERRORS = "uncaughtErrors";
+    private static final String THROWN_AT = "thrownAt";
+    private static final String WITHIN = "within";
+
+    /** The status of a tool that ended in a BPMN error nothing caught (CIB7-2438). */
+    static final String STATUS_UNCAUGHT_ERROR = "uncaughtError";
+
+    /**
      * The value types whose value {@link #safe} shows: those whose value is a string, a number or a
      * boolean, or null.
      */
@@ -403,6 +417,44 @@ public final class AdHocResults {
     }
 
     /**
+     * Records on the performance {@code execution} belongs to that the activity {@code thrownAt}
+     * ended in a BPMN error with the code {@code errorCode} that nothing caught, which the engine
+     * ended it with as if it had completed (CIB7-2438). {@code within} is the activity of the
+     * agentic scope's own flow it is, or is inside: the tool, or an activity further along its
+     * chain. An execution outside every agentic scope, or on the event scope of one that has left,
+     * records nothing.
+     *
+     * <p>Added after what was recorded before, and never forgotten: the activity's flow stopped
+     * there, and a later completion of the same activity, by another instance of a multi-instance
+     * tool or on another branch, does not undo it. The same error of the same activity is listed
+     * once.
+     */
+    public static void recordUncaughtError(ExecutionEntity execution, String thrownAt,
+            String within, String errorCode) {
+        ExecutionEntity handle = performanceOf(execution);
+        if (handle == null) {
+            return;
+        }
+        Map<String, Object> uncaught = new TreeMap<String, Object>();
+        uncaught.put(THROWN_AT, thrownAt);
+        uncaught.put(WITHIN, within);
+        // A code is what a script, a delegate or a worker threw: process data, capped like a name.
+        uncaught.put(ERROR_CODE,
+                AdHocSubProcessTool.truncate(errorCode, AdHocSubProcessTool.MAX_NAME_CHARS));
+        List<Map<String, Object>> interrupted = interruptions(handle);
+        if (interrupted.contains(uncaught)) {
+            return;
+        }
+        interrupted.add(uncaught);
+        handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
+    }
+
+    /** Whether {@code one}, of what {@link #INTERRUPTED} holds, is a BPMN error nothing caught. */
+    private static boolean isUncaught(Map<?, ?> one) {
+        return one.get(THROWN_AT) != null;
+    }
+
+    /**
      * Forgets an interruption of the activity {@code attachedTo} recorded on the performance
      * {@code execution} belongs to, as that activity completes in it (CIB7-2166): an event's path
      * led back to it, and this time it did its work. Only that repairs the interruption. A flow
@@ -444,12 +496,16 @@ public final class AdHocResults {
 
     /**
      * Removes the interruptions of {@code attachedTo} from {@code interrupted}; whether there was
-     * one.
+     * one. A BPMN error nothing caught stays: it interrupted nothing a boundary event is on.
      */
     private static boolean removeOf(List<Map<String, Object>> interrupted, String attachedTo) {
         boolean removed = false;
         for (Iterator<Map<String, Object>> it = interrupted.iterator(); it.hasNext();) {
-            Object at = it.next().get(ATTACHED_TO);
+            Map<String, Object> one = it.next();
+            if (isUncaught(one)) {
+                continue;
+            }
+            Object at = one.get(ATTACHED_TO);
             if (at == null ? attachedTo == null : at.equals(attachedTo)) {
                 it.remove();
                 removed = true;
@@ -548,7 +604,11 @@ public final class AdHocResults {
         gathered.put(INTERRUPTED_BY, interrupted);
         Map<String, Object> described = new LinkedHashMap<String, Object>();
         String note = describeEnd(gathered, described);
-        into.put(INTERRUPTED_BY, described.get(INTERRUPTED_BY));
+        for (String key : Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS)) {
+            if (described.get(key) != null) {
+                into.put(key, described.get(key));
+            }
+        }
         return note;
     }
 
@@ -703,10 +763,17 @@ public final class AdHocResults {
      * later, and the model is told so, not that the tool's work is undone, which could
      * make it call the tool again.
      *
+     * <p>{@code uncaughtErrors} is a list, oldest first, of the BPMN errors nothing in the process
+     * caught, each with its code and the activity that threw it (CIB7-2438). The engine ended that
+     * activity as if it had completed. {@code status} {@code uncaughtError} when one was thrown
+     * by the tool or inside it, which then did not complete; it is how the tool itself ended, so
+     * it says more than {@code interrupted}. Thrown further along the chain, the tool ran.
+     *
      * <p>A performance that completed gets no status here: the state block shows it as it did
      * before, and a tool result says {@code finished} itself.
      *
-     * <p>The error's code is shown only in {@code interruptedBy[i].errorCode}, never in the note:
+     * <p>The error's code is shown only in {@code interruptedBy[i].errorCode} and
+     * {@code uncaughtErrors[i].errorCode}, never in the note:
      * it is whatever a script, a delegate or an external task worker threw, and has no place in
      * text the model reads as an explanation.
      */
@@ -751,10 +818,31 @@ public final class AdHocResults {
         }
 
         List<Map<String, Object>> shown = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> uncaughtShown = new ArrayList<Map<String, Object>>();
         boolean onTheTool = false;
+        boolean uncaughtInTheTool = false;
         List<String> what = new ArrayList<String>();
-        for (int i = 0; i < interrupted.size(); i++) {
-            Map<?, ?> one = interrupted.get(i);
+        List<String> uncaught = new ArrayList<String>();
+        for (Map<?, ?> one : interrupted) {
+            if (isUncaught(one)) {
+                int j = uncaughtShown.size();
+                Map<String, Object> fields = new LinkedHashMap<String, Object>();
+                fields.put(ERROR_CODE, one.get(ERROR_CODE));
+                fields.put(THROWN_AT, one.get(THROWN_AT));
+                uncaughtShown.add(fields);
+
+                Object thrownAt = one.get(THROWN_AT);
+                boolean inIt = tool != null && tool.equals(one.get(WITHIN));
+                uncaughtInTheTool |= inIt;
+                String error = " in a BPMN error that nothing in the process catches, whose code is"
+                        + " in uncaughtErrors[" + j + "].errorCode";
+                uncaught.add(inIt
+                        ? (thrownAt.equals(tool) ? "it ended" + error
+                                : "it ended at '" + thrownAt + "' inside it" + error)
+                        : "its flow ended at '" + thrownAt + "'" + error);
+                continue;
+            }
+            int i = shown.size();
             Map<String, Object> fields = new LinkedHashMap<String, Object>();
             for (String key : Arrays.asList(BOUNDARY_EVENT, EVENT_TYPE, ERROR_CODE, EXCEPTION_CLASS,
                     ATTACHED_TO)) {
@@ -780,18 +868,31 @@ public final class AdHocResults {
                     : "its flow was " + (i == 0 ? "then " : "") + "interrupted at '" + attachedTo
                             + "' by " + event + error);
         }
-        into.put(INTERRUPTED_BY, shown);
-
-        String path = (gathered.get(ENDED_AT) != null)
-                ? ", which ended at '" + gathered.get(ENDED_AT) + "'" : "";
-        String events = String.join("; then ", what) + ", and the process took "
-                + (interrupted.size() == 1 ? "that event's" : "the last event's") + " path" + path;
-        if (onTheTool) {
-            into.put("status", "interrupted");
-            return "'" + tool + "' did not complete: " + events
-                    + ". Do not treat its work as done.";
+        List<String> parts = new ArrayList<String>();
+        if (!shown.isEmpty()) {
+            into.put(INTERRUPTED_BY, shown);
+            String path = (gathered.get(ENDED_AT) != null)
+                    ? ", which ended at '" + gathered.get(ENDED_AT) + "'" : "";
+            parts.add(String.join("; then ", what) + ", and the process took "
+                    + (shown.size() == 1 ? "that event's" : "the last event's") + " path" + path);
         }
-        return "'" + tool + "' ran; " + events + ".";
+        if (!uncaughtShown.isEmpty()) {
+            into.put(UNCAUGHT_ERRORS, uncaughtShown);
+            parts.addAll(uncaught);
+        }
+        String events = String.join("; ", parts);
+        // The engine ends an activity whose BPMN error nothing catches as if it had completed,
+        // on no error path: what it was to do may not have happened (CIB7-2438).
+        String unhandled = uncaughtShown.isEmpty() ? ""
+                : " Nothing in the process handled " + (uncaughtShown.size() == 1 ? "that error"
+                        : "those errors") + ": the engine ended the activity that threw "
+                        + (uncaughtShown.size() == 1 ? "it" : "each") + " without an error path.";
+        if (uncaughtInTheTool || onTheTool) {
+            into.put("status", uncaughtInTheTool ? STATUS_UNCAUGHT_ERROR : "interrupted");
+            return "'" + tool + "' did not complete: " + events + "." + unhandled
+                    + " Do not treat its work as done.";
+        }
+        return "'" + tool + "' ran; " + events + "." + unhandled;
     }
 
     /**

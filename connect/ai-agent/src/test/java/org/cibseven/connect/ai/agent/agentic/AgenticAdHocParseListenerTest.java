@@ -34,6 +34,8 @@ import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessObserver;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.cibseven.bpm.engine.impl.core.model.PropertyKey;
 import org.cibseven.bpm.engine.impl.core.variable.mapping.InputParameter;
+import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
+import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.interceptor.Command;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.DeploymentCache;
@@ -161,6 +163,21 @@ public class AgenticAdHocParseListenerTest {
     assertThat(ourListenersOn("sub")).isOne();
     assertThat(ourListenersOn("simpleTool")).isZero();
     assertThat(ourListenersOn("s1")).as("inside a tool: no tool").isZero();
+  }
+
+  /**
+   * Every activity inside an agentic scope, at any depth, records an error nothing catches as it
+   * ends, once; the scope itself does not, unless it is inside another (CIB7-2438).
+   */
+  @Test
+  public void everyActivityInsideTheScopeRecordsAnErrorNothingCatchesOnce() {
+    deploy(agentic("<subProcess id='sub'><startEvent id='s1' /><sequenceFlow id='i1' sourceRef='s1'"
+        + " targetRef='e1' /><endEvent id='e1' /></subProcess><userTask id='simpleTool' />"));
+
+    for (String id : new String[] {"sub", "s1", "e1", "simpleTool"}) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
+    }
+    assertThat(uncaughtErrorRecordersOn("adHoc")).isZero();
   }
 
   /**
@@ -2202,6 +2219,43 @@ public class AgenticAdHocParseListenerTest {
     assertThat(noted[1]).as("uncaught").isFalse();
   }
 
+  /**
+   * An agentic scope's watch for its tools' errors nothing catches comes last of its error
+   * definitions, after the boundary events on the scope that the parser adds after it, and is
+   * there once when the definition is parsed again (CIB7-2438).
+   */
+  @Test
+  public void theWatchForErrorsNothingCatchesIsTheScopesLastErrorDefinitionOnce() {
+    deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>" + onLimit("error")
+        + connectorElement(message()) + "</extensionElements><userTask id='innen' />"
+        + "</adHocSubProcess>"
+        + "<boundaryEvent id='helferLimit' attachedToRef='helfer'><errorEventDefinition />"
+        + "</boundaryEvent>"));
+    final String definitionId = engine.getRepositoryService()
+        .createProcessDefinitionQuery().latestVersion().singleResult().getId();
+
+    for (int parse = 0; parse < 2; parse++) {
+      List<ErrorEventDefinition> definitions = config.getCommandExecutorTxRequired()
+          .execute(new Command<List<ErrorEventDefinition>>() {
+            @Override
+            public List<ErrorEventDefinition> execute(CommandContext ctx) {
+              DeploymentCache cache = ctx.getProcessEngineConfiguration().getDeploymentCache();
+              cache.discardProcessDefinitionCache();
+              return cache.findDeployedProcessDefinitionById(definitionId).findActivity("helfer")
+                  .getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS);
+            }
+          });
+
+      assertThat(definitions).as("parse " + parse).isNotEmpty();
+      ErrorEventDefinition last = definitions.get(definitions.size() - 1);
+      assertThat(last).isInstanceOf(AgenticCaughtError.class);
+      assertThat(((AgenticCaughtError) last).isOnScope()).isTrue();
+      assertThat(definitions.stream().filter(d -> d instanceof AgenticCaughtError
+          && ((AgenticCaughtError) d).isOnScope()).count()).isOne();
+      assertThat(definitions.get(0).getHandlerActivityId()).isEqualTo("helferLimit");
+    }
+  }
+
   @Test
   public void onLimitWithoutTheConnectorMarksTheScopeAsAnAgent() {
     String model = process("<adHocSubProcess id='adHoc'><extensionElements>" + onLimit("error")
@@ -2884,6 +2938,10 @@ public class AgenticAdHocParseListenerTest {
    *
    * <p>The deployment cache needs a command context, so this runs as a command.
    */
+  /**
+   * Our listeners on an activity, not counting the recorder of errors nothing catches, which sits
+   * on every activity inside an agentic scope and only records (CIB7-2438).
+   */
   protected int ourListenersOn(final String activityId) {
     return onActivity(activityId, activity -> {
       int mine = 0;
@@ -2891,12 +2949,27 @@ public class AgenticAdHocParseListenerTest {
           org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_START,
           org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END}) {
         for (Object listener : activity.getListeners(event)) {
-          if (listener.getClass().getName().startsWith("org.cibseven.connect.ai.agent.")) {
+          if (listener.getClass().getName().startsWith("org.cibseven.connect.ai.agent.")
+              && !(listener instanceof AgenticUncaughtErrorRecorder)) {
             mine++;
           }
         }
       }
       return mine;
+    });
+  }
+
+  /** How often the recorder of errors nothing catches is on the end of an activity. */
+  protected int uncaughtErrorRecordersOn(final String activityId) {
+    return onActivity(activityId, activity -> {
+      int recorders = 0;
+      for (Object listener : activity.getListeners(
+          org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END)) {
+        if (listener instanceof AgenticUncaughtErrorRecorder) {
+          recorders++;
+        }
+      }
+      return recorders;
     });
   }
 
