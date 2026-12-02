@@ -174,6 +174,12 @@ public final class AdHocResults {
     private static final String THROWN_AT = "thrownAt";
     private static final String WITHIN = "within";
 
+    /**
+     * Marks what {@link #describeEnd} is given as a performance that still runs: an error nothing
+     * caught ended one activity of its flow, and the rest goes on (CIB7-2438). Never stored.
+     */
+    private static final String STILL_RUNNING = "stillRunning";
+
     /** The status of a tool that ended in a BPMN error nothing caught (CIB7-2438). */
     static final String STATUS_UNCAUGHT_ERROR = "uncaughtError";
 
@@ -602,6 +608,7 @@ public final class AdHocResults {
         Map<String, Object> gathered = new TreeMap<String, Object>();
         gathered.put(ACTIVITY_ID, toolId);
         gathered.put(INTERRUPTED_BY, interrupted);
+        gathered.put(STILL_RUNNING, Boolean.TRUE);
         Map<String, Object> described = new LinkedHashMap<String, Object>();
         String note = describeEnd(gathered, described);
         for (String key : Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS)) {
@@ -836,10 +843,14 @@ public final class AdHocResults {
                 uncaughtInTheTool |= inIt;
                 String error = " in a BPMN error that nothing in the process catches, whose code is"
                         + " in uncaughtErrors[" + j + "].errorCode";
-                uncaught.add(inIt
-                        ? (thrownAt.equals(tool) ? "it ended" + error
-                                : "it ended at '" + thrownAt + "' inside it" + error)
-                        : "its flow ended at '" + thrownAt + "'" + error);
+                boolean running = Boolean.TRUE.equals(gathered.get(STILL_RUNNING));
+                uncaught.add(inIt && running
+                        ? "a branch of its flow ended" + (thrownAt.equals(tool) ? ""
+                                : " at '" + thrownAt + "' inside it") + error
+                        : inIt
+                                ? (thrownAt.equals(tool) ? "it ended" + error
+                                        : "it ended at '" + thrownAt + "' inside it" + error)
+                                : "its flow ended at '" + thrownAt + "'" + error);
                 continue;
             }
             int i = shown.size();
@@ -881,16 +892,30 @@ public final class AdHocResults {
             parts.addAll(uncaught);
         }
         String events = String.join("; ", parts);
+        if (uncaughtShown.isEmpty()) {
+            if (onTheTool) {
+                into.put("status", "interrupted");
+                return "'" + tool + "' did not complete: " + events
+                        + ". Do not treat its work as done.";
+            }
+            return "'" + tool + "' ran; " + events + ".";
+        }
         // The engine ends an activity whose BPMN error nothing catches as if it had completed,
-        // on no error path: what it was to do may not have happened (CIB7-2438).
-        String unhandled = uncaughtShown.isEmpty() ? ""
-                : " Nothing in the process handled " + (uncaughtShown.size() == 1 ? "that error"
-                        : "those errors") + ": the engine ended the activity that threw "
-                        + (uncaughtShown.size() == 1 ? "it" : "each") + " without an error path.";
+        // on no error path: what it was to do may not have happened, and what it did before the
+        // error may have (CIB7-2438). So neither "done" nor "nothing happened": check.
+        String unhandled = " Nothing in the process handled " + (uncaughtShown.size() == 1
+                ? "that error: the engine ended the activity that threw it"
+                : "those errors: the engine ended the activity that threw each")
+                + " without an error path.";
+        String check = " Do not treat its work as done, and check whether any of it took effect"
+                + " before repeating it.";
+        if (Boolean.TRUE.equals(gathered.get(STILL_RUNNING))) {
+            // The status stays as it is: the rest of the tool's flow still runs.
+            return "'" + tool + "' has not finished: " + events + "." + unhandled + check;
+        }
         if (uncaughtInTheTool || onTheTool) {
             into.put("status", uncaughtInTheTool ? STATUS_UNCAUGHT_ERROR : "interrupted");
-            return "'" + tool + "' did not complete: " + events + "." + unhandled
-                    + " Do not treat its work as done.";
+            return "'" + tool + "' did not complete: " + events + "." + unhandled + check;
         }
         return "'" + tool + "' ran; " + events + "." + unhandled;
     }

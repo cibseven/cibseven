@@ -416,8 +416,10 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       replaced.add(definition);
     }
     if (!watched) {
-      // Last, since it catches nothing: an error is offered to it only after every handler here.
+      // Last but for a scope's own watch, since it catches nothing: an error is offered to it only
+      // after every handler here. Sorted as the parser sorts, so a scope's watch stays last.
       replaced.add(AgenticCaughtError.watch(attachedTo, child));
+      Collections.sort(replaced, ErrorEventDefinition.comparator);
     }
     attachedTo.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, replaced);
     if (!AgenticToolEndRecorder.ERROR.equals(kind)) {

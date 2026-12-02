@@ -31,11 +31,11 @@ import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessObserver;
+import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
+import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.cibseven.bpm.engine.impl.core.model.PropertyKey;
 import org.cibseven.bpm.engine.impl.core.variable.mapping.InputParameter;
-import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
-import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.interceptor.Command;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.DeploymentCache;
@@ -2256,6 +2256,38 @@ public class AgenticAdHocParseListenerTest {
     }
   }
 
+  /**
+   * A nested agent with a timer on its boundary and no error event keeps the watch for that timer
+   * besides its own watch as a scope, which comes last: the watch for its tools' errors is no watch
+   * for it as a tool of the outer agent (CIB7-2438).
+   */
+  @Test
+  public void aNestedAgentWithATimerOnItsBoundaryKeepsItsWatchAsATool() {
+    deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>"
+        + connectorElement(message()) + "</extensionElements><userTask id='innen' />"
+        + "</adHocSubProcess>"
+        + "<boundaryEvent id='helferZeit' attachedToRef='helfer'><timerEventDefinition>"
+        + "<timeDuration>PT1H</timeDuration></timerEventDefinition></boundaryEvent>"));
+    final String definitionId = engine.getRepositoryService()
+        .createProcessDefinitionQuery().latestVersion().singleResult().getId();
+
+    List<ErrorEventDefinition> definitions = config.getCommandExecutorTxRequired()
+        .execute(new Command<List<ErrorEventDefinition>>() {
+          @Override
+          public List<ErrorEventDefinition> execute(CommandContext ctx) {
+            return ctx.getProcessEngineConfiguration().getDeploymentCache()
+                .findDeployedProcessDefinitionById(definitionId).findActivity("helfer")
+                .getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS);
+          }
+        });
+
+    assertThat(definitions).hasSize(2);
+    assertThat(definitions.get(0)).isInstanceOf(AgenticCaughtError.class);
+    assertThat(((AgenticCaughtError) definitions.get(0)).isOnScope()).isFalse();
+    assertThat(definitions.get(0).getHandlerActivityId()).isEqualTo("helferZeit");
+    assertThat(((AgenticCaughtError) definitions.get(1)).isOnScope()).isTrue();
+  }
+
   @Test
   public void onLimitWithoutTheConnectorMarksTheScopeAsAnAgent() {
     String model = process("<adHocSubProcess id='adHoc'><extensionElements>" + onLimit("error")
@@ -2934,13 +2966,11 @@ public class AgenticAdHocParseListenerTest {
 
   /**
    * How many listeners of ours sit on the activity, custom or built in. Counting all of them says
-   * nothing: the engine puts two on every activity of its own accord.
+   * nothing: the engine puts two on every activity of its own accord. Not counted either: the
+   * recorder of errors nothing catches, which sits on every activity inside an agentic scope and
+   * only records (CIB7-2438).
    *
    * <p>The deployment cache needs a command context, so this runs as a command.
-   */
-  /**
-   * Our listeners on an activity, not counting the recorder of errors nothing catches, which sits
-   * on every activity inside an agentic scope and only records (CIB7-2438).
    */
   protected int ourListenersOn(final String activityId) {
     return onActivity(activityId, activity -> {

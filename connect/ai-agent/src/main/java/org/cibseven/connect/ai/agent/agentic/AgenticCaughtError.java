@@ -24,11 +24,15 @@ import javax.script.ScriptException;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
+import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContextListener;
+import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
 import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * An error definition on an activity a boundary event of a tool is attached to, which remembers
@@ -56,14 +60,17 @@ import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
  * <li>a watch on an agentic scope itself, last of its definitions (CIB7-2438): an error a tool
  * throws, anywhere inside it, that nothing inside the scope catches, is offered to it on its way
  * out, also from a tool without boundary events, which is no scope and has no definitions of its
- * own. It catches nothing either, and notes the code, which {@link AgenticUncaughtErrorRecorder}
- * takes as the engine ends the throwing activity as if it had completed.</li>
+ * own. It catches nothing either, and records the code on the tool whose execution threw it, or,
+ * where no execution threw it, notes it for {@link AgenticUncaughtErrorRecorder} to take as the
+ * engine ends the throwing activity as if it had completed.</li>
  * </ul>
  * An error nothing catches is noted by every kind, as long as nothing caught it after all.
  */
 public class AgenticCaughtError extends ErrorEventDefinition {
 
   private static final long serialVersionUID = 1L;
+
+  private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
 
   /**
    * The precedence of a watch on a scope: below every definition the engine creates, which have
@@ -257,11 +264,41 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     }
     if (catches) {
       remember(command, errorCode, null);
-    } else {
-      note(onScope ? UNCAUGHT_IN_SCOPE : UNCAUGHT,
+    } else if (!onScope) {
+      note(UNCAUGHT, new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
+    } else if (recordThrown(errorCode) == null) {
+      // Thrown where no execution is running, by a person through the task service or by an
+      // external task worker: the throwing activity is the one whose end takes the note.
+      note(UNCAUGHT_IN_SCOPE,
           new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
     }
     return catches;
+  }
+
+  /**
+   * Records the error on the tool whose execution threw it (see {@link
+   * AgenticUncaughtErrorRecorder#recordThrownBy}); null when where it was thrown is not known, or
+   * recording failed. Never fails: the engine is propagating an error, and telling the agent about
+   * it must not turn it into another.
+   */
+  private Boolean recordThrown(String errorCode) {
+    try {
+      return AgenticUncaughtErrorRecorder.recordThrownBy(thrower(), attachedTo, errorCode);
+    } catch (RuntimeException e) {
+      LOG.warn("Could not record the BPMN error nothing caught in '{}' where it was thrown; it is"
+          + " recorded where an activity ends, if one does.", attachedTo, e);
+      return null;
+    }
+  }
+
+  /**
+   * The execution that threw the error being offered: the one the running operation belongs to,
+   * as a delegate, a script or an error end event throws. Null when none runs, as when a person
+   * or an external task worker ends a task with an error.
+   */
+  private static ExecutionEntity thrower() {
+    BpmnExecutionContext context = Context.getBpmnExecutionContext();
+    return (context == null) ? null : context.getExecution();
   }
 
   /**
@@ -336,10 +373,11 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     }
     CommandContext command = Context.getCommandContext();
     String errorCode = null;
-    for (Caught one : uncaught) {
+    // The newest: one an earlier error left behind is not this one's.
+    for (int i = uncaught.size() - 1; i >= 0 && errorCode == null; i--) {
+      Caught one = uncaught.get(i);
       if (one.command == command && one.attachedTo.equals(scope.getId())) {
         errorCode = one.errorCode;
-        break;
       }
     }
     if (errorCode != null) {

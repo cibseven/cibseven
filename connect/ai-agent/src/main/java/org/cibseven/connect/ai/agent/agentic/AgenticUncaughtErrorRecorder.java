@@ -31,15 +31,18 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The engine ends such an activity as if it had completed ({@code BpmnExceptionHandler},
  * {@code enableExceptionsAfterUnhandledBpmnError} off by default), and the agent was told the
- * tool finished, with no word of the error. The error was offered to the watch on the agentic
- * scope ({@link AgenticCaughtError#watchScope}) on its way out, which noted its code; the first
- * end in the same command, of an activity inside that scope that is not cancelled, is the
- * throwing activity's own, and takes it here.
+ * tool finished, with no word of the error. The error is offered to the watch on the agentic
+ * scope ({@link AgenticCaughtError#watchScope}) on its way out. When an execution threw it, as a
+ * delegate, a script or an error end event does, the watch records it at once, through {@link
+ * #recordThrownBy}, on the activity that execution is at: in a called process, on the call
+ * activity that called it. Should a handler further out catch it after all, that handler cancels
+ * the scope and what was recorded goes with it.
  *
- * <p>Set by the parse listener on the end of every activity inside an agentic scope, at any
- * depth: a delegate, a script, a person through the task service or an external task worker may
- * throw, and so may an error end event inside a sub process. Built in, so
- * {@code skipCustomListeners} does not skip it.
+ * <p>When no execution threw it, as when a person through the task service or an external task
+ * worker ends a task with an error, the watch only notes the code, and the first end in the same
+ * command of an activity inside the scope that is not cancelled, the task's own, takes it here.
+ * For that, this listener is set on the end of every activity inside an agentic scope, at any
+ * depth. Built in, so {@code skipCustomListeners} does not skip it.
  */
 public class AgenticUncaughtErrorRecorder implements ExecutionListener {
 
@@ -74,6 +77,41 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       LOG.warn("Could not record that '{}' ended in a BPMN error nothing caught; the agent is"
           + " told it finished.", activity.getId(), e);
     }
+  }
+
+  /**
+   * Records an error with the code {@code errorCode} that {@code thrower} threw and nothing caught
+   * on its way out of the agentic scope {@code scopeId}, on the activity the thrower is at, or, in
+   * a called process, on the call activity of the scope that called it.
+   *
+   * @return true when recorded; false when the error is not this scope's to record: thrown by the
+   *     scope itself, or inside an agentic scope nested in it, whose own watch recorded it; null
+   *     when {@code thrower} is null or at no activity, so where it was thrown is not known
+   */
+  static Boolean recordThrownBy(ExecutionEntity thrower, String scopeId, String errorCode) {
+    if (thrower == null) {
+      return null;
+    }
+    ExecutionEntity at = thrower;
+    while (at != null) {
+      ActivityImpl activity = at.getActivity();
+      if (activity == null) {
+        return null;
+      }
+      ScopeImpl scope = agenticScopeOf(activity);
+      if (scope != null) {
+        if (!scope.getId().equals(scopeId)) {
+          return Boolean.FALSE;
+        }
+        AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
+            chainActivityOf(activity, scope), errorCode);
+        return Boolean.TRUE;
+      }
+      // Outside every agentic scope of this process: in a called process, the call activity.
+      ExecutionEntity instance = at.getProcessInstance();
+      at = (instance == null) ? null : instance.getSuperExecution();
+    }
+    return Boolean.FALSE;
   }
 
   /** The innermost agentic scope around {@code activity}, or null outside every one. */

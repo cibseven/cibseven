@@ -26,9 +26,11 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -3951,15 +3953,18 @@ public class AgenticTurnJobTest {
 
     runWaitingTurn();
 
-    assertThat(toolResults(requestBodies.get(1)))
+    String result = toolResults(requestBodies.get(1));
+    assertThat(result)
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]")
         .contains("'buchen' did not complete: it ended in a BPMN error that nothing in the"
             + " process catches, whose code is in uncaughtErrors[0].errorCode")
-        .contains("Do not treat its work as done.")
-        .doesNotContain("'KEIN_BESTAND'")
+        .contains("Do not treat its work as done, and check whether any of it took effect"
+            + " before repeating it.")
         .doesNotContain("interruptedBy")
         .doesNotContain("\"status\":\"finished\"");
+    assertThat(result.split("KEIN_BESTAND", -1))
+        .as("the code only in uncaughtErrors, not in a note").hasSize(2);
     assertThat(engine.getRuntimeService().createIncidentQuery()
         .processInstanceId(pi.getId()).count()).as("the engine's handling is unchanged").isZero();
   }
@@ -4080,6 +4085,144 @@ public class AgenticTurnJobTest {
         .contains("\"activityId\":\"worker\"")
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"worker\"}]");
+  }
+
+  /**
+   * A tool interrupted by a boundary event and ended, on another entry, in an error nothing
+   * catches: how the tool itself ended last is the error nothing caught, which says more than
+   * interrupted. A process cannot let the agent start a tool its own flow leads back to, so the
+   * entry is built as the observer would have gathered it.
+   */
+  @Test
+  public void anErrorNothingCatchesOnTheToolTakesThePrecedenceOverAnInterruption() {
+    Map<String, Object> interruption = new TreeMap<String, Object>();
+    interruption.put("boundaryEvent", "fachfehler");
+    interruption.put("eventType", "error");
+    interruption.put("errorCode", "ERSTER");
+    interruption.put("attachedTo", "buchen");
+    Map<String, Object> uncaught = new TreeMap<String, Object>();
+    uncaught.put("thrownAt", "buchen");
+    uncaught.put("within", "buchen");
+    uncaught.put("errorCode", "UNBEKANNT");
+    Map<String, Object> gathered = new TreeMap<String, Object>();
+    gathered.put("activityId", "buchen");
+    gathered.put("interruptedBy", Arrays.asList(interruption, uncaught));
+
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered, shown);
+
+    assertThat(shown.get("status")).isEqualTo("uncaughtError");
+    assertThat((List<?>) shown.get("interruptedBy")).hasSize(1);
+    assertThat((List<?>) shown.get("uncaughtErrors")).hasSize(1);
+    assertThat(note)
+        .startsWith("'buchen' did not complete: the error boundary event 'fachfehler'"
+            + " interrupted it")
+        .contains("; it ended in a BPMN error that nothing in the process catches, whose code is"
+            + " in uncaughtErrors[0].errorCode")
+        .doesNotContain("ERSTER")
+        .doesNotContain("UNBEKANNT");
+  }
+
+  /** Two different errors nothing catches in one performance: both listed, in order. */
+  @Test
+  public void twoErrorsNothingCatchesAreListedInOrder() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='buchen' name='Buchen' camunda:class='"
+        + ThrowsTheCode.class.getName() + "'><extensionElements><camunda:field name='code'"
+        + " expression=\"${loopCounter == 0 ? 'ERSTER' : 'ZWEITER'}\" /></extensionElements>"
+        + "<multiInstanceLoopCharacteristics isSequential='true'><loopCardinality>2"
+        + "</loopCardinality></multiInstanceLoopCharacteristics></serviceTask>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ERSTER\",\"thrownAt\":\"buchen\"},"
+            + "{\"errorCode\":\"ZWEITER\",\"thrownAt\":\"buchen\"}]")
+        .contains("Nothing in the process handled those errors: the engine ended the activity"
+            + " that threw each without an error path.");
+  }
+
+  /**
+   * A call activity tool whose called process throws an error nothing catches on one branch and
+   * waits on another: the error is recorded on the call activity at once, the call says the tool
+   * still runs and that a branch ended in the error, and once the called process ends, the next
+   * state block reports the tool with the error.
+   */
+  @Test
+  public void anErrorNothingCatchesInACalledProcessIsReportedOnTheCallActivity()
+      throws IOException {
+    script.add(toolCall("erstatten", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith(
+        "      <callActivity id='erstatten' name='Erstatten' calledElement='buchung' />");
+    engine.getRepositoryService().createDeployment().addString("buchung.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
+        + " targetNamespace='http://cibseven.org/buchung'>"
+        + "<process id='buchung' isExecutable='true'>"
+        + "<startEvent id='bs' /><sequenceFlow id='b0' sourceRef='bs' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='b1' sourceRef='gabel' targetRef='werfen' />"
+        + throwingTool("werfen", "GESPERRT")
+        + "<sequenceFlow id='b2' sourceRef='gabel' targetRef='warten' />"
+        + "<userTask id='warten' name='Warten' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"waiting\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\"}]")
+        .contains("'erstatten' has not finished: a branch of its flow ended in a BPMN error")
+        .doesNotContain("did not complete");
+
+    engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("warten").singleResult().getId());
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"erstatten\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"erstatten\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /**
+   * A nested agent's tool that throws an error nothing catches: the nested agent is told, on its
+   * tool; the outer agent, whose tool the nested agent is, is not told of an error it never saw.
+   */
+  @Test
+  public void anErrorNothingCatchesInANestedAgentIsTheNestedAgentsToTell() throws IOException {
+    script.add(toolCall("helfer", "{}"));
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Buchen gescheitert."));
+    script.add(answer("Fertig."));
+    startWith("      <adHocSubProcess id='helfer' name='Helfer'>"
+        + "<extensionElements><camunda:connector>"
+        + "<camunda:connectorId>cibseven-ai-agent</camunda:connectorId><camunda:inputOutput>"
+        + "<camunda:inputParameter name='message'>Buche das.</camunda:inputParameter>"
+        + "<camunda:inputParameter name='model'>stub</camunda:inputParameter>"
+        + "<camunda:inputParameter name='apiKey'>stub-key-innen</camunda:inputParameter>"
+        + "<camunda:inputParameter name='baseUrl'>http://127.0.0.1:" + STUB_PORT
+        + "/v1</camunda:inputParameter>"
+        + "</camunda:inputOutput></camunda:connector></extensionElements>"
+        + throwingTool("buchen", "KEIN_BESTAND")
+        + "</adHocSubProcess>");
+
+    runWaitingTurn();
+
+    String all = String.join("\n", requestBodies);
+    assertThat(all).as("the nested agent is told on its tool")
+        .contains("uncaughtError")
+        .contains("KEIN_BESTAND");
+    assertThat(all).as("the outer agent is not").doesNotContain("thrownAt\\\":\\\"helfer");
+    String outer = lastUserMessage(requestBodies.get(requestBodies.size() - 1))
+        + toolResults(requestBodies.get(requestBodies.size() - 1));
+    assertThat(outer).contains("helfer").doesNotContain("uncaughtError");
   }
 
   /**
