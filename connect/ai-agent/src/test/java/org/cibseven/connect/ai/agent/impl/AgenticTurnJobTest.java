@@ -56,6 +56,7 @@ import org.cibseven.bpm.engine.delegate.BpmnError;
 import org.cibseven.bpm.engine.delegate.DelegateExecution;
 import org.cibseven.bpm.engine.delegate.Expression;
 import org.cibseven.bpm.engine.delegate.JavaDelegate;
+import org.cibseven.bpm.engine.externaltask.LockedExternalTask;
 import org.cibseven.bpm.engine.history.HistoricVariableInstance;
 import org.cibseven.bpm.engine.history.HistoricVariableUpdate;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
@@ -4192,6 +4193,90 @@ public class AgenticTurnJobTest {
   }
 
   /**
+   * A person who ends a task, in a process a call activity tool calls, with an error nothing
+   * catches, while that process waits on another branch: no execution throws, and the call
+   * activity does not end with the task, yet the error is recorded on the call activity and
+   * reported once the called process ends.
+   */
+  @Test
+  public void aPersonsErrorInACalledProcessThatGoesOnIsReportedOnTheCallActivity()
+      throws IOException {
+    script.add(toolCall("erstatten", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith(
+        "      <callActivity id='erstatten' name='Erstatten' calledElement='pruefung' />");
+    engine.getRepositoryService().createDeployment().addString("pruefung.bpmn20.xml",
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
+        + " targetNamespace='http://cibseven.org/pruefung'>"
+        + "<process id='pruefung' isExecutable='true'>"
+        + "<startEvent id='ps' /><sequenceFlow id='p0' sourceRef='ps' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='p1' sourceRef='gabel' targetRef='pruefen' />"
+        + "<userTask id='pruefen' name='Pruefen' />"
+        + "<sequenceFlow id='p2' sourceRef='gabel' targetRef='warten' />"
+        + "<userTask id='warten' name='Warten' />"
+        + "</process></definitions>").deploy();
+
+    runWaitingTurn();
+    assertThat(toolResults(requestBodies.get(1))).contains("\"status\":\"waiting\"");
+
+    engine.getTaskService().handleBpmnError(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("pruefen").singleResult().getId(), "ABGELEHNT");
+    engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
+        .taskDefinitionKey("warten").singleResult().getId());
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"erstatten\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"erstatten\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /** An external task worker that ends its task with an error nothing catches: reported. */
+  @Test
+  public void aWorkersErrorNothingCatchesIsReportedInTheNextStateBlock() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    ProcessInstance pi = startWith("      <serviceTask id='buchen' name='Buchen'"
+        + " camunda:type='external' camunda:topic='buchen' />");
+
+    runWaitingTurn();
+    List<LockedExternalTask> locked = engine.getExternalTaskService().fetchAndLock(1, "worker")
+        .topic("buchen", 60000L).execute();
+    assertThat(locked).hasSize(1);
+    engine.getExternalTaskService().handleBpmnError(locked.get(0).getId(), "worker",
+        "KEIN_BESTAND");
+    runWaitingTurn();
+
+    assertThat(lastUserMessage(requestBodies.get(2)))
+        .contains("\"activityId\":\"buchen\"")
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]");
+    assertThat(alive(pi)).isFalse();
+  }
+
+  /** An error end event inside a sub process tool, nothing catching it: the tool did not complete. */
+  @Test
+  public void anErrorEndEventNothingCatchesInsideASubProcessToolIsReported() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t1' sourceRef='ts' targetRef='fehlerEnde' />"
+        + "<endEvent id='fehlerEnde'><errorEventDefinition errorRef='errGesperrt' /></endEvent>"
+        + "</subProcess>", "  <error id='errGesperrt' errorCode='GESPERRT' />");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"fehlerEnde\"}]");
+  }
+
+  /**
    * A nested agent's tool that throws an error nothing catches: the nested agent is told, on its
    * tool; the outer agent, whose tool the nested agent is, is not told of an error it never saw.
    */
@@ -4219,7 +4304,10 @@ public class AgenticTurnJobTest {
     assertThat(all).as("the nested agent is told on its tool")
         .contains("uncaughtError")
         .contains("KEIN_BESTAND");
-    assertThat(all).as("the outer agent is not").doesNotContain("thrownAt\\\":\\\"helfer");
+    assertThat(all).as("the outer agent is not, in no escaping")
+        .doesNotContain("thrownAt\\\":\\\"helfer")
+        .doesNotContain("thrownAt\\\\\\\":\\\\\\\"helfer")
+        .doesNotContain("thrownAt\":\"helfer");
     String outer = lastUserMessage(requestBodies.get(requestBodies.size() - 1))
         + toolResults(requestBodies.get(requestBodies.size() - 1));
     assertThat(outer).contains("helfer").doesNotContain("uncaughtError");

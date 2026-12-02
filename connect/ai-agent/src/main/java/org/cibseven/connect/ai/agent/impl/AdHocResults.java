@@ -434,12 +434,14 @@ public final class AdHocResults {
      * there, and a later completion of the same activity, by another instance of a multi-instance
      * tool or on another branch, does not undo it. The same error of the same activity is listed
      * once.
+     *
+     * @return whether it is recorded on a performance, now or before
      */
-    public static void recordUncaughtError(ExecutionEntity execution, String thrownAt,
+    public static boolean recordUncaughtError(ExecutionEntity execution, String thrownAt,
             String within, String errorCode) {
         ExecutionEntity handle = performanceOf(execution);
         if (handle == null) {
-            return;
+            return false;
         }
         Map<String, Object> uncaught = new TreeMap<String, Object>();
         uncaught.put(THROWN_AT, thrownAt);
@@ -448,11 +450,11 @@ public final class AdHocResults {
         uncaught.put(ERROR_CODE,
                 AdHocSubProcessTool.truncate(errorCode, AdHocSubProcessTool.MAX_NAME_CHARS));
         List<Map<String, Object>> interrupted = interruptions(handle);
-        if (interrupted.contains(uncaught)) {
-            return;
+        if (!interrupted.contains(uncaught)) {
+            interrupted.add(uncaught);
+            handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
         }
-        interrupted.add(uncaught);
-        handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
+        return true;
     }
 
     /** Whether {@code one}, of what {@link #INTERRUPTED} holds, is a BPMN error nothing caught. */
@@ -910,8 +912,10 @@ public final class AdHocResults {
         String check = " Do not treat its work as done, and check whether any of it took effect"
                 + " before repeating it.";
         if (Boolean.TRUE.equals(gathered.get(STILL_RUNNING))) {
-            // The status stays as it is: the rest of the tool's flow still runs.
-            return "'" + tool + "' has not finished: " + events + "." + unhandled + check;
+            // The status stays as it is: the rest of the tool's flow still runs. Thrown further
+            // along its chain only, the tool itself ran.
+            return "'" + tool + "' has not finished: " + events + "." + unhandled
+                    + (uncaughtInTheTool || onTheTool ? check : "");
         }
         if (uncaughtInTheTool || onTheTool) {
             into.put("status", uncaughtInTheTool ? STATUS_UNCAUGHT_ERROR : "interrupted");

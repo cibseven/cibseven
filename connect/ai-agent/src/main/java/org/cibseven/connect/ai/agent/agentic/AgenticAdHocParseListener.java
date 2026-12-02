@@ -32,6 +32,7 @@ import org.cibseven.bpm.engine.delegate.VariableScope;
 import org.cibseven.bpm.engine.impl.Condition;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.CallableElementActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ExternalTaskActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.ParallelMultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
@@ -187,8 +188,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   protected static final AgenticToolEndRecorder RECORDER = new AgenticToolEndRecorder();
 
   /**
-   * Stateless too: one records, at the end of every activity inside every agentic scope, an error
-   * nothing caught that ended it (CIB7-2438).
+   * Stateless too: one records, at the end of every user task and external task of every process,
+   * an error a person or a worker ended it with and nothing caught, on the agentic scope's tool it
+   * belongs to, if any (CIB7-2438).
    */
   protected static final AgenticUncaughtErrorRecorder UNCAUGHT_ERROR_RECORDER =
       new AgenticUncaughtErrorRecorder();
@@ -199,6 +201,7 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    */
   @Override
   public void parseServiceTask(Element serviceTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
     Element connector = BpmnParseUtil.findCamundaExtensionElement(serviceTaskElement, "connector");
     if (!AgenticTurnRunner.AGENT_CONNECTOR_ID.equals(connectorId(connector))) {
       return;
@@ -213,6 +216,44 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       names.add(parameter.attribute("name"));
     }
     activity.getProperties().set(AGENT_TASK_OUTPUTS, names);
+  }
+
+  /** A person may end a user task with a BPMN error (see {@link #recordUncaughtErrorsOfWorkers}). */
+  @Override
+  public void parseUserTask(Element userTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    addUncaughtErrorRecorder(activity);
+  }
+
+  @Override
+  public void parseSendTask(Element sendTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  @Override
+  public void parseBusinessRuleTask(Element businessRuleTaskElement, ScopeImpl scope,
+      ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  /**
+   * An external task, whose worker may end it with a BPMN error, records such an error nothing
+   * catches (CIB7-2438). So does a user task. In every process, not only inside an agentic scope:
+   * the task may be in a process a call activity tool calls, and the error is the tool's. Neither
+   * a person nor a worker throws from an execution, so the agentic scope's watch cannot tell which
+   * activity threw; the task's own end, which the engine runs as if the task had completed, can.
+   */
+  protected static void recordUncaughtErrorsOfWorkers(ActivityImpl activity) {
+    if (activity.getActivityBehavior() instanceof ExternalTaskActivityBehavior) {
+      addUncaughtErrorRecorder(activity);
+    }
+  }
+
+  /** The uncaught-error recorder on the end of {@code activity}, once. */
+  protected static void addUncaughtErrorRecorder(ActivityImpl activity) {
+    if (!activity.getBuiltInListeners(ExecutionListener.EVENTNAME_END)
+        .contains(UNCAUGHT_ERROR_RECORDER)) {
+      activity.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER);
+    }
   }
 
   @Override
@@ -430,13 +471,12 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   }
 
   /**
-   * Makes the agentic scope {@code scope} note every BPMN error that leaves it uncaught, and every
-   * activity inside it, at any depth, record such an error as the engine ends it (see {@link
-   * AgenticUncaughtErrorRecorder}). An error is offered to the definitions of each scope on its
-   * way out, the agentic scope's among them, also when the activity that throws is no scope
-   * itself; the watch comes last of them, so an error event sub process inside the scope or a
-   * boundary error event on it catches first. A scope without an activity inside has no tool that
-   * could throw.
+   * Makes the agentic scope {@code scope} record every BPMN error that leaves it uncaught (see
+   * {@link AgenticCaughtError#watchScope} and {@link AgenticUncaughtErrorRecorder}). An error is
+   * offered to the definitions of each scope on its way out, the agentic scope's among them, also
+   * when the activity that throws is no scope itself; the watch comes last of them, so an error
+   * event sub process inside the scope or a boundary error event on it catches first. A scope
+   * without an activity inside has no tool that could throw.
    */
   protected static void recordUncaughtErrors(ActivityImpl scope) {
     ActivityImpl leaf = firstLeaf(scope);
@@ -453,19 +493,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       }
     }
     definitions.add(AgenticCaughtError.watchScope(scope, leaf));
+    // Sorted as the parser sorts: the watch's precedence puts it last.
+    Collections.sort(definitions, ErrorEventDefinition.comparator);
     scope.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, definitions);
-    addUncaughtErrorRecorders(scope);
-  }
-
-  /** The uncaught-error recorder on the end of every activity inside {@code scope}, once. */
-  protected static void addUncaughtErrorRecorders(ScopeImpl scope) {
-    for (ActivityImpl child : scope.getActivities()) {
-      if (!child.getBuiltInListeners(ExecutionListener.EVENTNAME_END)
-          .contains(UNCAUGHT_ERROR_RECORDER)) {
-        child.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER);
-      }
-      addUncaughtErrorRecorders(child);
-    }
   }
 
   /** The first activity inside {@code scope}, depth first, that contains none, or null. */

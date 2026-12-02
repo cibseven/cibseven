@@ -39,10 +39,13 @@ import org.slf4j.LoggerFactory;
  * the scope and what was recorded goes with it.
  *
  * <p>When no execution threw it, as when a person through the task service or an external task
- * worker ends a task with an error, the watch only notes the code, and the first end in the same
- * command of an activity inside the scope that is not cancelled, the task's own, takes it here.
- * For that, this listener is set on the end of every activity inside an agentic scope, at any
- * depth. Built in, so {@code skipCustomListeners} does not skip it.
+ * worker ends a task with an error, the watch only notes the code, and the task's own end, which
+ * the engine runs as if the task had completed, takes it here, in the same command. The task may
+ * be in a process a call activity tool calls, which goes on running on another branch, so the
+ * call activity does not end with it: the error is recorded on the call activity all the same.
+ * For that, this listener is set on the end of every user task and external task of every
+ * process, and returns at once while no note is open. Built in, so {@code skipCustomListeners}
+ * does not skip it.
  */
 public class AgenticUncaughtErrorRecorder implements ExecutionListener {
 
@@ -54,7 +57,8 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
    */
   @Override
   public void notify(DelegateExecution execution) {
-    if (!(execution instanceof ExecutionEntity)) {
+    // On every user task and external task of every process: nothing to do while no note is open.
+    if (!AgenticCaughtError.hasUncaughtInScope() || !(execution instanceof ExecutionEntity)) {
       return;
     }
     ExecutionEntity entity = (ExecutionEntity) execution;
@@ -64,19 +68,41 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       return;
     }
     try {
-      ScopeImpl scope = agenticScopeOf(activity);
-      if (scope == null) {
+      ExecutionEntity at = toolExecutionOf(entity);
+      if (at == null) {
         return;
       }
+      ScopeImpl scope = agenticScopeOf(at.getActivity());
       String errorCode = AgenticCaughtError.takeUncaughtIn(scope);
       if (errorCode != null) {
-        AdHocResults.recordUncaughtError(entity, AgenticToolEndRecorder.attachedTo(activity),
-            chainActivityOf(activity, scope), errorCode);
+        AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(at.getActivity()),
+            chainActivityOf(at.getActivity(), scope), errorCode);
       }
     } catch (RuntimeException e) {
       LOG.warn("Could not record that '{}' ended in a BPMN error nothing caught; the agent is"
           + " told it finished.", activity.getId(), e);
     }
+  }
+
+  /**
+   * {@code execution} itself when it is inside an agentic scope; otherwise, in a called process,
+   * the first execution up the chain of calling executions that is: a call activity tool. Null
+   * outside every agentic scope, or where an execution is at no activity.
+   */
+  static ExecutionEntity toolExecutionOf(ExecutionEntity execution) {
+    ExecutionEntity at = execution;
+    while (at != null) {
+      ActivityImpl activity = at.getActivity();
+      if (activity == null) {
+        return null;
+      }
+      if (agenticScopeOf(activity) != null) {
+        return at;
+      }
+      ExecutionEntity instance = at.getProcessInstance();
+      at = (instance == null) ? null : instance.getSuperExecution();
+    }
+    return null;
   }
 
   /**
@@ -86,32 +112,21 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
    *
    * @return true when recorded; false when the error is not this scope's to record: thrown by the
    *     scope itself, or inside an agentic scope nested in it, whose own watch recorded it; null
-   *     when {@code thrower} is null or at no activity, so where it was thrown is not known
+   *     when nothing was recorded and where the error was thrown is not known: {@code thrower} is
+   *     null, at no activity, at no agentic scope at all, or its tool's performance is gone
    */
   static Boolean recordThrownBy(ExecutionEntity thrower, String scopeId, String errorCode) {
-    if (thrower == null) {
+    ExecutionEntity at = (thrower == null) ? null : toolExecutionOf(thrower);
+    if (at == null) {
       return null;
     }
-    ExecutionEntity at = thrower;
-    while (at != null) {
-      ActivityImpl activity = at.getActivity();
-      if (activity == null) {
-        return null;
-      }
-      ScopeImpl scope = agenticScopeOf(activity);
-      if (scope != null) {
-        if (!scope.getId().equals(scopeId)) {
-          return Boolean.FALSE;
-        }
-        AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
-            chainActivityOf(activity, scope), errorCode);
-        return Boolean.TRUE;
-      }
-      // Outside every agentic scope of this process: in a called process, the call activity.
-      ExecutionEntity instance = at.getProcessInstance();
-      at = (instance == null) ? null : instance.getSuperExecution();
+    ActivityImpl activity = at.getActivity();
+    ScopeImpl scope = agenticScopeOf(activity);
+    if (!scope.getId().equals(scopeId)) {
+      return Boolean.FALSE;
     }
-    return Boolean.FALSE;
+    return AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
+        chainActivityOf(activity, scope), errorCode) ? Boolean.TRUE : null;
   }
 
   /** The innermost agentic scope around {@code activity}, or null outside every one. */

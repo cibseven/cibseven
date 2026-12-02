@@ -166,18 +166,52 @@ public class AgenticAdHocParseListenerTest {
   }
 
   /**
-   * Every activity inside an agentic scope, at any depth, records an error nothing catches as it
-   * ends, once; the scope itself does not, unless it is inside another (CIB7-2438).
+   * Every user task and external task records an error a person or a worker ends it with and
+   * nothing catches, once: inside an agentic scope at any depth, and outside every one, where it
+   * may be in a process a call activity tool calls. Nothing else does: what else throws, throws
+   * from an execution, and the scope's watch records it itself (CIB7-2438).
    */
   @Test
-  public void everyActivityInsideTheScopeRecordsAnErrorNothingCatchesOnce() {
+  public void everyUserTaskAndExternalTaskRecordsAnErrorNothingCatchesOnce() {
+    deploy(process("<userTask id='draussen' /><adHocSubProcess id='adHoc'>"
+        + agentConnector(message())
+        + "<subProcess id='sub'><startEvent id='s1' /><sequenceFlow id='i1' sourceRef='s1'"
+        + " targetRef='innen' /><userTask id='innen' /><sequenceFlow id='i2' sourceRef='innen'"
+        + " targetRef='e1' /><endEvent id='e1' /></subProcess>"
+        + "<serviceTask id='worker' camunda:type='external' camunda:topic='buchen' />"
+        + "<serviceTask id='rechnen' camunda:expression='${1}' />"
+        + "</adHocSubProcess>"));
+
+    for (String id : new String[] {"draussen", "innen", "worker"}) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
+    }
+    for (String id : new String[] {"adHoc", "sub", "s1", "e1", "rechnen"}) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id).isZero();
+    }
+  }
+
+  /**
+   * The handler the scope's watch names contains no activity, so the engine never takes it for an
+   * event sub process around the activity that throws, and always asks the watch (CIB7-2438).
+   */
+  @Test
+  public void theWatchsHandlerContainsNoActivity() {
     deploy(agentic("<subProcess id='sub'><startEvent id='s1' /><sequenceFlow id='i1' sourceRef='s1'"
         + " targetRef='e1' /><endEvent id='e1' /></subProcess><userTask id='simpleTool' />"));
 
-    for (String id : new String[] {"sub", "s1", "e1", "simpleTool"}) {
-      assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
-    }
-    assertThat(uncaughtErrorRecordersOn("adHoc")).isZero();
+    int leaf = onActivity("adHoc", activity -> {
+      for (ErrorEventDefinition definition : activity.getProperties()
+          .get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+        if (definition instanceof AgenticCaughtError
+            && ((AgenticCaughtError) definition).isOnScope()) {
+          ActivityImpl handler = activity.getProcessDefinition()
+              .findActivity(definition.getHandlerActivityId());
+          return (handler != null && handler.getActivities().isEmpty()) ? 1 : 0;
+        }
+      }
+      return -1;
+    });
+    assertThat(leaf).as("a watch, whose handler contains no activity").isOne();
   }
 
   /**

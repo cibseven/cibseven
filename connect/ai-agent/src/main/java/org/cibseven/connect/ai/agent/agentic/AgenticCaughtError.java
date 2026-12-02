@@ -25,8 +25,11 @@ import javax.script.ScriptException;
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
+import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskBpmnErrorCmd;
+import org.cibseven.bpm.engine.impl.cmd.HandleTaskBpmnErrorCmd;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContextListener;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
@@ -73,8 +76,9 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
 
   /**
-   * The precedence of a watch on a scope: below every definition the engine creates, which have
-   * zero or one, so it stays last however many the parser adds and sorts after it.
+   * The precedence of a watch on a scope: below every definition the engine creates, which are
+   * never negative (a boundary error event zero, or one with a code; an error event sub process
+   * ten, or eleven), so it stays last however many the parser adds and sorts after it.
    */
   private static final int LAST = -1;
 
@@ -293,12 +297,24 @@ public class AgenticCaughtError extends ErrorEventDefinition {
 
   /**
    * The execution that threw the error being offered: the one the running operation belongs to,
-   * as a delegate, a script or an error end event throws. Null when none runs, as when a person
-   * or an external task worker ends a task with an error.
+   * as a delegate, a script or an error end event throws. Null when a person or an external task
+   * worker ends a task with an error: no operation of the task's runs then, and one that does, a
+   * delegate that ended another's task through the services, is not the thrower.
    */
   private static ExecutionEntity thrower() {
+    CommandInvocationContext invocation = Context.getCommandInvocationContext();
+    Object command = (invocation == null) ? null : invocation.getCommand();
+    if (command instanceof HandleTaskBpmnErrorCmd
+        || command instanceof HandleExternalTaskBpmnErrorCmd) {
+      return null;
+    }
     BpmnExecutionContext context = Context.getBpmnExecutionContext();
     return (context == null) ? null : context.getExecution();
+  }
+
+  /** Whether a watch on a scope noted an error on this thread that nothing has taken yet. */
+  static boolean hasUncaughtInScope() {
+    return UNCAUGHT_IN_SCOPE.get() != null;
   }
 
   /**
