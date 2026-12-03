@@ -386,13 +386,14 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * Allowed values are model-dependent; a value that is not blank is forwarded as-is to the
    * OpenAI builder.
    *
-   * <p>When empty or blank, the server default from
-   * {@link AgentConnectorConstants#DEFAULT_REASONING_EFFORT_PROPERTY} or
-   * {@link AgentConnectorConstants#DEFAULT_REASONING_EFFORT_ENV_VAR} applies. Without one,
-   * the connector sends {@code "none"} for {@link AgentConnectorConstants#DEFAULT_MODEL} on
+   * <p>When empty or blank, the connector sends {@code "none"} for
+   * {@link AgentConnectorConstants#DEFAULT_MODEL} on
    * {@link AgentConnectorConstants#DEFAULT_BASE_URL} over Chat Completions (no
-   * {@link #PARAM_NAME_REASONING_SUMMARY}) when tools are sent (OpenAI rejects tools there
-   * otherwise), and nothing in every other case.
+   * {@link #PARAM_NAME_REASONING_SUMMARY}) when tools are sent, because OpenAI rejects tools
+   * there otherwise. In every other case the server default from
+   * {@link AgentConnectorConstants#DEFAULT_REASONING_EFFORT_PROPERTY} or
+   * {@link AgentConnectorConstants#DEFAULT_REASONING_EFFORT_ENV_VAR} applies, and without one
+   * nothing is sent. The caller's request keeps its own value after the call.
    */
   String PARAM_NAME_REASONING_EFFORT = "reasoningEffort";
 

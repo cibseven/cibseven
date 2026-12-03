@@ -109,23 +109,14 @@ cibseven:
   # `gpt-6-luna`. See CIB7-1415 for the full list of override hooks
   # (chat-log opt-out, content redaction, default model).
   #
-  # To set a default reasoning effort used when the BPMN `reasoningEffort`
-  # input is omitted (any endpoint; passed on as configured, only surrounding
-  # whitespace removed, no validation, case kept), set ONE of:
+  # To set a default reasoning effort for tasks without `reasoningEffort`
+  # (it goes to every provider and model), set ONE of:
   #
   #   JVM arg:  -Dcibseven.connect.ai-agent.defaultReasoningEffort=<effort>
   #   Env var:  CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT=<effort>
   #
-  # The JVM arg wins over the env var. If neither is set, no reasoning effort
-  # is sent, except `none` for `gpt-6-luna` on api.openai.com over Chat
-  # Completions when tools are sent, which OpenAI requires there (CIB7-3005).
-  # Tasks that set `reasoningSummary` use the Responses API and never get this
-  # `none`.
-  # The server default is sent to every provider and model, so set it only if
-  # all of them accept the value. Any value other than `none` makes OpenAI
-  # reject tools for `gpt-6-luna` over Chat Completions again; the connector
-  # logs a warning the first time that happens. To fix it, remove the server
-  # default or set `reasoningEffort` on the task.
+  # `none` is still sent where OpenAI requires it (gpt-6-luna with tools).
+  # Details: https://docs.cibseven.org/manual/latest/reference/connect/ai-agent-connector/installation/#setting-the-default-reasoning-effort
   #
   # Chat memory is stored as a process variable, so it survives restarts and
   # works with multiple engine replicas. To restore the old JVM-local behaviour

@@ -295,8 +295,7 @@
           "label": "Reasoning effort",
           "type": "String",
           "group": "agent",
-          "description": "For reasoning models: none, low, medium, or high. Empty: the server default (cibseven.connect.ai-agent.defaultReasoningEffort or CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT); without one, 'none' for gpt-6-luna on OpenAI when tools are used, otherwise not sent.",
-          "placeholder": "none",
+          "description": "For reasoning models: none, low, medium, or high. Empty: 'none' for gpt-6-luna on OpenAI when tools are used and Reasoning summary is empty; otherwise the server default (cibseven.connect.ai-agent.defaultReasoningEffort or CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT), else nothing is sent.",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "reasoningEffort"

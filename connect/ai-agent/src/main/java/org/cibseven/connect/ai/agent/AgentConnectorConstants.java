@@ -83,10 +83,11 @@ public final class AgentConnectorConstants {
    *
    * <p>Like {@link #DEFAULT_MODEL_PROPERTY} it applies to every endpoint and to both the
    * Chat Completions and the Responses API. The value is passed on as configured, only with
-   * surrounding whitespace removed: without validation and without changing its case (e.g. {@code none}, {@code low}, {@code medium}, {@code high}).
-   * Because it is sent to every provider and model, set it only if all of them accept the
-   * value; any value other than {@code none} makes OpenAI reject tools for
-   * {@link #DEFAULT_MODEL} over Chat Completions again.
+   * surrounding whitespace removed: without validation and without changing its case
+   * (e.g. {@code none}, {@code low}, {@code medium}, {@code high}). Because it is sent to every
+   * provider and model, set it only if all of them accept the value. One case is exempt:
+   * for {@link #DEFAULT_MODEL} on {@link #DEFAULT_BASE_URL} over Chat Completions with tools
+   * the connector always sends {@code none}, which OpenAI requires there (CIB7-3005).
    *
    * <p>Operators set it through one of:
    * <ul>
@@ -98,9 +99,8 @@ public final class AgentConnectorConstants {
    * under {@code cibseven} in {@code default.yml}.
    *
    * <p>Resolution order is implemented by {@link #resolveDefaultReasoningEffort()}. Without
-   * either there is no server default; the connector then sends {@code none} only for
-   * {@link #DEFAULT_MODEL} on {@link #DEFAULT_BASE_URL} over Chat Completions with tools,
-   * which OpenAI rejects otherwise (CIB7-3005).
+   * either there is no server default, and no reasoning effort is sent apart from the
+   * {@code none} above.
    */
   public static final String DEFAULT_REASONING_EFFORT_PROPERTY =
       "cibseven.connect.ai-agent.defaultReasoningEffort";

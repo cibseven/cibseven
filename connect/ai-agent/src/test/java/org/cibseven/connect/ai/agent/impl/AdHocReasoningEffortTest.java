@@ -30,6 +30,7 @@ import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguratio
 import org.cibseven.bpm.engine.runtime.ProcessInstance;
 import org.cibseven.connect.ConnectorSwap;
 import org.cibseven.connect.ai.agent.AgentConnector;
+import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.AgentRequest;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -76,6 +77,20 @@ public class AdHocReasoningEffortTest {
 
   @Test
   public void theDrivingAgentSendsNoneOnTheDefaultModel() {
+    assertThat(reasoningEffortsOfEachTurn()).as("reasoning effort of each turn's model")
+        .isNotEmpty().containsOnly("none");
+  }
+
+  /** Any other value fails there, so a server default does not replace the 'none'. */
+  @Test
+  public void theDrivingAgentSendsNoneEvenWithAServerDefault() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(reasoningEffortsOfEachTurn()).as("reasoning effort of each turn's model")
+        .isNotEmpty().containsOnly("none");
+  }
+
+  private List<String> reasoningEffortsOfEachTurn() {
     StandaloneInMemProcessEngineConfiguration configuration =
         new StandaloneInMemProcessEngineConfiguration();
     configuration.setProcessEngineName("adhoc-reasoning-effort");
@@ -107,9 +122,7 @@ public class AdHocReasoningEffortTest {
     ProcessInstance instance =
         engine.getRuntimeService().startProcessInstanceByKey("reasoningEffortAgent");
     TurnSteps.runToTheEnd(engine, instance.getId());
-
-    assertThat(seenReasoningEfforts).as("reasoning effort of each turn's model").isNotEmpty()
-        .containsOnly("none");
+    return seenReasoningEfforts;
   }
 
   /** No model, baseUrl, reasoningEffort, toolClasses or mcpServers: only the scope's tools. */

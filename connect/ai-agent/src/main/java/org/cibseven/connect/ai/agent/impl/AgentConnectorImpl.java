@@ -164,12 +164,6 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   static final AtomicBoolean EMBEDDING_REQUEST_KEY_WITHHELD_WARNED = new AtomicBoolean();
 
   /**
-   * Set once {@link #effectiveReasoningEffort} warned that a server default other than
-   * {@value #FALLBACK_REASONING_EFFORT} replaces the fallback where OpenAI requires it.
-   */
-  static final AtomicBoolean SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED = new AtomicBoolean();
-
-  /**
    * Internal AI service interface used for stateless invocations.
    *
    * <p>{@link AiServices} rejects {@link MemoryId} parameters unless a
@@ -280,6 +274,10 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     AgentChatListener auditListener = null;
     // What this invocation failed with, if it did, so a failing flush does not hide it.
     Throwable failure = null;
+    // The caller's own reasoning effort: the effective one is written onto the request below
+    // and the finally block puts this back, so a request used again starts from the caller's
+    // value, not from the one derived for this call (CIB7-3005).
+    String requestedReasoningEffort = request.getReasoningEffort();
     // Everything after the ThreadLocal writes above must sit inside this try:
     // its finally is what clears them again, and a leaked caller Authentication
     // would be visible to the next, unrelated task on this pooled thread.
@@ -333,9 +331,10 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
             + " ad hoc sub process. Give the documents to an AI agent task inside it.");
       }
 
-      // The reasoning effort that goes to the model: the request's, else the server default,
-      // else 'none' where OpenAI rejects tools without it (CIB7-3005). Written onto the request,
-      // which lives for this call only, so createChatModel and its test overrides pick it up.
+      // The reasoning effort that goes to the model: the request's, else 'none' where OpenAI
+      // rejects tools without it, else the server default (CIB7-3005). Written onto the request
+      // for this call, so createChatModel and its test overrides pick it up; the finally block
+      // puts the caller's value back.
       boolean toolsSent = !tools.isEmpty()
           || declaresMcpServers(request.getMcpServers())
           || agenticScope != null;
@@ -588,6 +587,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         }
         failure.addSuppressed(e);
       } finally {
+        if (!Objects.equals(requestedReasoningEffort, request.getReasoningEffort())) {
+          request.reasoningEffort(requestedReasoningEffort);
+        }
         closeMcpClients(mcpClients);
         ProcessStarterToolContext.restore(previousContext);
         MCP_APPLICATION_ERROR.remove();
@@ -2518,14 +2520,14 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * The reasoning effort to send to the model (CIB7-3005), in this order:
    * <ol>
    *   <li>the request's {@code reasoningEffort}, when not blank, unchanged;</li>
-   *   <li>the server default from {@link AgentConnectorConstants#resolveDefaultReasoningEffort()},
-   *       for every endpoint and both APIs. When it is not {@value #FALLBACK_REASONING_EFFORT}
-   *       where the fallback below would apply, a warning is logged once;</li>
    *   <li>{@value #FALLBACK_REASONING_EFFORT}, only when the model is
    *       {@link AgentConnectorConstants#DEFAULT_MODEL}, the endpoint's origin is that of
    *       {@link AgentConnectorConstants#DEFAULT_BASE_URL}, the Chat Completions API is used
    *       (no {@code reasoningSummary}) and tools are sent: OpenAI rejects function tools on
-   *       that model over Chat Completions unless the effort is {@code none}.</li>
+   *       that model over Chat Completions unless the effort is {@code none}, so a server
+   *       default could only make these calls fail;</li>
+   *   <li>the server default from {@link AgentConnectorConstants#resolveDefaultReasoningEffort()},
+   *       for every other endpoint, model and call, on both APIs.</li>
    * </ol>
    * Otherwise {@code null}: no reasoning effort is sent.
    *
@@ -2543,26 +2545,12 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     boolean chatCompletions = reasoningSummary == null || reasoningSummary.isEmpty();
     String model = request.getModel();
     String origin = originOf(baseUrl);
-    boolean fallbackApplies = toolsSent && chatCompletions
+    if (toolsSent && chatCompletions
         && AgentConnectorConstants.DEFAULT_MODEL.equals(model)
-        && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL));
-    String fromServer = AgentConnectorConstants.resolveDefaultReasoningEffort();
-    if (fromServer != null) {
-      if (fallbackApplies && !FALLBACK_REASONING_EFFORT.equals(fromServer)
-          && SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED.compareAndSet(false, true)) {
-        LOG.warn("The server default reasoning effort '{}' ({} / {}) replaces '{}' for model {}"
-                + " with tools on {}. OpenAI rejects function tools on that model over Chat"
-                + " Completions unless the effort is '{}', so these calls fail. Remove the server"
-                + " default so that '{}' is sent there again, or set reasoningEffort on the task."
-                + " A server default goes to every endpoint and model, including tasks that set"
-                + " reasoningSummary.",
-            fromServer, AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY,
-            AgentConnectorConstants.DEFAULT_REASONING_EFFORT_ENV_VAR, FALLBACK_REASONING_EFFORT,
-            model, origin, FALLBACK_REASONING_EFFORT, FALLBACK_REASONING_EFFORT);
-      }
-      return fromServer;
+        && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL))) {
+      return FALLBACK_REASONING_EFFORT;
     }
-    return fallbackApplies ? FALLBACK_REASONING_EFFORT : null;
+    return AgentConnectorConstants.resolveDefaultReasoningEffort();
   }
 
   /**

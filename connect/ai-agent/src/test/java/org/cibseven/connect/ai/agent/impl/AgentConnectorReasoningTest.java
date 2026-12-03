@@ -19,10 +19,8 @@ package org.cibseven.connect.ai.agent.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
@@ -30,12 +28,6 @@ import org.cibseven.connect.ai.agent.AgentRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
-
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
@@ -63,13 +55,11 @@ public class AgentConnectorReasoningTest {
     connector = new AgentConnectorImpl();
     // No server default or OPENAI_BASE_URL from the real environment of the build machine.
     serverDefaults = ServerDefaultsIsolation.isolate();
-    AgentConnectorImpl.SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED.set(false);
   }
 
   @AfterEach
   public void tearDown() {
     serverDefaults.restore();
-    AgentConnectorImpl.SERVER_DEFAULT_OVERRIDES_FALLBACK_WARNED.set(false);
   }
 
   // ── Setter / getter wiring ───────────────────────────────────────────────
@@ -273,8 +263,8 @@ public class AgentConnectorReasoningTest {
     System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
     setEnv("high");
 
-    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, true))
-        .isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true)).isEqualTo("low");
   }
 
   @Test
@@ -282,8 +272,8 @@ public class AgentConnectorReasoningTest {
     System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "  ");
     setEnv("high");
 
-    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, true))
-        .isEqualTo("high");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true)).isEqualTo("high");
   }
 
   @Test
@@ -421,82 +411,70 @@ public class AgentConnectorReasoningTest {
         .isNull();
   }
 
+  /** Any other value fails there, so the fallback wins over a server default (CIB7-3005). */
   @Test
-  public void executeSendsServerDefaultInsteadOfFallback() {
+  public void fallbackWinsOverServerDefault() {
+    for (String serverDefault : new String[] { "low", "None", "high" }) {
+      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, serverDefault);
+
+      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+          true)).as(serverDefault).isEqualTo("none");
+    }
+  }
+
+  @Test
+  public void serverDefaultStillAppliesWhereTheFallbackDoesNot() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+        false)).as("no tools").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true))
+        .as("other model").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(),
+        "http://localhost:11434/v1", true)).as("other endpoint").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().reasoningSummary("auto"), OPENAI, true))
+        .as("Responses API").isEqualTo("low");
+  }
+
+  @Test
+  public void executeSendsNoneWithToolEvenWithServerDefault() {
     System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
 
     assertThat(reasoningEffortSeenByCreateChatModel(
         connector -> connector.createRequest().agentName("agent").message("hi")
             .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isEqualTo("none");
+  }
+
+  @Test
+  public void executeSendsServerDefaultForOtherModelWithTool() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .model("gpt-6.1-terra")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
         .isEqualTo("low");
   }
 
-  // ── Warning when a server default replaces the fallback ──────────────────
+  // ── The caller's request keeps its own value ─────────────────────────────
 
   @Test
-  public void warnsOnceWhenServerDefaultReplacesFallback() {
-    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+  public void executePutsTheCallersValueBack() {
+    for (String requested : new String[] { null, "  " }) {
+      AgentRequest[] request = new AgentRequest[1];
 
-    List<ILoggingEvent> warnings = warningsDuring(() -> {
-      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
-          true)).isEqualTo("low");
-      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
-          true)).isEqualTo("low");
-    });
-
-    assertThat(warnings).hasSize(1);
-    assertThat(warnings.get(0).getFormattedMessage())
-        .contains("'low'", AgentConnectorConstants.DEFAULT_MODEL,
-            AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "'none'");
-  }
-
-  @Test
-  public void noWarningWhenServerDefaultIsNoneOrFallbackDoesNotApply() {
-    List<ILoggingEvent> warnings = warningsDuring(() -> {
-      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "none");
-      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
-          true)).isEqualTo("none");
-      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
-      AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, false);
-      AgentConnectorImpl.effectiveReasoningEffort(
-          connector.createRequest().model("gpt-6.1-terra"), OPENAI, true);
-      AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(),
-          "http://localhost:11434/v1", true);
-      AgentConnectorImpl.effectiveReasoningEffort(
-          connector.createRequest().reasoningSummary("auto"), OPENAI, true);
-    });
-
-    assertThat(warnings).isEmpty();
-  }
-
-  /** The value goes out unchanged and OpenAI only accepts lower case, so 'None' fails too. */
-  @Test
-  public void warnsWhenServerDefaultIsNoneInOtherCase() {
-    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "None");
-
-    List<ILoggingEvent> warnings = warningsDuring(() ->
-        assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
-            true)).isEqualTo("None"));
-
-    assertThat(warnings).hasSize(1);
-    assertThat(warnings.get(0).getFormattedMessage()).contains("'None'");
-  }
-
-  private static List<ILoggingEvent> warningsDuring(Runnable action) {
-    Logger logger = (Logger) LoggerFactory.getLogger(AgentConnectorImpl.class);
-    ListAppender<ILoggingEvent> appender = new ListAppender<ILoggingEvent>();
-    appender.start();
-    logger.addAppender(appender);
-    try {
-      action.run();
-    } finally {
-      logger.detachAppender(appender);
-      appender.stop();
+      assertThat(reasoningEffortSeenByCreateChatModel(connector -> {
+        request[0] = connector.createRequest().agentName("agent").message("hi")
+            .reasoningEffort(requested)
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName());
+        return request[0];
+      })).as("sent for %s", requested).isEqualTo("none");
+      assertThat(request[0].getReasoningEffort()).as("kept for %s", requested)
+          .isEqualTo(requested);
     }
-    return appender.list.stream()
-        .filter(event -> event.getLevel() == Level.WARN)
-        .filter(event -> event.getFormattedMessage().contains("server default reasoning effort"))
-        .collect(Collectors.toList());
   }
 
   /**
