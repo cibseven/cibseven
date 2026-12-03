@@ -30,12 +30,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.cibseven.bpm.engine.AuthorizationException;
+import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.authorization.HistoricProcessInstancePermissions;
-import org.cibseven.bpm.engine.impl.persistence.entity.CommentEntity;
 import org.cibseven.bpm.engine.task.Comment;
 import org.cibseven.bpm.engine.task.Task;
 import org.cibseven.bpm.engine.test.Deployment;
@@ -61,14 +64,21 @@ public class ProcessInstanceCommentAuthorizationTest extends AuthorizationTest {
   public void cleanUp() {
     try {
       // delete by id: a blank task id is stored as NULL on Oracle, so "TASK_ID_ = ''" matches nothing there;
-      // the blank-task-id sweep stays as a safety net for unexpected leaks on the other databases
+      // the blank-task-id sweep stays as a safety net for unexpected leaks on the other databases.
+      // Plain JDBC instead of selectById: the "selectComment" statement has no PostgreSQL variant and
+      // fails to read FULL_MSG_ (bytea) as a BLOB there.
+      // the table prefix is set when the tests run with -Pdb-table-prefix
+      String tablePrefix = processEngineConfiguration.getDatabaseTablePrefix();
       processEngineConfiguration.getCommandExecutorTxRequired().execute(commandContext -> {
         commandContext.getCommentManager().deleteCommentsByTaskId("");
-        for (String commentId : unboundCommentIds) {
-          CommentEntity comment = commandContext.getDbEntityManager().selectById(CommentEntity.class, commentId);
-          if (comment != null) {
-            commandContext.getCommentManager().delete(comment);
+        Connection connection = commandContext.getDbSqlSession().getSqlSession().getConnection();
+        try (PreparedStatement delete = connection.prepareStatement("DELETE FROM " + tablePrefix + "ACT_HI_COMMENT WHERE ID_ = ?")) {
+          for (String commentId : unboundCommentIds) {
+            delete.setString(1, commentId);
+            delete.executeUpdate();
           }
+        } catch (SQLException e) {
+          throw new ProcessEngineException(e);
         }
         return null;
       });
