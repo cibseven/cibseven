@@ -566,6 +566,26 @@ public class FilterTaskQueryTest extends PluggableProcessEngineTest {
   }
 
   @Test
+  public void testSaveFilterRejectsDisallowedExpressionInSiblingOfOrBranchSetAsQuery() {
+    // given: the query is an or() branch (no endOr()), its sibling branch is stored with it
+    processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
+    TaskQuery branch = taskService.createTaskQuery()
+        .or()
+          .taskAssigneeExpression("${1+1}")
+        .endOr()
+        .or()
+          .taskName("aTaskName");
+
+    Filter filter = filterService.newTaskFilter("aFilterName").setQuery(branch);
+
+    // when/then
+    BadUserRequestException e = assertThrows(BadUserRequestException.class,
+        () -> filterService.saveFilter(filter));
+    assertTrue(e.getMessage().contains("'${1+1}' is not allowed in task query criteria"));
+    assertEquals(0, filterService.createFilterQuery().filterName("aFilterName").count());
+  }
+
+  @Test
   public void testSaveFilterRejectsDisallowedExpressionInOrBranchAddedLikeRest() {
     // given: or() branch added the way the REST layer deserializes orQueries
     processEngineConfiguration.setEnableFilterExpressionWhitelist(true);
