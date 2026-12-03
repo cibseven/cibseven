@@ -298,6 +298,20 @@ public final class AgentConnectorConstants {
   /** Separator used between the bundled default prompt and the caller instruction. */
   public static final String INSTRUCTION_MODE_SEPARATOR = "\n\n";
 
+  // ── responseFormat values (CIB7-2170) ─────────────────────────────────────
+
+  /** {@code responseFormat} value — the answer is text, as without the parameter. The default. */
+  public static final String RESPONSE_FORMAT_TEXT = "text";
+
+  /**
+   * {@code responseFormat} value — the model is asked for JSON, and the answer is parsed and,
+   * with {@code responseSchema}, checked against the schema.
+   */
+  public static final String RESPONSE_FORMAT_JSON = "json";
+
+  /** Default for {@code responseSchemaName}, the name the schema goes to the model under. */
+  public static final String DEFAULT_RESPONSE_SCHEMA_NAME = "response";
+
   private AgentConnectorConstants() {
     // utility class
   }

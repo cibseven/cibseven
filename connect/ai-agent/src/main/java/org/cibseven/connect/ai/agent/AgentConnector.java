@@ -56,6 +56,11 @@ import org.cibseven.connect.spi.Connector;
  *       <camunda:inputParameter name="reasoningEffort">medium</camunda:inputParameter>
  *       <camunda:inputParameter name="reasoningSummary">auto</camunda:inputParameter>
  *
+ *       <!-- Structured answer: JSON, checked against a schema -->
+ *       <camunda:inputParameter name="responseFormat">json</camunda:inputParameter>
+ *       <camunda:inputParameter name="responseSchema">{"type": "object", "properties": {"decision": {"enum": ["approve", "reject"]}}, "required": ["decision"]}</camunda:inputParameter>
+ *       <camunda:inputParameter name="responseSchemaName">decision</camunda:inputParameter>
+ *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
  *
@@ -91,6 +96,7 @@ import org.cibseven.connect.spi.Connector;
  *       <!-- Output -->
  *       <camunda:outputParameter name="agentOutput">${output}</camunda:outputParameter>
  *       <camunda:outputParameter name="agentOutput_aiMeta">${outputAiMeta}</camunda:outputParameter>
+ *       <camunda:outputParameter name="agentResult">${outputJson}</camunda:outputParameter>
  *       <camunda:outputParameter name="memoryId">${memoryId}</camunda:outputParameter>
  *     </camunda:inputOutput>
  * </camunda:connector>
@@ -396,6 +402,59 @@ public interface AgentConnector extends Connector<AgentRequest> {
    */
   String PARAM_NAME_REASONING_SUMMARY = "reasoningSummary";
 
+  // ── Structured answer input parameter names (CIB7-2170) ──────────────────
+
+  /**
+   * Optional. The format of the agent's answer: {@code "text"} (default, the answer is text as
+   * it always was) or {@code "json"}. With {@code "json"} the model is asked for JSON with every
+   * call — as the provider's structured output, with {@link #PARAM_NAME_RESPONSE_SCHEMA} if set —
+   * and the final answer is parsed: {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an
+   * expression can read, {@link #PARAM_NAME_OUTPUT} keeps the text. An unknown value fails the
+   * activity with {@code AgentConnectorException}.
+   *
+   * <p>An answer that is no JSON, or does not match the schema, is no incident:
+   * <ul>
+   *   <li>on a service task the connector throws a BPMN error with the code
+   *       {@value #ERROR_CODE_INVALID_RESPONSE}, its message the reason and the start of the
+   *       answer, for an error boundary event to catch. Nothing caught, the engine ends the path
+   *       as for every BPMN error nothing catches (unless
+   *       {@code enableExceptionsAfterUnhandledBpmnError} is set);</li>
+   *   <li>for the agent of an agentic ad hoc sub process the turn ends with the outcome
+   *       {@code invalidResponse}, the text in {@code output} and {@code outputJson} null.</li>
+   * </ul>
+   * The whole answer is in the chat log either way.
+   */
+  String PARAM_NAME_RESPONSE_FORMAT = "responseFormat";
+
+  /**
+   * Optional, with {@link #PARAM_NAME_RESPONSE_FORMAT} {@code "json"} only. A JSON Schema (a JSON
+   * object, as text) the answer must match. It goes to the model as the provider's structured
+   * output and into the system prompt, and the answer is checked against it here, as no provider
+   * guarantees it: OpenAI's strict mode is not used, since it refuses most schemas that do not list
+   * every property as required. Draft 2020-12 unless {@code $schema} names another dialect; a
+   * {@code $ref} reaches the schema itself only. OpenAI asks for an object at the root
+   * ({@code "type": "object"}).
+   *
+   * <p>Example:
+   * {@code {"type":"object","properties":{"decision":{"enum":["approve","reject"]},
+   * "amount":{"type":"number"}},"required":["decision"]}}
+   */
+  String PARAM_NAME_RESPONSE_SCHEMA = "responseSchema";
+
+  /**
+   * Optional. The name the schema goes to the model under, 1 to 64 characters of
+   * {@code [a-zA-Z0-9_-]}. Defaults to
+   * {@value AgentConnectorConstants#DEFAULT_RESPONSE_SCHEMA_NAME}.
+   */
+  String PARAM_NAME_RESPONSE_SCHEMA_NAME = "responseSchemaName";
+
+  /**
+   * The code of the BPMN error a service task throws when the answer is not the JSON that
+   * {@link #PARAM_NAME_RESPONSE_FORMAT} asked for; also the outcome of an agentic turn in that
+   * case.
+   */
+  String ERROR_CODE_INVALID_RESPONSE = "invalidResponse";
+
   // ── Chat memory input parameter names ─────────────────────────────────────
 
   /**
@@ -536,5 +595,17 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * stored with it.
    */
   String PARAM_NAME_OUTPUT_AI_META = "outputAiMeta";
+
+  /**
+   * The answer parsed as JSON, with {@link #PARAM_NAME_RESPONSE_FORMAT} {@code "json"}: a
+   * {@code Map} for an object, else a {@code List}, {@code String}, number or {@code Boolean},
+   * nested as in the JSON, so an expression reads its fields, e.g.
+   * {@code ${agentResult.decision == 'approve'}}. {@code null} with the text format.
+   *
+   * <p>A variable an output parameter maps it to holds it Java-serialized, as the AI-output
+   * marker: stored as JSON, Spin would name the map's type after its first value, and the variable
+   * could not be read back. It has no size limit.
+   */
+  String PARAM_NAME_OUTPUT_JSON = "outputJson";
 
 }

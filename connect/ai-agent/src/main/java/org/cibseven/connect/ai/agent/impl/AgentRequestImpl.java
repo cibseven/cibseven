@@ -147,6 +147,24 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     return this;
   }
 
+  @Override
+  public AgentRequest responseFormat(String responseFormat) {
+    setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_FORMAT, responseFormat);
+    return this;
+  }
+
+  @Override
+  public AgentRequest responseSchema(String responseSchema) {
+    setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA, responseSchema);
+    return this;
+  }
+
+  @Override
+  public AgentRequest responseSchemaName(String responseSchemaName) {
+    setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME, responseSchemaName);
+    return this;
+  }
+
   // ── Chat memory setters ────────────────────────────────────────────────────
 
   @Override
@@ -364,6 +382,39 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   public String getReasoningSummary() {
     return getRequestParameter(AgentConnector.PARAM_NAME_REASONING_SUMMARY);
   }
+
+  @Override
+  public String getResponseFormat() {
+    Object format = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_FORMAT);
+    String text = (format == null) ? "" : format.toString().trim();
+    return text.isEmpty()
+        ? AgentConnectorConstants.RESPONSE_FORMAT_TEXT
+        : text.toLowerCase(java.util.Locale.ROOT);
+  }
+
+  @Override
+  public String getResponseSchema() {
+    Object schema = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
+    if (schema instanceof java.util.Map || schema instanceof java.util.Collection) {
+      try {
+        return SCHEMA_WRITER.writeValueAsString(schema);
+      } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
+            + "' cannot be written as JSON: " + e.getOriginalMessage(), e);
+      }
+    }
+    return (schema == null) ? null : schema.toString();
+  }
+
+  @Override
+  public String getResponseSchemaName() {
+    Object name = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME);
+    String text = (name == null) ? "" : name.toString().trim();
+    return text.isEmpty() ? AgentConnectorConstants.DEFAULT_RESPONSE_SCHEMA_NAME : text;
+  }
+
+  private static final com.fasterxml.jackson.databind.ObjectMapper SCHEMA_WRITER =
+      new com.fasterxml.jackson.databind.ObjectMapper();
 
   // ── Chat memory getters ────────────────────────────────────────────────────
 

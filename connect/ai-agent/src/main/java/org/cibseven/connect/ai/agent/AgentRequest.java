@@ -123,6 +123,15 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest reasoningSummary(String reasoningSummary);
 
+  /** Optional. {@code "text"} (default) or {@code "json"}. See {@link AgentConnector#PARAM_NAME_RESPONSE_FORMAT}. */
+  AgentRequest responseFormat(String responseFormat);
+
+  /** Optional. JSON Schema of the answer. See {@link AgentConnector#PARAM_NAME_RESPONSE_SCHEMA}. */
+  AgentRequest responseSchema(String responseSchema);
+
+  /** Optional. Name of the schema. See {@link AgentConnector#PARAM_NAME_RESPONSE_SCHEMA_NAME}. */
+  AgentRequest responseSchemaName(String responseSchemaName);
+
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
   /**
@@ -208,6 +217,18 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   String getReasoningEffort();
 
   String getReasoningSummary();
+
+  /** The response format, {@code "text"} when unset or empty; trimmed and in lower case. */
+  String getResponseFormat();
+
+  /**
+   * The JSON Schema of the answer as text, or {@code null}. A map or list given instead (e.g. a
+   * {@code camunda:map}) is written as JSON.
+   */
+  String getResponseSchema();
+
+  /** The schema name, {@code "response"} when unset or empty. */
+  String getResponseSchemaName();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 

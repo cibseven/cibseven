@@ -23,6 +23,9 @@
          newer (LangChain4j 1.24.0 does). -->
     <version.opennlp>2.5.12</version.opennlp>
     <version.pdfbox>3.0.8</version.pdfbox>
+    <!-- JSON Schema check of a structured answer (CIB7-2170). The 2.0.x line is the one on Jackson 2,
+         which LangChain4j and this module use; 3.x needs Jackson 3. -->
+    <version.json-schema-validator>2.0.8</version.json-schema-validator>
   </properties>
 
   <dependencyManagement>
@@ -63,6 +66,31 @@
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-agentic-mcp</artifactId>
       <version>${version.langchain4j-beta}</version>
+    </dependency>
+
+    <!-- Checks a structured answer against the JSON Schema of the task (CIB7-2170). Its
+         jackson-databind is left out: the host provides Jackson (see below), and the Tomcat
+         distro fails the build on a dependency that asks for a newer one than it ships. -->
+    <dependency>
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <version>${version.json-schema-validator}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>com.fasterxml.jackson.core</groupId>
+          <artifactId>jackson-databind</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- jackson-dataformat-yaml comes with the validator (it reads YAML schemas too), on the
+         validator's Jackson. Declared here, not in dependencyManagement, so the distros that collect
+         this module's jars get it on the Jackson the host provides (${version.jackson}) as well, the
+         jackson-core and jackson-databind it runs on there. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.dataformat</groupId>
+      <artifactId>jackson-dataformat-yaml</artifactId>
+      <version>${version.jackson}</version>
+      <scope>runtime</scope>
     </dependency>
 
     <!-- RAG: local embedding model (no external service required) -->

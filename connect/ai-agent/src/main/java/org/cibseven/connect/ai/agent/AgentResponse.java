@@ -32,6 +32,9 @@ import org.cibseven.connect.spi.ConnectorResponse;
  *       (typically named {@code <outputVar>_aiMeta}) so downstream Human
  *       Tasks, gateways, and audit consumers can detect AI-generated content
  *       without parsing the answer text</li>
+ *   <li>{@code outputJson} — the answer parsed as JSON when {@code responseFormat} is
+ *       {@code json} (a {@code Map}, {@code List}, {@code String}, number or {@code Boolean}),
+ *       {@code null} otherwise; {@code output} keeps the text</li>
  *   <li>{@code memoryId} — identifier of the chat-memory entry used by this
  *       invocation (only populated when {@code useChatMemory} was active);
  *       persist this value into a process variable to continue the same
@@ -53,6 +56,13 @@ public interface AgentResponse extends ConnectorResponse {
    * (e.g. the agent returned no successful response).
    */
   java.util.Map<String, Object> getOutputAiMeta();
+
+  /**
+   * Returns the answer parsed as JSON when the request asked for {@code responseFormat} json, or
+   * {@code null}: with the text format, after a step that only called tools, or for an answer
+   * that was no valid JSON.
+   */
+  Object getOutputJson();
 
   /**
    * Returns the chat memory identifier used during this invocation, or

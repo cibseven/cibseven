@@ -16,6 +16,7 @@
     { "id": "context", "label": "Process context" },
     { "id": "documents", "label": "Documents"      },
     { "id": "agent",  "label": "Agent"  },
+    { "id": "answer", "label": "Answer format" },
     { "id": "tools",  "label": "Tools"  },
     { "id": "memory", "label": "Memory" },
     { "id": "rag",    "label": "RAG"    }
@@ -207,6 +208,52 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "reasoningSummary"
+          }
+        },
+        {
+          "id": "responseFormat",
+          "label": "Answer format",
+          "type": "Dropdown",
+          "group": "answer",
+          "value": "",
+          "description": "Text, as always, or JSON: the model is asked for JSON and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON, or does not match the schema, throws the BPMN error invalidResponse, for an error boundary event; the text is in the chat log.",
+          "choices": [
+            { "name": "Text (default)", "value": ""     },
+            { "name": "JSON",           "value": "json" }
+          ],
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseFormat"
+          }
+        },
+        {
+          "label": "JSON Schema",
+          "type": "Text",
+          "group": "answer",
+          "description": "Optional. The JSON Schema the answer must match, a JSON object; for OpenAI with \"type\": \"object\" at the root. It goes to the model as structured output, and the answer is checked against it. A $ref reaches this schema only.",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"]}",
+          "condition": {
+            "property": "responseFormat",
+            "equals": "json"
+          },
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
+          }
+        },
+        {
+          "label": "Schema name",
+          "type": "String",
+          "group": "answer",
+          "description": "Optional. The name the schema goes to the model under: 1 to 64 characters of a-z, A-Z, 0-9, _ and -. Default: response.",
+          "placeholder": "response",
+          "condition": {
+            "property": "responseFormat",
+            "equals": "json"
+          },
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchemaName"
           }
         },
         {
@@ -418,6 +465,15 @@
           },
           "constraints": {
             "notEmpty": true
+          }
+        },
+        {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the answer parsed as JSON (${outputJson}), with the answer format JSON: a map for an object, so a gateway reads e.g. ${agentResult.decision}. Stored Java-serialized. Null with the text format. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
           }
         },
         {

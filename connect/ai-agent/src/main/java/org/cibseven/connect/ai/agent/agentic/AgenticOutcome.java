@@ -59,6 +59,16 @@ public final class AgenticOutcome {
   /** {@code cibseven.agentic.maxModelCalls} was reached within one turn. */
   public static final String CALL_LIMIT = "callLimit";
 
+  /**
+   * The agent answered, but not with the JSON its connector's {@code responseFormat} asked for: no
+   * JSON, or none that matches {@code responseSchema} (CIB7-2170). The answer stays the text in
+   * {@code output}, {@code outputJson} is null. Takes the place of {@link #COMPLETED},
+   * {@link #ENDED} and {@link #WAITING}; the scope goes on as after them. No limit, so
+   * {@link #ON_LIMIT_PROPERTY} does not make it a BPMN error.
+   */
+  public static final String INVALID_RESPONSE =
+      org.cibseven.connect.ai.agent.AgentConnector.ERROR_CODE_INVALID_RESPONSE;
+
   /** The outcomes that are a limit, each a BPMN error code with {@link #ON_LIMIT_ERROR}. */
   public static final List<String> LIMITS =
       Collections.unmodifiableList(Arrays.asList(TURN_LIMIT, TOTAL_TURN_LIMIT, CALL_LIMIT));
