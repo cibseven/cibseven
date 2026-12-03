@@ -4025,9 +4025,7 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * A tool without boundary events whose delegate throws a BPMN error nothing catches: the engine
-   * ends it as if it had completed, and the agent is no longer told it finished. Its result says
-   * so, with the code in a structured field only, not in the note's text.
+   * A delegate throws an error nothing catches: the result says so, with the code only in a field.
    */
   @Test
   public void aToolEndedByAnErrorNothingCatchesIsNotReportedAsFinished() throws IOException {
@@ -4169,17 +4167,12 @@ public class AgenticTurnJobTest {
     assertThat(result)
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrorsNotListed\":3")
-        .contains("more BPMN errors that nothing in the process catches were thrown by"
-            + " activities listed in uncaughtErrors, how many times in all is in"
-            + " uncaughtErrorsNotListed");
+        .contains("more BPMN errors that nothing in the process catches were thrown in the"
+            + " tool or along its flow, how many times in all is in uncaughtErrorsNotListed");
     assertThat(result.split("\"thrownAt\"", -1)).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
   }
 
-  /**
-   * A sub process tool whose flow forks, one branch throwing an error nothing catches: the engine
-   * offers the error to the scope from the concurrent execution and from the scope's, and it is
-   * recorded once, with no count of repeats.
-   */
+  /** An error on a concurrent branch, offered to the scope twice, is recorded once. */
   @Test
   public void anErrorOnAConcurrentBranchIsRecordedOnce() throws IOException {
     script.add(toolCall("teil", "{}"));
@@ -4201,11 +4194,7 @@ public class AgenticTurnJobTest {
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]");
   }
 
-  /**
-   * A sub process tool whose gateway forks onto two sequence flows, each with a listener that
-   * throws the same error nothing catches: two executions take flows of the same activity
-   * instance at once, and both throws are counted, not taken for one offered twice.
-   */
+  /** Two sequence flow listeners throw the same error at once: counted twice, not deduplicated. */
   @Test
   public void twoFlowsThatThrowTheSameErrorAreCountedTwice() throws IOException {
     script.add(toolCall("teil", "{}"));
@@ -4230,9 +4219,8 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * Twelve performances of a tool that waits, each ending in ten errors nothing catches, before
-   * the agent's next turn: the notes that say each error count against the state block's budget,
-   * which cuts the block, though the values and the lists alone are far below it.
+   * Twelve performances of ten uncaught errors each: their notes make the state block exceed its
+   * budget (see AdHocResultsUncaughtErrorTest).
    */
   @Test
   public void theNotesOfUncaughtErrorsCountAgainstTheStateBlocksBudget() throws IOException {
@@ -4308,10 +4296,8 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * With {@code enableExceptionsAfterUnhandledBpmnError} on, a delegate of another process that
-   * signals a tool, whose flow then throws an error nothing catches, and catches the failure:
-   * its command commits, and nothing of the error may be recorded, since the engine did not end
-   * the throwing activity as if it had completed.
+   * With {@code enableExceptionsAfterUnhandledBpmnError} on, a delegate that catches the failure
+   * commits, and nothing of the error is recorded.
    */
   @Test
   public void withExceptionsAfterUnhandledErrorsAFailureCaughtAroundRecordsNothing()
@@ -4449,9 +4435,7 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * Without the command start interceptor: a delegate of another process ends a tool's external
-   * task through the external task service with an error nothing catches. The delegate's execution
-   * is the current one; the command tells the error is the external task's.
+   * Without the command start interceptor, a delegate's external task error is still the task's.
    */
   @Test
   public void withoutTheCommandStartADelegatesErrorOnAnExternalTaskIsReportedOnIt()
@@ -4511,12 +4495,7 @@ public class AgenticTurnJobTest {
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"ABGELEHNT\",\"thrownAt\":\"worker\"}]");
   }
 
-  /**
-   * A tool interrupted by a boundary event and ended, on another entry, in an error nothing
-   * catches: how the tool itself ended last is the error nothing caught, which says more than
-   * interrupted. A process cannot let the agent start a tool its own flow leads back to, so the
-   * entry is built as the observer would have gathered it.
-   */
+  /** Interrupted on one entry, an uncaught error on a later one: the status is uncaughtError. */
   @Test
   public void anErrorNothingCatchesOnTheToolTakesThePrecedenceOverAnInterruption() {
     Map<String, Object> interruption = new TreeMap<String, Object>();
@@ -4569,10 +4548,8 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * A call activity tool whose called process throws an error nothing catches on one branch and
-   * waits on another: the error is recorded on the call activity at once, the call says the tool
-   * still runs and that a branch ended in the error, and once the called process ends, the next
-   * state block reports the tool with the error.
+   * An error in a called process that still waits: reported as a running branch at once, and
+   * with the error once the called process ends.
    */
   @Test
   public void anErrorNothingCatchesInACalledProcessIsReportedOnTheCallActivity()
@@ -4621,12 +4598,7 @@ public class AgenticTurnJobTest {
     assertThat(alive(pi)).isFalse();
   }
 
-  /**
-   * A person who ends a task, in a process a call activity tool calls, with an error nothing
-   * catches, while that process waits on another branch: no execution throws, and the call
-   * activity does not end with the task, yet the error is recorded on the call activity and
-   * reported once the called process ends.
-   */
+  /** A person's error in a waiting called process is recorded on the call activity. */
   @Test
   public void aPersonsErrorInACalledProcessThatGoesOnIsReportedOnTheCallActivity()
       throws IOException {
@@ -4689,12 +4661,7 @@ public class AgenticTurnJobTest {
     assertThat(alive(pi)).isFalse();
   }
 
-  /**
-   * A person ends a task in a sub process tool with an error nothing catches; the engine ends the
-   * task, the sub process completes, and in the same command the activity after it throws an
-   * error nothing catches either. Both are reported, each where it was thrown: the second came
-   * from an operation of that command, not from the person.
-   */
+  /** A person's error, then a delegate's error after it in the same command: each where thrown. */
   @Test
   public void anErrorThrownFurtherAlongInThePersonsCommandIsReportedToo() throws IOException {
     script.add(toolCall("teil", "{}"));
@@ -4719,11 +4686,7 @@ public class AgenticTurnJobTest {
     assertThat(alive(pi)).isFalse();
   }
 
-  /**
-   * A delegate of another process that ends a tool's task through the task service, with an error
-   * nothing catches: the error is that task's, though the delegate's execution is the current one
-   * when it is thrown, and is reported on the tool.
-   */
+  /** A delegate ends a tool's task with an error through the task service: it is that task's. */
   @Test
   public void aDelegateThatEndsAToolsTaskWithAnErrorLeavesItOnThatTask() throws IOException {
     script.add(toolCall("pruefen", "{}"));
@@ -4753,9 +4716,7 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * Without the command start interceptor, as when a later plugin replaced the interceptor lists:
-   * a person's error and one a delegate of another process ends a tool's task with are still told
-   * apart from a delegate's own by the command that runs, and reported on the task.
+   * Without the command start interceptor, a person's and a delegate's errors are still told apart.
    */
   @Test
   public void withoutTheCommandStartAPersonsAndADelegatesErrorAreStillReported()
@@ -4840,10 +4801,8 @@ public class AgenticTurnJobTest {
   }
 
   /**
-   * An error that leaves the agentic scope and is caught further out, by an error event sub
-   * process of the process: the engine cancels the scope and the agent with it, and nothing of the
-   * error reaches the model. The tool continues asynchronously: thrown within the agent's turn,
-   * the cancellation fails to flush, without this change too: CIB7-3013.
+   * An error caught outside the agent cancels it silently. Thrown within the turn, the
+   * cancellation fails to flush, also before this change: CIB7-3013.
    */
   @Test
   public void anErrorCaughtOutsideTheAgentEndsTheAgentWithoutAWord() throws IOException {
@@ -4873,11 +4832,7 @@ public class AgenticTurnJobTest {
         .processInstanceId(pi.getId()).count()).isZero();
   }
 
-  /**
-   * A tool interrupted by its own boundary event whose flow then ended further along in an error
-   * nothing catches: the tool did not complete because of the interruption, so it is interrupted,
-   * not uncaughtError; and still running, it has not finished and the agent is told to check.
-   */
+  /** Interrupted, then an uncaught error further along while it runs: interrupted, not finished. */
   @Test
   public void anInterruptionOnTheToolWithAnErrorFurtherAlongIsReportedAsInterrupted() {
     Map<String, Object> interruption = new TreeMap<String, Object>();

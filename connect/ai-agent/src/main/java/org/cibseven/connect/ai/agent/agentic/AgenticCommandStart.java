@@ -27,27 +27,14 @@ import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 
 /**
- * Remembers, for every command, the execution context that was current when it began
- * (CIB7-2438).
+ * Remembers the execution context each command began with (CIB7-2438). A BPMN error thrown while
+ * that context is still current came from no operation of the command (task service, external
+ * task worker), not from a delegate, script or error end event.
  *
- * <p>The engine runs every operation of an execution with that execution as the current context,
- * so a delegate, a script or an error end event that throws a BPMN error throws it from the
- * context of its own execution. A task the task service or the external task service ends with an
- * error throws it from no operation: the current context is still the one the command began with,
- * none at all when a person or a worker calls the service, the calling delegate's own when a
- * delegate does. Whether the context belongs to the running command or to a command further out
- * tells which: and only that context does, not the command, since in the same command the error
- * may end the task's scope, the flow go on, and an activity further along throw from its own.
- *
- * <p>After the engine's command context interceptor, so the command's invocation context is set;
- * one instance per interceptor chain, since an interceptor knows its next.
- * {@link AgenticAdHocProcessEnginePlugin} adds it to the custom post command interceptors of both
- * chains. An engine configured with chains of its own, or a plugin after this one that replaces
- * those lists, keeps it by adding a new instance to each chain after the command context
- * interceptor, and the plugin warns at start when a chain lacks one. Without it, errors are
- * attributed by the command that runs: a person's or a worker's error by the task or external
- * task service command, every other one, a task listener's among them, to the operation it was
- * thrown from, which for a listener of a task the command ends may name the wrong activity.
+ * <p>Must sit after the command context interceptor, one instance per chain.
+ * {@link AgenticAdHocProcessEnginePlugin} adds it; with custom chains, add a new instance to each.
+ * Without it, errors are attributed by command type, which may name the wrong activity for a task
+ * listener.
  */
 public class AgenticCommandStart extends CommandInterceptor {
 
@@ -87,10 +74,8 @@ public class AgenticCommandStart extends CommandInterceptor {
   }
 
   /**
-   * Whether {@code context} is the one the running command began with, and so not one of its own
-   * operations: true or false; null when not known, because this interceptor is not in the chain
-   * the running command came through, of this engine: a command of another engine, which a
-   * delegate called, is not this one's.
+   * Whether {@code context} is the one the running command began with; null when not known (this
+   * interceptor is not in the chain of this engine's running command).
    */
   static Boolean isWhatTheCommandBeganWith(CoreExecutionContext<?> context) {
     Deque<Start> starts = STARTS.get();

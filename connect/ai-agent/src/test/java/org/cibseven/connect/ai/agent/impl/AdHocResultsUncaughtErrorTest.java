@@ -36,19 +36,12 @@ import org.cibseven.bpm.engine.variable.value.ObjectValue;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
 import org.junit.jupiter.api.Test;
 
-/**
- * How the uncaught BPMN errors of one performance are recorded and shown (CIB7-2438), on a
- * performance of a mocked agentic scope: the cap, the count of those not listed, and that the
- * tool's own error is listed with its code however many came first.
- */
+/** How the uncaught BPMN errors of one performance are recorded and shown (CIB7-2438). */
 public class AdHocResultsUncaughtErrorTest {
 
   private final Map<String, Object> variables = new TreeMap<String, Object>();
 
-  /**
-   * More errors than the cap, further along the chain first, then the tool's own: the tool's
-   * first error is listed with its code beyond the cap, and the tool did not complete.
-   */
+  /** More errors than the cap along the chain first: the tool's own is still listed. */
   @Test
   public void theToolsOwnErrorIsListedBeyondTheCap() {
     ExecutionEntity performance = performance();
@@ -59,11 +52,8 @@ public class AdHocResultsUncaughtErrorTest {
     AdHocResults.recordUncaughtError(performance, "buchen", "buchen", "IM_WERKZEUG", false);
     AdHocResults.recordUncaughtError(performance, "buchen", "buchen", "NOCH_EINER", false);
 
-    Map<String, Object> gathered = new TreeMap<String, Object>();
-    gathered.put("activityId", "buchen");
-    gathered.put("interruptedBy", variables.get("adHocAgentInterruptedBy"));
     Map<String, Object> shown = new LinkedHashMap<String, Object>();
-    String note = AdHocResults.describeEnd(gathered, shown);
+    String note = AdHocResults.describeEnd(gathered(), shown);
 
     List<?> listed = (List<?>) shown.get("uncaughtErrors");
     assertThat(listed).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
@@ -75,9 +65,49 @@ public class AdHocResultsUncaughtErrorTest {
     assertThat(note).startsWith("'buchen' did not complete:")
         .contains("it ended in a BPMN error that nothing in the process catches, whose code is"
             + " in uncaughtErrors[" + AdHocResults.MAX_UNCAUGHT_ERRORS + "].errorCode")
-        .contains("more BPMN errors that nothing in the process catches were thrown by"
-            + " activities listed in uncaughtErrors, how many times in all is in"
-            + " uncaughtErrorsNotListed");
+        .contains("more BPMN errors that nothing in the process catches were thrown in the"
+            + " tool or along its flow, how many times in all is in uncaughtErrorsNotListed");
+  }
+
+  /**
+   * An error inside the tool is listed before the cap; past it, the tool's own is only counted:
+   * the tool is known to have ended in an error, with the inner one's code.
+   */
+  @Test
+  public void anErrorInsideTheToolListedFirstStandsForIt() {
+    ExecutionEntity performance = performance();
+    AdHocResults.recordUncaughtError(performance, "innen", "buchen", "INNEN", false);
+    for (int i = 1; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      AdHocResults.recordUncaughtError(performance, "danach", "danach", "E" + i, false);
+    }
+    AdHocResults.recordUncaughtError(performance, "buchen", "buchen", "IM_WERKZEUG", false);
+
+    Map<String, Object> shown = describe();
+    assertThat(shown.get("uncaughtErrors").toString()).contains("INNEN")
+        .doesNotContain("IM_WERKZEUG");
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(1);
+    assertThat(shown.get("status")).isEqualTo("uncaughtError");
+  }
+
+  /**
+   * Past the cap, the first error within each further activity of the chain is listed, but at
+   * most {@code MAX_UNCAUGHT_ERRORS_EXEMPT} of them; the rest are counted.
+   */
+  @Test
+  public void theErrorsListedPastTheCapAreBounded() {
+    ExecutionEntity performance = performance();
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      AdHocResults.recordUncaughtError(performance, "danach", "danach", "E" + i, false);
+    }
+    int further = AdHocResults.MAX_UNCAUGHT_ERRORS_EXEMPT + 2;
+    for (int i = 0; i < further; i++) {
+      AdHocResults.recordUncaughtError(performance, "innen" + i, "kette" + i, "K" + i, false);
+    }
+
+    Map<String, Object> shown = describe();
+    assertThat((List<?>) shown.get("uncaughtErrors"))
+        .hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + AdHocResults.MAX_UNCAUGHT_ERRORS_EXEMPT);
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(2);
   }
 
   /** The same error of the same activity again is counted on its entry, not listed again. */
@@ -94,27 +124,65 @@ public class AdHocResultsUncaughtErrorTest {
   }
 
   /**
-   * The note of an entry counts against the budget only where it says the uncaught errors: an
-   * entry that completed, or was interrupted, costs what it did before.
+   * The note counts against the budget for an entry with interruptions or uncaught errors, not
+   * for one that completed.
    */
   @Test
-  public void anEntrysNoteCountsOnlyWithUncaughtErrors() {
+  public void anEntrysNoteCountsWithInterruptionsOrUncaughtErrors() {
+    String note = "This activity declares no output mapping.";
     Map<String, Object> entry = new LinkedHashMap<String, Object>();
     entry.put("results", new TreeMap<String, Object>());
     int values = AdHocResults.writtenCost(entry);
-    entry.put("resultsNote", "This activity declares no output mapping.");
+    entry.put("resultsNote", note);
     assertThat(AdHocResults.writtenCost(entry)).as("a completion's note").isEqualTo(values);
 
-    entry.put("interruptedBy", new ArrayList<Object>(List.of("eine Unterbrechung")));
+    Object interruptions = new ArrayList<Object>(List.of("eine Unterbrechung"));
+    entry.put("interruptedBy", interruptions);
     int interrupted = AdHocResults.writtenCost(entry);
-    assertThat(interrupted).isGreaterThan(values);
+    assertThat(interrupted).isEqualTo(values + AdHocToolProvider.writtenLength(interruptions)
+        + AdHocToolProvider.writtenLength(note));
 
     entry.put("uncaughtErrors", new ArrayList<Object>(List.of("ein Fehler")));
     int withErrors = AdHocResults.writtenCost(entry);
-    assertThat(withErrors).as("the list and now the note").isGreaterThan(interrupted
+    assertThat(withErrors).isEqualTo(interrupted
         + AdHocToolProvider.writtenLength(entry.get("uncaughtErrors")));
     entry.put("uncaughtErrorsNotListed", 12);
     assertThat(AdHocResults.writtenCost(entry)).isGreaterThan(withErrors);
+  }
+
+  /**
+   * The premise of the engine test of the budget: twelve performances that each end in ten
+   * uncaught errors exceed the state block's budget only with their notes.
+   */
+  @Test
+  public void twelvePerformancesOfTenErrorsExceedTheBudgetByTheirNotes() {
+    ExecutionEntity performance = performance();
+    for (int i = 0; i < 10; i++) {
+      AdHocResults.recordUncaughtError(performance, "buchen", "buchen", "E" + i, false);
+    }
+    Map<String, Object> entry = new LinkedHashMap<String, Object>();
+    entry.put("results", new TreeMap<String, Object>());
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    entry.put("resultsNote", AdHocResults.describeEnd(gathered(), shown));
+    entry.putAll(shown);
+
+    int withNote = AdHocResults.writtenCost(entry);
+    int withoutNote = withNote - AdHocToolProvider.writtenLength(entry.get("resultsNote"));
+    assertThat(12 * withNote).isGreaterThan(AdHocSubProcessTool.MAX_RESULT_BLOCK_CHARS);
+    assertThat(12 * withoutNote).isLessThan(AdHocSubProcessTool.MAX_RESULT_BLOCK_CHARS);
+  }
+
+  private Map<String, Object> gathered() {
+    Map<String, Object> gathered = new TreeMap<String, Object>();
+    gathered.put("activityId", "buchen");
+    gathered.put("interruptedBy", variables.get("adHocAgentInterruptedBy"));
+    return gathered;
+  }
+
+  private Map<String, Object> describe() {
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    AdHocResults.describeEnd(gathered(), shown);
+    return shown;
   }
 
   /** A performance of a tool: its parent is the execution of an agentic scope. */

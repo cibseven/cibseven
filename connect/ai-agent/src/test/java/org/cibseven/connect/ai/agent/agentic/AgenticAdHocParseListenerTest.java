@@ -166,11 +166,8 @@ public class AgenticAdHocParseListenerTest {
   }
 
   /**
-   * Every user task, external task and delegate records an error a person, a worker or a signal
-   * ends it with and nothing catches, once: inside an agentic scope at any depth, and outside every
-   * one, where it may be in a process a call activity tool calls. A delegate may wait and throw
-   * when signalled, from no operation. Nothing else does: what else throws, throws from an
-   * execution, and the scope's watch records it itself (CIB7-2438).
+   * Every user task, external task and delegate, in any process, gets the recorder once; nothing
+   * else does (CIB7-2438).
    */
   @Test
   public void everyUserTaskAndExternalTaskRecordsAnErrorNothingCatchesOnce() {
@@ -2273,11 +2270,7 @@ public class AgenticAdHocParseListenerTest {
     assertThat(noted[1]).as("uncaught").isFalse();
   }
 
-  /**
-   * An agentic scope's watch for its tools' errors nothing catches comes last of its error
-   * definitions, after the boundary events on the scope that the parser adds after it, and is
-   * there once when the definition is parsed again (CIB7-2438).
-   */
+  /** An agentic scope's watch comes last of its error definitions, once also when parsed again. */
   @Test
   public void theWatchForErrorsNothingCatchesIsTheScopesLastErrorDefinitionOnce() {
     deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>" + onLimit("error")
@@ -2310,11 +2303,7 @@ public class AgenticAdHocParseListenerTest {
     }
   }
 
-  /**
-   * A nested agent with a timer on its boundary and no error event keeps the watch for that timer
-   * besides its own watch as a scope, which comes last: the watch for its tools' errors is no watch
-   * for it as a tool of the outer agent (CIB7-2438).
-   */
+  /** A nested agent with a timer boundary event keeps that watch besides its own scope watch. */
   @Test
   public void aNestedAgentWithATimerOnItsBoundaryKeepsItsWatchAsATool() {
     deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>"

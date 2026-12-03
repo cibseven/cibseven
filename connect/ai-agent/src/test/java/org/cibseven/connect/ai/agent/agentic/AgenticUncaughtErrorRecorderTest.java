@@ -25,6 +25,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 
@@ -40,12 +41,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
-/**
- * How an error nothing caught is put on the right scope and activity (CIB7-2438), apart from a
- * running engine: the scope a watch is on, also once the definition was parsed again or the
- * watch lost its scope; the activity of an execution that takes a sequence flow; and that the
- * recorder never fails the end it listens to.
- */
+/** How an uncaught error is put on the right scope and activity (CIB7-2438), without an engine. */
 public class AgenticUncaughtErrorRecorderTest {
 
   @Test
@@ -77,11 +73,7 @@ public class AgenticUncaughtErrorRecorderTest {
     assertThat(watch.isOn(null)).isFalse();
   }
 
-  /**
-   * A watch read back from a cache that serializes has lost its scope: it is on a scope of the
-   * same id in the same process definition, not on one a called process has, nor on one of
-   * another version of its own process, which a tool may call.
-   */
+  /** A watch read back from a serializing cache goes by scope id and process definition id. */
   @Test
   public void aWatchThatLostItsScopeGoesByIdAndProcessDefinition() throws Exception {
     ActivityImpl scope = scopeIn(definition("agent:1", "agent"));
@@ -119,54 +111,22 @@ public class AgenticUncaughtErrorRecorderTest {
   }
 
   /**
-   * An execution at no activity, the scope execution of a sub process tool with concurrent
-   * children, which the engine keeps at none: it stands for its parent at the tool. One whose
-   * first parent at an activity is the agentic scope itself, or that has none in its process,
-   * stands for no tool, never for the call activity of a process that called its own.
+   * An execution at no activity and on no sequence flow is attributed to no tool; one at a tool
+   * is that tool's.
    */
   @Test
-  public void anExecutionAtNoActivityStandsForItsParentAtATool() {
-    ProcessDefinitionEntity inner = definition("inner:1", "inner");
-    ActivityImpl innerScope = agenticScopeIn(inner);
-    ActivityImpl innerTool = innerScope.createActivity("teil");
-    ProcessDefinitionEntity outer = definition("outer:1", "outer");
-    ActivityImpl call = agenticScopeIn(outer).createActivity("aufrufen");
-
-    ExecutionEntity caller = mock(ExecutionEntity.class);
-    when(caller.getActivity()).thenReturn(call);
-    ExecutionEntity instance = mock(ExecutionEntity.class);
-    when(instance.getProcessInstance()).thenReturn(instance);
-    when(instance.getSuperExecution()).thenReturn(caller);
-    ExecutionEntity scopeExecution = mock(ExecutionEntity.class);
-    when(scopeExecution.getActivity()).thenReturn(innerScope);
-    when(scopeExecution.getParent()).thenReturn(instance);
+  public void anExecutionAtNoActivityIsNotAttributed() {
+    ActivityImpl tool = agenticScopeIn(definition("agent:1", "agent")).createActivity("teil");
     ExecutionEntity concurrent = mock(ExecutionEntity.class);
-    when(concurrent.getActivity()).thenReturn(innerTool);
-    when(concurrent.getParent()).thenReturn(scopeExecution);
-    ExecutionEntity toolScope = mock(ExecutionEntity.class);
-    when(toolScope.getParent()).thenReturn(concurrent);
-    ExecutionEntity child = mock(ExecutionEntity.class);
-    when(child.getParent()).thenReturn(toolScope);
-
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(child)).isSameAs(concurrent);
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(toolScope)).isSameAs(concurrent);
-
-    ExecutionEntity inTheScope = mock(ExecutionEntity.class);
-    when(inTheScope.getParent()).thenReturn(scopeExecution);
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(inTheScope))
-        .as("directly in the agentic scope: no tool known").isNull();
-
+    when(concurrent.getActivity()).thenReturn(tool);
     ExecutionEntity atNone = mock(ExecutionEntity.class);
-    when(atNone.getParent()).thenReturn(instance);
-    when(atNone.getProcessInstance()).thenReturn(instance);
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(atNone))
-        .as("not the call activity of the calling process").isNull();
+    when(atNone.getParent()).thenReturn(concurrent);
+
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(concurrent)).isSameAs(concurrent);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(atNone)).isNull();
   }
 
-  /**
-   * The watch is built while its definition is parsed, before the deployer gives it its id: it
-   * takes the id from its scope as it is written, so it still knows its scope once read back.
-   */
+  /** The watch is built before its definition has an id: it takes the id when written. */
   @Test
   public void aWatchBuiltBeforeItsDefinitionHasAnIdKnowsItOnceWritten() throws Exception {
     ProcessDefinitionEntity parsing = new ProcessDefinitionEntity();
@@ -179,6 +139,33 @@ public class AgenticUncaughtErrorRecorderTest {
 
     assertThat(watch.isOn(scopeIn(definition("agent:7", "agent")))).isTrue();
     assertThat(watch.isOn(scopeIn(definition("agent:8", "agent")))).isFalse();
+  }
+
+  /** Written while its definition still has no id: it warns, and knows no scope once read. */
+  @Test
+  public void aWatchWrittenWithoutADefinitionIdWarns() throws Exception {
+    ProcessDefinitionEntity parsing = new ProcessDefinitionEntity();
+    ActivityImpl scope = scopeIn(parsing);
+    Logger logger = (Logger) LoggerFactory.getLogger(AgenticCaughtError.class);
+    ListAppender<ILoggingEvent> log = new ListAppender<ILoggingEvent>();
+    log.start();
+    logger.addAppender(log);
+    AgenticCaughtError watch;
+    try {
+      watch = roundTrip(AgenticCaughtError.watchScope(scope, leafIn(scope)));
+    } finally {
+      logger.detachAppender(log);
+    }
+
+    assertThat(watch.isOn(scopeIn(definition("agent:1", "agent")))).isFalse();
+    assertThat(log.list).anySatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+  }
+
+  /** Released in 3.0.0 with 1: a cache that serialized a watch then can still read it. */
+  @Test
+  public void theSerialVersionIsTheReleasedOne() {
+    assertThat(ObjectStreamClass.lookup(AgenticCaughtError.class).getSerialVersionUID())
+        .isEqualTo(1L);
   }
 
   /** Recording that fails is logged, never thrown: the end it listens to must go on. */

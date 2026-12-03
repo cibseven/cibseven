@@ -82,11 +82,8 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
   }
 
   /**
-   * Post, so it runs inside the command context the engine opens, in both chains: what each
-   * command began with tells whether a BPMN error came from one of its own operations
-   * (CIB7-2438, see {@link AgenticCommandStart}). One instance per chain, each into a list of its
-   * own: a list set before may not take additions, or may be the other chain's too. Its cost is
-   * one push and pop per command, on every command of the engine.
+   * Adds an {@link AgenticCommandStart} as a post interceptor to both chains, one instance and a
+   * copied list each (CIB7-2438).
    */
   protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
     processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(withCommandStart(
@@ -109,11 +106,7 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     return copy;
   }
 
-  /**
-   * Says so in the log when a chain the engine built has no {@link AgenticCommandStart}, as when
-   * a plugin after this one replaced the lists: an error a person or a worker ends a task with is
-   * then told from one a delegate throws by the command that runs, less precisely (CIB7-2438).
-   */
+  /** Warns when a chain has no {@link AgenticCommandStart}, e.g. replaced by a later plugin. */
   protected void checkCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
     if (!hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequired())
         || !hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequiresNew())) {

@@ -190,11 +190,7 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    */
   protected static final AgenticToolEndRecorder RECORDER = new AgenticToolEndRecorder();
 
-  /**
-   * Stateless too: one records, at the end of every user task and external task of every process,
-   * an error a person or a worker ended it with and nothing caught, on the agentic scope's tool it
-   * belongs to, if any (CIB7-2438).
-   */
+  /** Stateless too: records uncaught errors thrown from no operation (CIB7-2438). */
   protected static final AgenticUncaughtErrorRecorder UNCAUGHT_ERROR_RECORDER =
       new AgenticUncaughtErrorRecorder();
 
@@ -252,13 +248,8 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   }
 
   /**
-   * An activity that may throw a BPMN error from no operation of its own records such an error
-   * nothing catches (CIB7-2438): an external task, whose worker may end it with one, and a
-   * delegate the engine signals, through {@code RuntimeService.signal}, whose {@code signal()}
-   * may throw one. So does a user task. In every process, not only inside an agentic scope: the
-   * activity may be in a process a call activity tool calls, and the error is the tool's. None of
-   * them throws from an operation, so the agentic scope's watch cannot tell which activity threw;
-   * the activity's own end, which the engine runs as if it had completed, can.
+   * Adds the recorder to activities that may throw a BPMN error from no operation: external tasks
+   * and signalled delegates (CIB7-2438). In every process, since a call activity tool may call it.
    */
   protected static void recordUncaughtErrorsOfWorkers(ActivityImpl activity) {
     Object behavior = activity.getActivityBehavior();
@@ -428,8 +419,7 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       recordInterruptions(child);
     }
 
-    // How a tool ended, when an activity of its flow threw a BPMN error nothing catches: the engine
-    // ends it as if it had completed, and the agent was told the tool finished (CIB7-2438).
+    // Tell the agent when a tool ends in a BPMN error nothing catches (CIB7-2438).
     recordUncaughtErrors(activity);
 
     // How a failed turn is retried: the scope's cycle, the engine's, or a default that is not
@@ -493,12 +483,8 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   }
 
   /**
-   * Makes the agentic scope {@code scope} record every BPMN error that leaves it uncaught (see
-   * {@link AgenticCaughtError#watchScope} and {@link AgenticUncaughtErrorRecorder}). An error is
-   * offered to the definitions of each scope on its way out, the agentic scope's among them, also
-   * when the activity that throws is no scope itself; the watch comes last of them, so an error
-   * event sub process inside the scope or a boundary error event on it catches first. A scope
-   * without an activity inside has no tool that could throw.
+   * Adds the watch ({@link AgenticCaughtError#watchScope}) as the last error definition of the
+   * agentic scope {@code scope}, so every real handler catches first.
    */
   protected static void recordUncaughtErrors(ActivityImpl scope) {
     ActivityImpl leaf = firstLeaf(scope);

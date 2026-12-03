@@ -164,51 +164,35 @@ public final class AdHocResults {
     private static final String EXCEPTION_CLASS = "exceptionClass";
 
     /**
-     * Keys of a BPMN error nothing caught, held in {@link #INTERRUPTED} too, in the order it
-     * happened, but shown under {@code uncaughtErrors} (CIB7-2438): the activity that threw it,
-     * and the activity of the scope's own flow it is, or is inside, which is kept only to tell the
-     * tool from the rest of its chain. No boundary event, so no {@link #ATTACHED_TO}: nothing
-     * repairs it, and no interruption replaces it.
+     * Keys of a BPMN error nothing caught, kept in {@link #INTERRUPTED} but shown under
+     * {@code uncaughtErrors} (CIB7-2438). {@code within} is the activity of the scope's own flow,
+     * kept only to tell the tool from the rest of its chain.
      */
     private static final String UNCAUGHT_ERRORS = "uncaughtErrors";
     private static final String THROWN_AT = "thrownAt";
     private static final String WITHIN = "within";
 
-    /**
-     * How often the same error of the same activity was thrown, when more than once: another
-     * instance of a multi-instance tool, or another branch, threw it again.
-     */
+    /** How often the same error of the same activity was thrown, when more than once. */
     private static final String TIMES = "times";
 
-    /**
-     * Marks an error a call activity ended in that was thrown in the process it called, as it left
-     * that process: the activity that threw it is in there, and {@link #THROWN_AT} names the call
-     * activity.
-     */
+    /** Marks an error thrown in a called process; {@link #THROWN_AT} names the call activity. */
     private static final String FROM_CALLED_PROCESS = "fromCalledProcess";
 
     /**
-     * How many distinct uncaught BPMN errors one performance lists at most. A tool whose flow
-     * loops through a throwing activity, or a multi-instance tool with many failing instances, must
-     * not fill the variable and the prompt with them: the errors beyond are counted only, under
-     * {@link #NOT_LISTED}, in an entry of their own. Except the first error of an activity of the
-     * scope's own flow none listed is within, the tool's own among them: whether the tool ended
-     * in an error, and with which code, must not depend on how many came first. Those are few,
-     * one for each activity of the tool's chain.
+     * How many distinct uncaught BPMN errors one performance lists; the rest are only counted
+     * under {@link #NOT_LISTED}. Beyond it, the first error within each activity of the tool's
+     * chain, the tool's own among them, is still listed, up to {@link #MAX_UNCAUGHT_ERRORS_EXEMPT}
+     * more, so the agent learns the tool's own code however many came first.
      */
     static final int MAX_UNCAUGHT_ERRORS = 10;
 
-    /**
-     * Key of the entry that counts how often an uncaught BPMN error was thrown beyond
-     * {@link #MAX_UNCAUGHT_ERRORS} listed ones: throws, not distinct errors.
-     */
+    /** How many errors beyond {@link #MAX_UNCAUGHT_ERRORS} may be listed as a chain's first. */
+    static final int MAX_UNCAUGHT_ERRORS_EXEMPT = 5;
+
+    /** Key of the entry that counts the throws not listed. */
     private static final String NOT_LISTED = "uncaughtErrorsNotListed";
 
-
-    /**
-     * Marks what {@link #describeEnd} is given as a performance that still runs: an error nothing
-     * caught ended one activity of its flow, and the rest goes on (CIB7-2438). Never stored.
-     */
+    /** Marks a performance given to {@link #describeEnd} that still runs. Never stored. */
     private static final String STILL_RUNNING = "stillRunning";
 
     /** The status of a tool that ended in a BPMN error nothing caught (CIB7-2438). */
@@ -454,18 +438,10 @@ public final class AdHocResults {
     }
 
     /**
-     * Records on the performance {@code execution} belongs to that the activity {@code thrownAt}
-     * ended in a BPMN error with the code {@code errorCode} that nothing caught, which the engine
-     * ended it with as if it had completed (CIB7-2438). {@code within} is the activity of the
-     * agentic scope's own flow it is, or is inside: the tool, or an activity further along its
-     * chain. An execution outside every agentic scope, or on the event scope of one that has left,
-     * records nothing.
-     *
-     * <p>Added after what was recorded before, and never forgotten: the activity's flow stopped
-     * there, and a later completion of the same activity, by another instance of a multi-instance
-     * tool or on another branch, does not undo it. The same error of the same activity is listed
-     * once, with how often it was thrown. At most {@link #MAX_UNCAUGHT_ERRORS} are listed; the
-     * errors beyond are counted only.
+     * Records on the performance of {@code execution} that {@code thrownAt} ended in a BPMN error
+     * nothing caught (CIB7-2438). {@code within} is the activity of the scope's own flow it is or
+     * is inside. Never forgotten; a repeat is counted on its entry; see
+     * {@link #MAX_UNCAUGHT_ERRORS} for the cap.
      *
      * @param fromCalledProcess whether {@code thrownAt} is a call activity the error left the
      *     process it called through
@@ -509,7 +485,8 @@ public final class AdHocResults {
         }
         if (same != null) {
             same.put(TIMES, Integer.valueOf(timesOf(same, TIMES) + 1));
-        } else if (listed < MAX_UNCAUGHT_ERRORS || !withinListed) {
+        } else if (listed < MAX_UNCAUGHT_ERRORS
+                || (!withinListed && listed < MAX_UNCAUGHT_ERRORS + MAX_UNCAUGHT_ERRORS_EXEMPT)) {
             interrupted.add(uncaught);
         } else if (notListed != null) {
             notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED) + 1));
@@ -528,10 +505,7 @@ public final class AdHocResults {
         return (times instanceof Number) ? Math.max(1, ((Number) times).intValue()) : 1;
     }
 
-    /**
-     * Whether {@code one}, of what {@link #INTERRUPTED} holds, is a BPMN error nothing caught, or
-     * the count of those not listed.
-     */
+    /** Whether {@code one} is an uncaught BPMN error or the count of those not listed. */
     private static boolean isUncaught(Map<?, ?> one) {
         return one.get(THROWN_AT) != null || one.get(NOT_LISTED) != null;
     }
@@ -762,17 +736,14 @@ public final class AdHocResults {
     }
 
     /**
-     * What an entry takes in the prompt as written against the per-turn budget: its values, as
-     * written, not their toString (CIB7-2233), and how its flow ended, which grows with every
-     * interruption and uncaught error: their lists, the count of those not listed, and, for an
-     * entry with uncaught errors, the note, which says one sentence of each (CIB7-2438). The note
-     * of any other entry is not charged, as before.
+     * What an entry takes in the prompt as written (CIB7-2233): its values, its interruptions and
+     * uncaught errors, and, where it has either, its note, which grows with them (CIB7-2438).
      */
     static int writtenCost(Map<String, Object> entry) {
         int cost = AdHocToolProvider.writtenLength(entry.get("results"));
         List<String> charged = new ArrayList<String>(
                 Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS, NOT_LISTED));
-        if (entry.get(UNCAUGHT_ERRORS) != null) {
+        if (entry.get(UNCAUGHT_ERRORS) != null || entry.get(INTERRUPTED_BY) != null) {
             charged.add("resultsNote");
         }
         for (String key : charged) {
@@ -868,16 +839,10 @@ public final class AdHocResults {
      * later, and the model is told so, not that the tool's work is undone, which could
      * make it call the tool again.
      *
-     * <p>{@code uncaughtErrors} is a list, oldest first, of the BPMN errors nothing in the process
-     * caught, each with its code and the activity that threw it (CIB7-2438). The engine ended that
-     * activity as if it had completed. {@code status} {@code uncaughtError} when one was thrown
-     * by the tool or inside it, which then did not complete; it is how the tool itself ended, so
-     * it says more than {@code interrupted}. Thrown further along the chain, the tool ran. An
-     * error thrown more than once there says how often in {@code times}; errors beyond
-     * {@link #MAX_UNCAUGHT_ERRORS} are counted, as throws, in {@code uncaughtErrorsNotListed}
-     * only; the first of each activity of the chain is always listed, the tool's own too. Thrown in
-     * a process a call activity called, it names the call activity, marked
-     * {@code fromCalledProcess}.
+     * <p>{@code uncaughtErrors} lists, oldest first, the BPMN errors nothing in the process caught,
+     * with code, thrower, {@code times} and {@code fromCalledProcess} (CIB7-2438); throws not
+     * listed are counted in {@code uncaughtErrorsNotListed}. {@code status} is
+     * {@code uncaughtError} when one was thrown in the tool itself.
      *
      * <p>A performance that completed gets no status here: the state block shows it as it did
      * before, and a tool result says {@code finished} itself.
@@ -1014,7 +979,7 @@ public final class AdHocResults {
             if (notListed > 0) {
                 into.put(NOT_LISTED, Integer.valueOf(notListed));
                 uncaught.add("more BPMN errors that nothing in the process catches were thrown"
-                        + " by activities listed in uncaughtErrors, how many times in all is in"
+                        + " in the tool or along its flow, how many times in all is in"
                         + " uncaughtErrorsNotListed");
             }
             parts.addAll(uncaught);
@@ -1028,9 +993,7 @@ public final class AdHocResults {
             }
             return "'" + tool + "' ran; " + events + ".";
         }
-        // The engine ends an activity whose BPMN error nothing catches as if it had completed,
-        // on no error path: what it was to do may not have happened, and what it did before the
-        // error may have (CIB7-2438). So neither "done" nor "nothing happened": check.
+        // Ended as if completed, without an error path: part of its work may have taken effect.
         String unhandled = " Nothing in the process handled " + (uncaughtShown.size() == 1
                 ? "that error: the engine ended the activity that threw it"
                 : "those errors: the engine ended the activity that threw each")
@@ -1038,8 +1001,7 @@ public final class AdHocResults {
         String check = " Do not treat its work as done, and check whether any of it took effect"
                 + " before repeating it.";
         if (Boolean.TRUE.equals(gathered.get(STILL_RUNNING))) {
-            // The status stays as it is: the rest of the tool's flow still runs. Thrown further
-            // along its chain only, the tool itself ran.
+            // The rest of the tool's flow still runs: the status stays.
             return "'" + tool + "' has not finished: " + events + "." + unhandled
                     + (uncaughtInTheTool || onTheTool ? check : "");
         }
