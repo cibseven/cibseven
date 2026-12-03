@@ -66,7 +66,7 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       AgenticCaughtError.Caught noted = AgenticCaughtError.takeUncaughtIn(scope);
       if (noted != null) {
         AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activityOf(at)),
-            chainActivityOf(activityOf(at), scope), noted.errorCode(),
+            withinOf(at, activityOf(at), scope), noted.errorCode(),
             isInCalledProcess(entity, at));
       }
     } catch (RuntimeException e) {

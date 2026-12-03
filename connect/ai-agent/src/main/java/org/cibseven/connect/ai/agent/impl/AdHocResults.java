@@ -1002,7 +1002,10 @@ public final class AdHocResults {
                         : inIt
                                 ? (thrownAt.equals(tool) ? "it ended" + error
                                         : "it ended at '" + thrownAt + "' inside it" + error)
-                                : "its flow ended at '" + thrownAt + "'" + error);
+                                : thrownAt.equals(tool)
+                                        // On the flow leaving it: the tool itself ran.
+                                        ? "its flow ended on the sequence flow after it" + error
+                                        : "its flow ended at '" + thrownAt + "'" + error);
                 continue;
             }
             int i = shown.size();

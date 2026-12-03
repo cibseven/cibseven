@@ -4787,10 +4787,12 @@ public class AgenticTurnJobTest {
 
   /**
    * A listener on the sequence flow after a tool throws an error nothing catches: the execution
-   * is at no activity then, and the error is recorded on the activity the flow leaves.
+   * is at the tool, taking the flow. The tool ran, so it is reported finished; the error is
+   * within where the flow leads, and thrownAt names the tool. What the watch recorded in the
+   * command is gone with it.
    */
   @Test
-  public void anErrorThrownOnTheFlowAfterAToolIsReportedOnTheTool() throws IOException {
+  public void anErrorOnTheFlowAfterAToolLeavesTheToolFinished() throws Exception {
     script.add(toolCall("anfang", "{}"));
     script.add(answer("Gescheitert."));
     startWith("      <serviceTask id='anfang' name='Anfang' camunda:expression='${true}' />"
@@ -4802,11 +4804,16 @@ public class AgenticTurnJobTest {
 
     runWaitingTurn();
 
-    // The tool ran: the error is further along its flow, where the flow leads.
     assertThat(toolResults(requestBodies.get(1)))
         .contains("\"status\":\"finished\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"anfang\"}]")
-        .doesNotContain("uncaughtError\"");
+        .contains("its flow ended on the sequence flow after it in a BPMN error")
+        .doesNotContain("uncaughtError\"")
+        .doesNotContain("ended at 'anfang'");
+    java.lang.reflect.Field recorded = org.cibseven.connect.ai.agent.agentic.AgenticCaughtError
+        .class.getDeclaredField("RECORDED_IN_SCOPE");
+    recorded.setAccessible(true);
+    assertThat(((ThreadLocal<?>) recorded.get(null)).get()).as("left after the command").isNull();
   }
 
   /**

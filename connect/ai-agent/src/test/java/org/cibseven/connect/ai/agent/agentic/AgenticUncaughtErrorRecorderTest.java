@@ -215,11 +215,12 @@ public class AgenticUncaughtErrorRecorderTest {
   }
 
   /**
-   * An error caught in a command run inside another, in the same command context: the note the
-   * outer invocation made stays for the end of its task.
+   * An error caught in a command run inside another, in the same command context: the notes the
+   * inner invocation made on its way are dropped, the note the outer one made stays for the end
+   * of its task.
    */
   @Test
-  public void anErrorCaughtInANestedInvocationKeepsTheOuterNote() {
+  public void anErrorCaughtInANestedInvocationKeepsTheOuterNote() throws Exception {
     ActivityImpl scope = scopeIn(definition("agent:1", "agent"));
     AgenticCaughtError watch = AgenticCaughtError.watchScope(scope, leafIn(scope));
     ActivityImpl aufruf = scope.createActivity("aufruf");
@@ -229,13 +230,16 @@ public class AgenticUncaughtErrorRecorderTest {
 
     Context.setCommandContext(mock(CommandContext.class));
     Context.setCommandInvocationContext(invocation());
+    AgenticCaughtError.Caught inner;
     AgenticCaughtError.Caught noted;
     try {
       assertThat(watch.catchesError("AUSSEN")).isFalse();
       Context.setCommandInvocationContext(invocation());
       try {
+        assertThat(watch.catchesError("UNTERWEGS")).isFalse();
         assertThat(catching.catchesError("INNEN")).isTrue();
         AgenticCaughtError.takeCaughtOn(aufruf);
+        inner = AgenticCaughtError.takeUncaughtIn(scope);
       } finally {
         Context.removeCommandInvocationContext();
       }
@@ -243,8 +247,14 @@ public class AgenticUncaughtErrorRecorderTest {
     } finally {
       Context.removeCommandInvocationContext();
       Context.removeCommandContext();
+      for (String notes : new String[] {"CAUGHT", "UNCAUGHT", "UNCAUGHT_IN_SCOPE"}) {
+        Field field = AgenticCaughtError.class.getDeclaredField(notes);
+        field.setAccessible(true);
+        threadLocal(field.get(null)).remove();
+      }
     }
 
+    assertThat(inner).as("offered on the way to the catch").isNull();
     assertThat(noted).isNotNull();
     assertThat(noted.errorCode()).isEqualTo("AUSSEN");
   }
