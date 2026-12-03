@@ -119,38 +119,66 @@ public class AgenticUncaughtErrorRecorderTest {
   }
 
   /**
-   * An execution at no activity inside an agentic scope, a scope or concurrent execution, is the
-   * scope's own: the walk goes up to its parent in its process, not to the call activity of an
-   * outer agent that called the process. Only from the process instance does it leave the process.
+   * An execution at no activity, the scope execution of a sub process tool with concurrent
+   * children, which the engine keeps at none: it stands for its parent at the tool. One whose
+   * first parent at an activity is the agentic scope itself, or that has none in its process,
+   * stands for no tool, never for the call activity of a process that called its own.
    */
   @Test
-  public void anExecutionAtNoActivityStaysInItsOwnProcessFirst() {
+  public void anExecutionAtNoActivityStandsForItsParentAtATool() {
     ProcessDefinitionEntity inner = definition("inner:1", "inner");
-    ActivityImpl innerScope = scopeIn(inner);
-    innerScope.getProperties().set(AdHocToolDescriptor.CATALOG,
-        new ArrayList<AdHocToolDescriptor>());
-    ActivityImpl innerTool = innerScope.createActivity("werkzeug");
+    ActivityImpl innerScope = agenticScopeIn(inner);
+    ActivityImpl innerTool = innerScope.createActivity("teil");
     ProcessDefinitionEntity outer = definition("outer:1", "outer");
-    ActivityImpl outerScope = scopeIn(outer);
-    outerScope.getProperties().set(AdHocToolDescriptor.CATALOG,
-        new ArrayList<AdHocToolDescriptor>());
-    ActivityImpl call = outerScope.createActivity("aufrufen");
+    ActivityImpl call = agenticScopeIn(outer).createActivity("aufrufen");
 
     ExecutionEntity caller = mock(ExecutionEntity.class);
     when(caller.getActivity()).thenReturn(call);
     ExecutionEntity instance = mock(ExecutionEntity.class);
     when(instance.getProcessInstance()).thenReturn(instance);
     when(instance.getSuperExecution()).thenReturn(caller);
-    ExecutionEntity tool = mock(ExecutionEntity.class);
-    when(tool.getActivity()).thenReturn(innerTool);
-    when(tool.getParent()).thenReturn(instance);
+    ExecutionEntity scopeExecution = mock(ExecutionEntity.class);
+    when(scopeExecution.getActivity()).thenReturn(innerScope);
+    when(scopeExecution.getParent()).thenReturn(instance);
     ExecutionEntity concurrent = mock(ExecutionEntity.class);
-    when(concurrent.getParent()).thenReturn(tool);
-    when(concurrent.getProcessInstance()).thenReturn(instance);
+    when(concurrent.getActivity()).thenReturn(innerTool);
+    when(concurrent.getParent()).thenReturn(scopeExecution);
+    ExecutionEntity toolScope = mock(ExecutionEntity.class);
+    when(toolScope.getParent()).thenReturn(concurrent);
+    ExecutionEntity child = mock(ExecutionEntity.class);
+    when(child.getParent()).thenReturn(toolScope);
 
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(concurrent)).isSameAs(tool);
-    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(instance)).as("the instance itself")
-        .isSameAs(caller);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(child)).isSameAs(concurrent);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(toolScope)).isSameAs(concurrent);
+
+    ExecutionEntity inTheScope = mock(ExecutionEntity.class);
+    when(inTheScope.getParent()).thenReturn(scopeExecution);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(inTheScope))
+        .as("directly in the agentic scope: no tool known").isNull();
+
+    ExecutionEntity atNone = mock(ExecutionEntity.class);
+    when(atNone.getParent()).thenReturn(instance);
+    when(atNone.getProcessInstance()).thenReturn(instance);
+    assertThat(AgenticUncaughtErrorRecorder.toolExecutionOf(atNone))
+        .as("not the call activity of the calling process").isNull();
+  }
+
+  /**
+   * The watch is built while its definition is parsed, before the deployer gives it its id: it
+   * takes the id from its scope as it is written, so it still knows its scope once read back.
+   */
+  @Test
+  public void aWatchBuiltBeforeItsDefinitionHasAnIdKnowsItOnceWritten() throws Exception {
+    ProcessDefinitionEntity parsing = new ProcessDefinitionEntity();
+    parsing.setKey("agent");
+    ActivityImpl scope = scopeIn(parsing);
+    AgenticCaughtError built = AgenticCaughtError.watchScope(scope, leafIn(scope));
+    parsing.setId("agent:7");
+
+    AgenticCaughtError watch = roundTrip(built);
+
+    assertThat(watch.isOn(scopeIn(definition("agent:7", "agent")))).isTrue();
+    assertThat(watch.isOn(scopeIn(definition("agent:8", "agent")))).isFalse();
   }
 
   /** Recording that fails is logged, never thrown: the end it listens to must go on. */
@@ -198,6 +226,12 @@ public class AgenticUncaughtErrorRecorderTest {
   private static ActivityImpl scopeIn(ProcessDefinitionEntity definition) {
     ActivityImpl scope = definition.createActivity("ad");
     scope.setScope(true);
+    return scope;
+  }
+
+  private static ActivityImpl agenticScopeIn(ProcessDefinitionEntity definition) {
+    ActivityImpl scope = scopeIn(definition);
+    scope.getProperties().set(AdHocToolDescriptor.CATALOG, new ArrayList<AdHocToolDescriptor>());
     return scope;
   }
 

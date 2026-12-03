@@ -16,6 +16,8 @@
  */
 package org.cibseven.connect.ai.agent.agentic;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -73,7 +75,8 @@ import org.slf4j.LoggerFactory;
  */
 public class AgenticCaughtError extends ErrorEventDefinition {
 
-  private static final long serialVersionUID = 1L;
+  // 2: the watch on an agentic scope names its process definition by id (CIB7-2438).
+  private static final long serialVersionUID = 2L;
 
   private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
 
@@ -241,8 +244,10 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    * For the watch on an agentic scope, the id of its process definition, which with
    * {@code attachedTo} names the scope where the watch lost {@code scope}, read back from a cache
    * that serializes. The id, not the key: a tool may call another version of the same process.
+   * Taken from {@code scope} as the watch is written: while the definition is parsed, as the
+   * watch is built, the deployer has not given it its id yet.
    */
-  private final String scopeDefinitionId;
+  private String scopeDefinitionId;
 
   /** Whether this is the watch on an agentic scope. */
   private final boolean onScope;
@@ -259,7 +264,6 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.watchOnly = false;
     this.onScope = false;
     this.scope = null;
-    this.scopeDefinitionId = null;
   }
 
   /**
@@ -274,7 +278,6 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     this.watchOnly = true;
     this.onScope = onScope;
     this.scope = onScope ? attachedTo : null;
-    this.scopeDefinitionId = onScope ? definitionIdOf(attachedTo) : null;
     if (onScope) {
       setPrecedence(LAST);
     }
@@ -291,6 +294,13 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    */
   static AgenticCaughtError watchScope(ActivityImpl scope, ActivityImpl leaf) {
     return new AgenticCaughtError(scope, leaf, true);
+  }
+
+  private void writeObject(ObjectOutputStream out) throws IOException {
+    if (scope != null) {
+      scopeDefinitionId = definitionIdOf(scope);
+    }
+    out.defaultWriteObject();
   }
 
   /** The id of the process definition {@code activity} is in, or null when not known. */

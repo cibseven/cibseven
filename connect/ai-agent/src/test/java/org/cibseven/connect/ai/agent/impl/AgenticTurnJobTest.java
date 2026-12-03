@@ -4169,62 +4169,10 @@ public class AgenticTurnJobTest {
     assertThat(result)
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrorsNotListed\":3")
-        .contains("further BPMN errors that nothing in the process catches were thrown in it or"
-            + " its flow, how many times in all is in uncaughtErrorsNotListed");
+        .contains("more BPMN errors that nothing in the process catches were thrown by"
+            + " activities listed in uncaughtErrors, how many times in all is in"
+            + " uncaughtErrorsNotListed");
     assertThat(result.split("\"thrownAt\"", -1)).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
-  }
-
-  /**
-   * Ten errors nothing catches further along the chain, and then more, one of them thrown by the
-   * tool itself: the cap lists the first ten only, yet the tool did not complete, and says so.
-   */
-  @Test
-  public void anErrorInTheToolBeyondTheCapStillSaysTheToolDidNotComplete() {
-    List<Map<String, Object>> recorded = new ArrayList<Map<String, Object>>();
-    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
-      Map<String, Object> uncaught = new TreeMap<String, Object>();
-      uncaught.put("thrownAt", "danach" + i);
-      uncaught.put("within", "danach" + i);
-      uncaught.put("errorCode", "E" + i);
-      recorded.add(uncaught);
-    }
-    Map<String, Object> notListed = new TreeMap<String, Object>();
-    notListed.put("uncaughtErrorsNotListed", 2);
-    notListed.put("notListedWithin", Arrays.asList("buchen", "danach0"));
-    recorded.add(notListed);
-    Map<String, Object> gathered = new TreeMap<String, Object>();
-    gathered.put("activityId", "buchen");
-    gathered.put("interruptedBy", recorded);
-
-    Map<String, Object> shown = new LinkedHashMap<String, Object>();
-    String note = AdHocResults.describeEnd(gathered, shown);
-
-    assertThat(shown.get("status")).isEqualTo("uncaughtError");
-    assertThat((List<?>) shown.get("uncaughtErrors")).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS);
-    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(2);
-    assertThat(note).startsWith("'buchen' did not complete:")
-        .contains("further BPMN errors that nothing in the process catches were thrown in it or"
-            + " its flow");
-  }
-
-  /**
-   * What an entry costs against the state block's budget grows with how its flow ended, not only
-   * with its values: the lists of interruptions and uncaught errors, their count and the note.
-   */
-  @Test
-  public void anEntrysEndCountsAgainstTheBudget() {
-    Map<String, Object> entry = new LinkedHashMap<String, Object>();
-    entry.put("results", Collections.singletonMap("a", "b"));
-    int values = AdHocResults.writtenCost(entry);
-    for (String key : Arrays.asList("interruptedBy", "uncaughtErrors", "uncaughtErrorsNotListed",
-        "resultsNote")) {
-      int before = AdHocResults.writtenCost(entry);
-      entry.put(key, key.equals("uncaughtErrorsNotListed") ? (Object) 12
-          : Arrays.asList("ein Eintrag"));
-      assertThat(AdHocResults.writtenCost(entry)).as(key).isGreaterThan(before);
-    }
-    assertThat(values).isEqualTo(AdHocToolProvider.writtenLength(
-        Collections.singletonMap("a", "b")));
   }
 
   /**
@@ -4251,6 +4199,59 @@ public class AgenticTurnJobTest {
     assertThat(toolResults(requestBodies.get(1)))
         .contains("\"status\":\"uncaughtError\"")
         .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"werfen\"}]");
+  }
+
+  /**
+   * A sub process tool whose gateway forks onto two sequence flows, each with a listener that
+   * throws the same error nothing catches: two executions take flows of the same activity
+   * instance at once, and both throws are counted, not taken for one offered twice.
+   */
+  @Test
+  public void twoFlowsThatThrowTheSameErrorAreCountedTwice() throws IOException {
+    script.add(toolCall("teil", "{}"));
+    script.add(answer("Gescheitert."));
+    String listener = "<extensionElements><camunda:executionListener event='take' class='"
+        + ThrowsTheCode.class.getName() + "'><camunda:field name='code' stringValue='GESPERRT' />"
+        + "</camunda:executionListener></extensionElements>";
+    startWith("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t0' sourceRef='ts' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='t1' sourceRef='gabel' targetRef='links'>" + listener
+        + "</sequenceFlow><endEvent id='links' />"
+        + "<sequenceFlow id='t2' sourceRef='gabel' targetRef='rechts'>" + listener
+        + "</sequenceFlow><endEvent id='rechts' />"
+        + "</subProcess>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"gabel\","
+            + "\"times\":2}]");
+  }
+
+  /**
+   * Twelve performances of a tool that waits, each ending in ten errors nothing catches, before
+   * the agent's next turn: the notes that say each error count against the state block's budget,
+   * which cuts the block, though the values and the lists alone are far below it.
+   */
+  @Test
+  public void theNotesOfUncaughtErrorsCountAgainstTheStateBlocksBudget() throws IOException {
+    script.add(manyToolCalls("buchen", 12));
+    script.add(answer("Warte."));
+    script.add(answer("Gescheitert."));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='buchen' name='Buchen' camunda:asyncBefore='true'"
+        + " camunda:class='" + ThrowsTheCode.class.getName() + "'><extensionElements>"
+        + "<camunda:field name='code'><camunda:expression>E${loopCounter}</camunda:expression>"
+        + "</camunda:field></extensionElements><multiInstanceLoopCharacteristics>"
+        + "<loopCardinality>10</loopCardinality></multiInstanceLoopCharacteristics>"
+        + "</serviceTask>");
+
+    runWaitingTurn();
+
+    String blocks = laterStateBlocks();
+    assertThat(blocks).contains("\"uncaughtErrors\"")
+        .contains("size limit of " + AdHocSubProcessTool.MAX_RESULT_BLOCK_CHARS);
   }
 
   /** A sequential multi-instance tool whose three instances throw the same error: three times. */
@@ -5848,6 +5849,20 @@ public class AgenticTurnJobTest {
         + "\"model\":\"stub\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\","
         + "\"content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\","
         + "\"function\":{\"name\":\"" + name + "\",\"arguments\":\"" + arguments + "\"}}]},"
+        + "\"finish_reason\":\"tool_calls\"}],"
+        + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+  }
+
+  /** One answer that calls the tool {@code name} {@code times} times, without arguments. */
+  private static String manyToolCalls(String name, int times) {
+    List<String> calls = new ArrayList<String>();
+    for (int i = 1; i <= times; i++) {
+      calls.add("{\"id\":\"call_" + i + "\",\"type\":\"function\",\"function\":{\"name\":\""
+          + name + "\",\"arguments\":\"{}\"}}");
+    }
+    return "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":1,"
+        + "\"model\":\"stub\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\","
+        + "\"content\":null,\"tool_calls\":[" + String.join(",", calls) + "]},"
         + "\"finish_reason\":\"tool_calls\"}],"
         + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
   }
