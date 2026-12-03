@@ -173,14 +173,19 @@ public class StructuredAnswerTest {
         .hasMessageContaining("leads back to itself");
   }
 
-  /** One the check reaches only inside the answer makes the answer invalid, no incident. */
+  /**
+   * One the check reaches only inside the answer makes the answer invalid, no incident. json-sKema
+   * fails on it with a StackOverflowError or, depending on what it checked before, an
+   * IllegalStateException; either is an invalid answer.
+   */
   @Test
   public void aRefCycleInsideTheAnswerMakesItInvalid() {
     StructuredAnswer format = json("{\"type\": \"object\","
         + " \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}, \"$defs\": {"
         + "\"a\": {\"$ref\": \"#/$defs/b\"}, \"b\": {\"$ref\": \"#/$defs/a\"}}}");
 
-    assertThat(catchInvalid(format, "{\"x\": 1}").reason()).contains("leads back to itself");
+    assertThat(catchInvalid(format, "{\"x\": 1}").reason())
+        .contains("cannot be checked against the JSON Schema");
   }
 
   // ── parsing the answer ─────────────────────────────────────────────────────
