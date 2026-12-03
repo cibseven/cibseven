@@ -28,7 +28,7 @@ import groovy.transform.Field
 pipeline {
     agent {
         kubernetes {
-            yaml BuildPodCreator.cibStandardPod(nodepool: Constants.NODEPOOL_STABLE)
+            yaml BuildPodCreator.fromScratch(this, [nodepool: Constants.NODEPOOL_STABLE])
                     .withContainerFromName(getMavenContainerName(params.JDK_VERSION), pipelineParams.buildPodConfig)
                     .asYaml()
             defaultContainer(getMavenContainerName(params.JDK_VERSION))
