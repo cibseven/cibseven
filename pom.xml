@@ -39,7 +39,7 @@
     <version.accessors-smart>2.6.1</version.accessors-smart>
     <version.feel-scala>1.19.6</version.feel-scala>
     <version.license-maven-plugin>2.4.0</version.license-maven-plugin>
-    <!-- Version for cibseven-webclient-web -->
+    <!-- Version for cibseven-webclient-web and cibseven-interfaces -->
     <cibseven-webapp.version>${project.version}</cibseven-webapp.version>
     <!-- Version for cibseven-mcp-restapi -->
     <cibseven-mcp-restapi.version>0.0.6</cibseven-mcp-restapi.version>
@@ -135,6 +135,7 @@
         <module>engine-cdi</module>
         <module>engine-spring</module>
         <module>engine-rest</module>
+        <module>direct-provider</module>
 
         <module>webapps</module>
 
@@ -287,6 +288,8 @@
         <module>engine-cdi</module>
         <module>engine-spring</module>
         <module>engine-rest</module>
+        <!-- spring-boot-starter/starter-webapp-core depends on it -->
+        <module>direct-provider</module>
 
         <module>engine-dmn</module>
         <module>connect</module>

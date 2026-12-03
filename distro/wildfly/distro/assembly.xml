@@ -56,13 +56,6 @@
         <outputDirectory>server/wildfly-${version.wildfly}/standalone/deployments</outputDirectory>
     </dependencySet>
     
-    <dependencySet>
-        <includes>
-          <include>org.cibseven.webapp:cibseven-webclient-web:war:wildfly</include>
-         </includes>
-         <outputDirectory>server/wildfly-${version.wildfly}/standalone/deployments</outputDirectory>
-    </dependencySet>
-    
   </dependencySets>
   
   <fileSets>
@@ -73,6 +66,11 @@
   </fileSets>
   
   <files>
+    <!-- the webclient war with the direct provider, repacked by webclient-war.xml -->
+    <file>
+      <source>target/webclient/cibseven-webclient-web-${cibseven-webapp.version}-wildfly.war</source>
+      <outputDirectory>server/wildfly-${version.wildfly}/standalone/deployments/</outputDirectory>
+    </file>
      <file>
       <source>src/EMPTY_FILE</source>
       <outputDirectory>server/wildfly-${version.wildfly}/standalone/deployments/</outputDirectory>
