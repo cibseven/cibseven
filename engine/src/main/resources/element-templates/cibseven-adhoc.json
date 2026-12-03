@@ -34,7 +34,7 @@
       },
       "constraints": {
         "pattern": {
-          "value": "^(\\s*|.*[$#]\\{.*|\\s*\\[\\s*(\"[^\"\\s,]+\"\\s*(,\\s*\"[^\"\\s,]+\"\\s*)*)?\\]\\s*|\\s*[^\\s,\\[$#][^\\s,]*(\\s*,\\s*[^\\s,]+)*\\s*)$",
+          "value": "^(\\s*|.*[$#]\\{.*|\\s*\\[\\s*((\"[^\"\\s,]+\"|'[^'\\s,]+')\\s*(,\\s*(\"[^\"\\s,]+\"|'[^'\\s,]+')\\s*)*)?\\]\\s*|\\s*[^\\s,\\[$#][^\\s,]*(\\s*,\\s*[^\\s,]+)*\\s*)$",
           "message": "Enter activity ids separated by commas, a JSON array or an expression."
         }
       }
@@ -47,6 +47,12 @@
       "binding": {
         "type": "camunda:property",
         "name": "outputCollection"
+      },
+      "constraints": {
+        "pattern": {
+          "value": "^\\s*[^\\s,$#{}]*\\s*$",
+          "message": "Enter a variable name, without spaces or ${…}."
+        }
       }
     },
     {

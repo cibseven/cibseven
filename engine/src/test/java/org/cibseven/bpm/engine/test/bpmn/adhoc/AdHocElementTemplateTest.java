@@ -125,13 +125,33 @@ public class AdHocElementTemplateTest extends PluggableProcessEngineTest {
 
     List<String> accepted = Arrays.asList("", " ", "callCustomer", "callCustomer,checkLogs",
         " callCustomer , checkLogs ", "[\"callCustomer\",\"checkLogs\"]", "[]", "${firstSteps}", "#{firstSteps}",
-        "${firstStep},checkLogs");
+        "${firstStep},checkLogs", "['callCustomer', 'checkLogs']");
     for (String value : accepted) {
       assertThat(pattern.matcher(value).find()).as("'" + value + "'").isTrue();
     }
     List<String> refused = Arrays.asList("callCustomer,", ",checkLogs", "call customer",
-        "callCustomer,,checkLogs", "[1]", "[\"call customer\"]");
+        "callCustomer,,checkLogs", "[1]", "[\"call customer\"]", "['call customer']");
     for (String value : refused) {
+      assertThat(pattern.matcher(value).find()).as("'" + value + "'").isFalse();
+    }
+  }
+
+  /**
+   * The collection is the name of a variable: an expression or a spaced name would become a variable with exactly
+   * that name. The field refuses it while typing.
+   */
+  @Test
+  public void theCollectionFieldTakesOnlyAName() throws IOException {
+    JsonObject field = propertiesByBinding(template()).get(BpmnParse.AD_HOC_OUTPUT_COLLECTION_PROPERTY);
+    assertThat(field.has("constraints")).as("the collection field checks its input").isTrue();
+    Pattern pattern = Pattern.compile(
+        field.getAsJsonObject("constraints").getAsJsonObject("pattern").get("value").getAsString(),
+        Pattern.UNICODE_CHARACTER_CLASS);
+
+    for (String value : Arrays.asList("", " ", "findings", " findings ", "incident_findings")) {
+      assertThat(pattern.matcher(value).find()).as("'" + value + "'").isTrue();
+    }
+    for (String value : Arrays.asList("${findings}", "#{findings}", "my findings", "findings,notes")) {
       assertThat(pattern.matcher(value).find()).as("'" + value + "'").isFalse();
     }
   }
@@ -172,6 +192,8 @@ public class AdHocElementTemplateTest extends PluggableProcessEngineTest {
     // the value 'callCustomer' leaves in 'finding' is not what the expression gathers
     taskService.complete(task(pi, "callCustomer").getId(), Collections.singletonMap("finding", "cable fault"));
     runtimeService.activateAdHocSubProcessActivities(scopeExecutionId(pi), Collections.singletonList("orderSparePart"));
+    assertThat(taskKeys(pi)).as("orderSparePart is active, so only the completion condition can leave the scope")
+        .containsExactlyInAnyOrder("checkLogs", "orderSparePart");
 
     Map<String, Object> logs = new HashMap<>();
     logs.put("finding", "link down");
