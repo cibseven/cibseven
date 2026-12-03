@@ -213,7 +213,7 @@
           "label": "Answer JSON Schema",
           "type": "Text",
           "group": "agent",
-          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match throws the BPMN error invalidResponse, for an error boundary event. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object.",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match throws the BPMN error invalidResponse, for an error boundary event; without one, the path ends there. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object.",
           "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
           "binding": {
             "type": "camunda:inputParameter",

@@ -409,12 +409,14 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * prompt — and the final answer is parsed and checked against the schema here:
    * {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an expression can read,
    * {@link #PARAM_NAME_OUTPUT} keeps the text. A schema that is no JSON object, or no schema the
-   * validator can read, fails the activity before the model is asked.
+   * validator can read, fails the activity before the model is asked; so does one whose
+   * {@code $ref} leads back to itself.
    *
    * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
    * refuses most schemas that do not list every property as required. JSON Schema draft 2020-12
    * only: a {@code $schema} that names another dialect fails the activity. A {@code $ref} reaches
-   * the schema itself only, nothing is loaded from the network, the class path or a file.
+   * the schema itself only, nothing is loaded from the network, the class path or a file. The
+   * model gets the schema without {@code $schema}, which some providers refuse.
    *
    * <p>Providers take only part of JSON Schema as structured output: OpenAI asks for an object at
    * the root ({@code "type": "object"}); Anthropic, reached directly or through Bedrock, asks for
@@ -429,7 +431,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    *       as for every BPMN error nothing catches (unless
    *       {@code enableExceptionsAfterUnhandledBpmnError} is set);</li>
    *   <li>for the agent of an agentic ad hoc sub process the turn ends with the outcome
-   *       {@code invalidResponse}, the text in {@code output} and {@code outputJson} null.</li>
+   *       {@code invalidResponse}, the text in {@code output}, {@code outputJson} null and the
+   *       reason in {@code invalidResponseReason}. Only the answer that ends the agent's work is
+   *       JSON: while work it started still runs and it has not called {@code completeScope}, it
+   *       answers in text, unchecked, the outcome is {@code waiting} and {@code outputJson}
+   *       null.</li>
    * </ul>
    * The whole answer is in the chat log either way.
    *

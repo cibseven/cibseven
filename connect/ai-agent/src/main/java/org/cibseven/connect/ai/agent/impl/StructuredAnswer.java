@@ -20,10 +20,13 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -89,9 +92,13 @@ final class StructuredAnswer {
 
   /**
    * How long a message may be at most. It may go to a String variable (an error boundary event's
-   * {@code errorMessageVariable}), which holds 2000 characters on Oracle.
+   * {@code errorMessageVariable}), which holds 2000 characters on Oracle and 4000 bytes on DB2,
+   * 1333 characters of three bytes each in UTF-8.
    */
-  static final int MESSAGE_CHARS = 1500;
+  static final int MESSAGE_CHARS = 1300;
+
+  /** What a cut text ends with. */
+  private static final String CUT_MARK = "...";
 
   /**
    * Reads the schema and the answer. A key given twice is no JSON the schema can check: json-sKema
@@ -116,6 +123,7 @@ final class StructuredAnswer {
   private static final SchemaClient META_SCHEMAS_ONLY =
       new PrepopulatedSchemaClient(LOADS_NOTHING, Collections.<URI, String>emptyMap());
 
+  /** The schema as the model gets it: without {@code $schema}, which some providers refuse. */
   private final String schemaText;
   private final Schema schema;
 
@@ -157,18 +165,30 @@ final class StructuredAnswer {
       // json-sKema knows the dialect without the empty fragment only.
       ((ObjectNode) schemaNode).put("$schema", DIALECT);
     }
-    String text = schemaNode.toString();
     Schema schema;
     try {
       // References are resolved here, so a schema that cannot be used fails now, not at the
       // first answer.
-      schema = new SchemaLoader(new JsonParser(text).parse(),
+      schema = new SchemaLoader(new JsonParser(schemaNode.toString()).parse(),
           new SchemaLoaderConfig(META_SCHEMAS_ONLY)).load();
     } catch (RuntimeException e) {
       throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
           + "' cannot be used as a JSON Schema: " + e.getMessage(), e);
     }
-    return new StructuredAnswer(text, schema);
+    try {
+      // A $ref that leads back to itself without a step into the answer (a to b to a) is loaded,
+      // and checking any value with it never ends: json-sKema runs out of stack.
+      Validator.forSchema(schema).validate(new JsonParser("null").parse());
+    } catch (StackOverflowError e) {
+      throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
+          + "' cannot be used as a JSON Schema: a $ref leads back to itself.");
+    } catch (RuntimeException e) {
+      throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
+          + "' cannot be used as a JSON Schema: " + e.getMessage(), e);
+    }
+    ObjectNode forModel = ((ObjectNode) schemaNode).deepCopy();
+    forModel.remove("$schema");
+    return new StructuredAnswer(forModel.toString(), schema);
   }
 
   boolean isJson() {
@@ -216,12 +236,12 @@ final class StructuredAnswer {
    * {@code Long} or a {@code BigInteger}, as large as it is; one with a fraction or an exponent a
    * {@code Double}. A Markdown code fence around the whole answer is left out.
    *
-   * @throws InvalidAnswer when the answer is no JSON, JSON {@code null}, or does not match the
-   *     schema
+   * @throws InvalidAnswer when the answer is no JSON, JSON {@code null}, holds a number too large
+   *     for a {@code Double}, or does not match the schema
    */
   Object parse(String answer) throws InvalidAnswer {
     if (answer == null || answer.trim().isEmpty()) {
-      throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.", null);
+      throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.", null, null);
     }
     String json = answer.trim();
     Matcher fenced = FENCED.matcher(json);
@@ -232,54 +252,106 @@ final class StructuredAnswer {
     try {
       node = JSON.readTree(json);
     } catch (JsonProcessingException e) {
-      throw new InvalidAnswer("The agent's answer is not valid JSON (" + e.getOriginalMessage()
-          + ").", answer);
+      // Where only, for the log: Jackson's message quotes the answer.
+      JsonLocation at = e.getLocation();
+      String reason = "The agent's answer is not valid JSON"
+          + ((at == null) ? "" : " (line " + at.getLineNr() + ", column " + at.getColumnNr() + ")")
+          + ".";
+      throw new InvalidAnswer(reason,
+          "The agent's answer is not valid JSON (" + e.getOriginalMessage() + ").", answer);
     }
     if (node == null || node.isMissingNode()) {
-      throw new InvalidAnswer("The agent's answer holds no JSON.", answer);
+      throw new InvalidAnswer("The agent's answer holds no JSON.", null, answer);
     }
     if (node.isNull()) {
       // Null gives the process nothing to read, and cannot be told from no answer in JSON at all.
       throw new InvalidAnswer("The agent answered JSON null, where JSON matching the schema was"
-          + " asked for.", null);
+          + " asked for.", null, null);
+    }
+    String outOfRange = nonFiniteNumberAt(node, "#");
+    if (outOfRange != null) {
+      // Read as an infinite Double, which no JSON can hold when the process writes it back.
+      throw new InvalidAnswer("The agent's answer holds a number too large to be read, at "
+          + cut(outOfRange, ERROR_CHARS) + ".", null, answer);
     }
     ValidationFailure failure;
     try {
       failure = Validator.forSchema(schema).validate(new JsonParser(json).parse());
+    } catch (StackOverflowError e) {
+      // A $ref that leads back to itself once the check steps into the answer.
+      throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema:"
+          + " a $ref leads back to itself.", null, answer);
     } catch (RuntimeException e) {
       // JSON that Jackson read and json-sKema does not; not expected, but no incident either.
       throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema ("
-          + e.getMessage() + ").", answer);
+          + e.getClass().getSimpleName() + ").",
+          "The agent's answer cannot be checked against the JSON Schema (" + e.getMessage() + ").",
+          answer);
     }
     if (failure != null) {
-      List<String> errors = new ArrayList<String>();
-      collectErrors(failure, errors);
-      StringBuilder message = new StringBuilder(
-          "The agent's answer does not match the JSON Schema:");
-      for (int i = 0; i < errors.size(); i++) {
+      List<ValidationFailure> leaves = new ArrayList<ValidationFailure>();
+      collectLeaves(failure, leaves);
+      String head = "The agent's answer does not match the JSON Schema:";
+      StringBuilder reason = new StringBuilder(head);
+      StringBuilder details = new StringBuilder(head);
+      for (int i = 0; i < leaves.size(); i++) {
         if (i == ERRORS_SHOWN) {
-          message.append(" (and ").append(errors.size() - i).append(" more)");
+          String more = " (and " + (leaves.size() - i) + " more)";
+          reason.append(more);
+          details.append(more);
           break;
         }
-        message.append(i == 0 ? " " : "; ").append(cut(errors.get(i), ERROR_CHARS));
+        ValidationFailure leaf = leaves.get(i);
+        String where = String.valueOf(leaf.getInstance().getLocation().getPointer());
+        String separator = (i == 0) ? " " : "; ";
+        // The keyword only for the log; the message names the values, which may be process data.
+        reason.append(separator)
+            .append(cut(where + ": " + leaf.getKeyword().getValue(), ERROR_CHARS));
+        details.append(separator).append(cut(where + ": " + leaf.getMessage(), ERROR_CHARS));
       }
-      throw new InvalidAnswer(message.append('.').toString(), answer);
+      throw new InvalidAnswer(reason.append('.').toString(), details.append('.').toString(),
+          answer);
     }
     return JSON.convertValue(node, Object.class);
   }
 
-  /**
-   * What is wrong, each where in the answer: the failures that have no causes of their own, as
-   * {@code #/items/0/amount: -1 is lower than minimum 0}.
-   */
-  private static void collectErrors(ValidationFailure failure, List<String> errors) {
+  /** The failures that have no causes of their own: what is wrong, each where in the answer. */
+  private static void collectLeaves(ValidationFailure failure, List<ValidationFailure> leaves) {
     if (failure.getCauses().isEmpty()) {
-      errors.add(failure.getInstance().getLocation().getPointer() + ": " + failure.getMessage());
+      leaves.add(failure);
       return;
     }
     for (ValidationFailure cause : failure.getCauses()) {
-      collectErrors(cause, errors);
+      collectLeaves(cause, leaves);
     }
+  }
+
+  /**
+   * Where the answer holds a number Jackson reads as an infinite {@code Double} (such as
+   * {@code 1e999}), as a JSON pointer, or null. As deep as Jackson reads, 1000 levels.
+   */
+  private static String nonFiniteNumberAt(JsonNode node, String pointer) {
+    if (node.isFloatingPointNumber()) {
+      return Double.isFinite(node.doubleValue()) ? null : pointer;
+    }
+    if (node.isArray()) {
+      for (int i = 0; i < node.size(); i++) {
+        String at = nonFiniteNumberAt(node.get(i), pointer + "/" + i);
+        if (at != null) {
+          return at;
+        }
+      }
+    } else if (node.isObject()) {
+      for (Iterator<Map.Entry<String, JsonNode>> fields = node.fields(); fields.hasNext();) {
+        Map.Entry<String, JsonNode> field = fields.next();
+        String key = field.getKey().replace("~", "~0").replace("/", "~1");
+        String at = nonFiniteNumberAt(field.getValue(), pointer + "/" + key);
+        if (at != null) {
+          return at;
+        }
+      }
+    }
+    return null;
   }
 
   /** The start of an answer, for a message. */
@@ -287,29 +359,56 @@ final class StructuredAnswer {
     String flat = answer.trim();
     return (flat.length() <= ANSWER_EXCERPT_CHARS)
         ? flat
-        : flat.substring(0, ANSWER_EXCERPT_CHARS) + "... (" + flat.length() + " characters)";
+        : flat.substring(0, cutPoint(flat, ANSWER_EXCERPT_CHARS)) + CUT_MARK + " ("
+            + flat.length() + " characters)";
   }
 
-  private static String cut(String text, int chars) {
-    return (text.length() <= chars) ? text : text.substring(0, chars) + "...";
+  /** The text, or its start and {@value #CUT_MARK}, {@code chars} long at most. */
+  static String cut(String text, int chars) {
+    if (text.length() <= chars) {
+      return text;
+    }
+    return text.substring(0, cutPoint(text, Math.max(0, chars - CUT_MARK.length()))) + CUT_MARK;
+  }
+
+  /** Where to cut a text to {@code chars} at most, not between the two halves of a surrogate pair. */
+  private static int cutPoint(String text, int chars) {
+    return (chars > 0 && Character.isHighSurrogate(text.charAt(chars - 1))) ? chars - 1 : chars;
   }
 
   /**
-   * An answer that is no JSON, or none that matches the schema; the message says which, and shows
-   * the start of the answer. The reason alone, without it, is for the log.
+   * An answer that is no JSON, or none that matches the schema. The message says what is wrong,
+   * with the values the schema complains of, and shows the start of the answer, both of which may
+   * be process data. The reason says it without them, for the log.
    */
   static final class InvalidAnswer extends Exception {
 
     private static final long serialVersionUID = 1L;
 
+    private static final String ANSWER = " Answer: ";
+
     private final String reason;
 
-    InvalidAnswer(String reason, String answer) {
-      super(cut((answer == null) ? reason : reason + " Answer: " + excerpt(answer), MESSAGE_CHARS));
+    /**
+     * @param reason what is wrong, without values of the answer
+     * @param details what is wrong with the values, or null when the reason says it all
+     * @param answer the answer, for an excerpt, or null for none
+     */
+    InvalidAnswer(String reason, String details, String answer) {
+      super(message((details == null) ? reason : details, answer));
       this.reason = cut(reason, MESSAGE_CHARS);
     }
 
-    /** What is wrong, without the answer. */
+    private static String message(String details, String answer) {
+      if (answer == null) {
+        return cut(details, MESSAGE_CHARS);
+      }
+      // The excerpt is kept whole: the details are cut to the room it leaves.
+      String tail = ANSWER + excerpt(answer);
+      return cut(details, MESSAGE_CHARS - tail.length()) + tail;
+    }
+
+    /** What is wrong, without the answer and its values. */
     String reason() {
       return reason;
     }

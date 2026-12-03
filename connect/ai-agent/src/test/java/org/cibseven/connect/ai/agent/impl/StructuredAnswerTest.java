@@ -149,6 +149,40 @@ public class StructuredAnswerTest {
     assertThat(format.instruction()).contains("JSON").contains("\"$defs\"");
   }
 
+  /** The model gets the schema without $schema, which some providers refuse; it is checked with. */
+  @Test
+  public void theModelGetsTheSchemaWithoutItsDialect() throws Exception {
+    StructuredAnswer format = json("{\"$schema\": \"" + StructuredAnswer.DIALECT + "#\","
+        + " \"type\": \"object\", \"required\": [\"decision\"]}");
+
+    ChatRequest chat = format.applyTo(
+        ChatRequest.builder().messages(UserMessage.from("hi")).build());
+
+    assertThat(((JsonRawSchema) chat.responseFormat().jsonSchema().rootElement()).schema())
+        .doesNotContain("$schema").contains("\"required\"");
+    assertThat(format.instruction()).doesNotContain("$schema");
+    assertThat(catchInvalid(format, "{}").getMessage()).contains("required");
+  }
+
+  /** A $ref that leads back to itself is refused before the model is asked. */
+  @Test
+  public void aSchemaWhoseRefLeadsBackToItselfIsRefused() {
+    assertThatThrownBy(() -> json("{\"$ref\": \"#/$defs/a\", \"$defs\": {"
+        + "\"a\": {\"$ref\": \"#/$defs/b\"}, \"b\": {\"$ref\": \"#/$defs/a\"}}}"))
+        .isInstanceOf(AgentConnectorException.class)
+        .hasMessageContaining("leads back to itself");
+  }
+
+  /** One the check reaches only inside the answer makes the answer invalid, no incident. */
+  @Test
+  public void aRefCycleInsideTheAnswerMakesItInvalid() {
+    StructuredAnswer format = json("{\"type\": \"object\","
+        + " \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}, \"$defs\": {"
+        + "\"a\": {\"$ref\": \"#/$defs/b\"}, \"b\": {\"$ref\": \"#/$defs/a\"}}}");
+
+    assertThat(catchInvalid(format, "{\"x\": 1}").reason()).contains("leads back to itself");
+  }
+
   // ── parsing the answer ─────────────────────────────────────────────────────
 
   @Test
@@ -200,6 +234,50 @@ public class StructuredAnswerTest {
         .hasMessageContaining("JSON null");
   }
 
+  /** A number too large for a Double would be infinite, which no JSON holds. */
+  @Test
+  public void aNumberTooLargeForADoubleIsInvalid() {
+    StructuredAnswer.InvalidAnswer invalid =
+        catchInvalid(json(SCHEMA), "{\"decision\": \"approve\", \"items\": [{\"amount\": 1e999}]}");
+
+    assertThat(invalid.reason()).contains("too large").contains("#/items/0/amount");
+  }
+
+  /** The reason for the log names where and which keyword, not the values: they may be data. */
+  @Test
+  public void theReasonNamesNoValuesOfTheAnswer() {
+    StructuredAnswer.InvalidAnswer invalid = catchInvalid(json(SCHEMA), "{\"decision\": \"secret-x\"}");
+
+    assertThat(invalid.reason()).contains("#/decision: enum").doesNotContain("secret-x");
+    assertThat(invalid.getMessage()).contains("secret-x");
+
+    StructuredAnswer.InvalidAnswer noJson = catchInvalid(json(SCHEMA), "{\"decision\": secret-y}");
+    assertThat(noJson.reason()).contains("not valid JSON").contains("line 1")
+        .doesNotContain("secret-y");
+    assertThat(noJson.getMessage()).contains("secret-y");
+  }
+
+  /** A cut text never ends in half a surrogate pair, and fits. */
+  @Test
+  public void aCutTextKeepsSurrogatePairsWhole() {
+    String text = "ab\uD83D\uDE00cdef";
+
+    String cut = StructuredAnswer.cut(text, 6);
+
+    assertThat(cut).isEqualTo("ab...");
+    assertThat(StructuredAnswer.cut(text, 7)).isEqualTo("ab\uD83D\uDE00...");
+    assertThat(StructuredAnswer.excerpt("x" + repeat("\uD83D\uDE00", 150)))
+        .doesNotContain("\uD83D...");
+  }
+
+  private static String repeat(String text, int times) {
+    StringBuilder result = new StringBuilder();
+    for (int i = 0; i < times; i++) {
+      result.append(text);
+    }
+    return result.toString();
+  }
+
   /** The message fits a String variable on every database, the reason alone goes to the log. */
   @Test
   public void theMessageIsCutAndItsReasonHoldsNoAnswer() {
@@ -212,9 +290,8 @@ public class StructuredAnswerTest {
 
     StructuredAnswer.InvalidAnswer invalid = catchInvalid(format, "{\"a\": 1, \"b\": 2}");
 
-    assertThat(invalid.getMessage().length()).isLessThanOrEqualTo(
-        StructuredAnswer.MESSAGE_CHARS + 3);
-    assertThat(invalid.getMessage()).contains("Answer: ");
+    assertThat(invalid.getMessage().length()).isLessThanOrEqualTo(StructuredAnswer.MESSAGE_CHARS);
+    assertThat(invalid.getMessage()).contains("Answer: {\"a\": 1, \"b\": 2}");
     assertThat(invalid.reason()).doesNotContain("Answer: ").doesNotContain("{\"a\": 1");
   }
 

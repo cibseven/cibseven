@@ -128,6 +128,8 @@ public class StructuredAnswerEngineTest {
     assertThat(format.get("type").asText()).isEqualTo("json_schema");
     assertThat(format.get("json_schema").get("name").asText()).isEqualTo("response");
     assertThat(format.get("json_schema").get("schema")).isEqualTo(JSON.readTree(SCHEMA));
+    assertThat(format.get("json_schema").path("strict").asBoolean(false))
+        .as("not strict: OpenAI's strict mode refuses most schemas").isFalse();
     assertThat(systemMessage(requests.get(0))).contains("JSON").contains("\"decision\"");
   }
 
@@ -185,6 +187,23 @@ public class StructuredAnswerEngineTest {
     assertThat(requests).isEmpty();
   }
 
+  /**
+   * The schema may come from a variable, as Spin JSON: it reaches the model and checks the answer
+   * as the same schema written out.
+   */
+  @Test
+  public void aSchemaFromASpinJsonVariableIsUsed() throws IOException {
+    answer = "{\"decision\": \"maybe\"}";
+    start("java", () -> serviceTask("<camunda:inputParameter name='responseSchema'>"
+        + "${S(schemaText)}</camunda:inputParameter>"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured",
+        Collections.<String, Object>singletonMap("schemaText", SCHEMA));
+
+    assertWaitsIn(pi, "invalid");
+    assertThat(requests.get(0).get("response_format").get("json_schema").get("schema"))
+        .isEqualTo(JSON.readTree(SCHEMA));
+  }
 
   /**
    * A part of the answer an output parameter takes, such as its list of items, is stored
@@ -242,7 +261,7 @@ public class StructuredAnswerEngineTest {
   /** The scope's agent answers in JSON: its fields reach the gateway after the scope. */
   @Test
   public void theAgentOfAnAdHocSubProcessHandsTheParsedAnswerToTheGateway() throws IOException {
-    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)));
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + WHY));
 
     ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
     TurnSteps.runToTheEnd(engine, pi.getId());
@@ -254,13 +273,15 @@ public class StructuredAnswerEngineTest {
         .isEqualTo("ended");
     assertThat(requests.get(0).get("response_format").get("type").asText())
         .isEqualTo("json_schema");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("why");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
   }
 
   /** An answer that does not match ends the turn with the outcome invalidResponse, no incident. */
   @Test
   public void anInvalidAnswerOfTheAgentIsTheOutcomeInvalidResponse() throws IOException {
     answer = "{\"decision\": \"maybe\"}";
-    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)));
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + WHY));
 
     ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
     TurnSteps.runToTheEnd(engine, pi.getId());
@@ -271,6 +292,8 @@ public class StructuredAnswerEngineTest {
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
         .isEqualTo(answer);
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .contains("does not match the JSON Schema");
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
@@ -287,7 +310,6 @@ public class StructuredAnswerEngineTest {
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
         .isEqualTo("ended");
   }
-
 
   /**
    * The answer and a part of it reach their variables Java-serialized, so they read back under
@@ -322,14 +344,13 @@ public class StructuredAnswerEngineTest {
   }
 
   /**
-   * A later turn without a valid answer clears agentOutputJson, so no gateway reads the fields of
-   * an earlier answer.
+   * Without output parameters, agentOutputJson is there and null after a turn that ends in text
+   * while work runs, and holds the answer of the turn that ends the work.
    */
   @Test
-  public void aLaterTurnWithoutAValidAnswerClearsAgentOutputJson() throws IOException {
+  public void agentOutputJsonIsNullWhileWorkRunsAndHoldsTheFinalAnswer() throws IOException {
     replies.add("tool:worker");
-    replies.add("{\"decision\": \"approve\"}");
-    answer = "{\"decision\": \"maybe\"}";
+    replies.add("The worker looks at it.");
     start("json", () -> adHocSubProcessWithoutOutputs(jsonInputs(SCHEMA)));
 
     ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
@@ -337,33 +358,68 @@ public class StructuredAnswerEngineTest {
 
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
         .isEqualTo("waiting");
-    assertThat(((Map<?, ?>) engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson"))
-        .get("decision")).isEqualTo("approve");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("agentOutputJson");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson")).isNull();
 
     engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
         .processInstanceId(pi.getId()).taskDefinitionKey("worker").singleResult().getId());
     TurnSteps.runToTheEnd(engine, pi.getId());
 
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
-        .isEqualTo("invalidResponse");
-    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson")).isNull();
-    assertWaitsIn(pi, "rejected");
+        .isEqualTo("ended");
+    assertWaitsIn(pi, "approved");
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
-  /** While work runs, an invalid answer is invalidResponse, not waiting. */
+  /**
+   * Only the answer that ends the agent's work is JSON (variant A): while work it started runs,
+   * the model is not asked for JSON, its text answer is not checked, and the turn is waiting.
+   */
   @Test
-  public void anInvalidAnswerWhileWorkRunsIsInvalidResponse() throws IOException {
+  public void anAnswerWhileWorkRunsIsTextAndTheTurnWaits() throws IOException {
     replies.add("tool:worker");
-    answer = "{\"decision\": \"maybe\"}";
-    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)));
+    replies.add("The worker looks at it.");
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + WHY));
 
     ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
     TurnSteps.runToTheEnd(engine, pi.getId());
 
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
-        .isEqualTo("invalidResponse");
+        .isEqualTo("waiting");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
+        .isEqualTo("The worker looks at it.");
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
+    assertThat(requests).hasSize(2);
+    assertThat(requests.get(0).has("response_format"))
+        .as("nothing ran yet: the answer could end the work").isTrue();
+    assertThat(requests.get(1).has("response_format")).as("the worker runs").isFalse();
+    assertThat(systemMessage(requests.get(1))).doesNotContain("Give your final answer as JSON");
+  }
+
+  /**
+   * agentOutputJson is the variable of the agent with a schema: a later agentic scope of the
+   * instance without one leaves it alone.
+   */
+  @Test
+  public void aLaterScopeWithoutASchemaLeavesAgentOutputJsonAlone() throws IOException {
+    replies.add("{\"decision\": \"approve\"}");
+    answer = "Done.";
+    start("json", () -> process("<adHocSubProcess id='agent' name='Agent'>"
+        + connector(jsonInputs(SCHEMA), false)
+        + "<userTask id='worker' name='Worker' /></adHocSubProcess>"
+        + "<sequenceFlow id='f0' sourceRef='agent' targetRef='second' />"
+        + "<adHocSubProcess id='second' name='Second'>" + connector("", false)
+        + "<userTask id='worker2' name='Worker' /></adHocSubProcess>",
+        "${agentOutputJson.decision == 'approve'}").replace("sourceRef='agent' targetRef='decided'",
+        "sourceRef='second' targetRef='decided'"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "approved");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
+        .isEqualTo("Done.");
   }
 
   /** After completeScope as well: the scope completes, and the outcome says the answer is bad. */
@@ -418,6 +474,10 @@ public class StructuredAnswerEngineTest {
   }
 
   // ── helpers ────────────────────────────────────────────────────────────────
+
+  /** Maps why the answer is invalid, null when it is not. */
+  private static final String WHY =
+      "<camunda:outputParameter name='why'>${invalidResponseReason}</camunda:outputParameter>";
 
   /** The scope allows the model one call per turn. */
   private static String withModelCallLimit(String model) {

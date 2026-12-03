@@ -66,8 +66,8 @@ public final class AgenticTurnRunner {
   /**
    * Where the answer parsed as JSON goes when the agent's connector has no output parameters
    * (CIB7-2170): written after every turn of an agent with a {@code responseSchema}, null when the
-   * turn ends without a valid answer (an invalid one, a limit), so a gateway finds it from the
-   * first turn on and never reads the fields of an earlier turn's answer.
+   * turn ends without a valid answer (one while work runs, an invalid one, a limit), so a gateway
+   * finds it from the first turn on and never reads the fields of an earlier turn's answer.
    */
   public static final String DEFAULT_JSON_RESULT_VARIABLE = "agentOutputJson";
 
@@ -264,12 +264,11 @@ public final class AgenticTurnRunner {
     scopeExecution.setVariable(DEFAULT_RESULT_VARIABLE, storable(response.get("output")));
     scopeExecution.setVariable(AgenticOutcome.DEFAULT_VARIABLE, outcome);
     Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
-    if (json != null || response.get(INVALID_RESPONSE) != null
-        || scopeExecution.hasVariable(DEFAULT_JSON_RESULT_VARIABLE)
-        || asksForJson(io)) {
+    if (json != null || asksForJson(io)) {
       // Written after every turn of an agent that asks for JSON, null when the turn has none (an
-      // invalid answer, a limit), so a gateway finds the variable from the first turn on and never
-      // reads the fields of an earlier turn's answer.
+      // answer while work runs, an invalid one, a limit), so a gateway finds the variable from the
+      // first turn on and never reads the fields of an earlier turn's answer. Only by such an
+      // agent: another agentic scope of the instance leaves it alone.
       scopeExecution.setVariable(DEFAULT_JSON_RESULT_VARIABLE,
           AdHocAgentState.isMapOrListOf(json, json) ? AdHocAgentState.javaSerialized(json)
               : storable(json));
@@ -553,6 +552,15 @@ public final class AgenticTurnRunner {
     } catch (Exception e) {
       throw new ProcessEngineException(message, e);
     }
+  }
+
+  /**
+   * Whether an answer now ends the agent's work: nothing it started still runs, or it called
+   * {@code completeScope}. Only such an answer is the structured one a {@code responseSchema} asks
+   * for (CIB7-2170); one while work runs is text, and the turn's outcome is waiting.
+   */
+  public static boolean answerEndsTheWork(ExecutionEntity scopeExecution) {
+    return AdHocAgentState.isCompletionRequested(scopeExecution) || !hasChildren(scopeExecution);
   }
 
   protected static boolean hasChildren(ExecutionEntity scopeExecution) {

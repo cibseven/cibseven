@@ -80,6 +80,47 @@ public class ElementTemplateBindingTest {
         AgentConnector.PARAM_NAME_DOCUMENT_DETAIL_LEVEL);
   }
 
+  /**
+   * The answer's JSON Schema and the parsed answer (CIB7-2170), in both templates: a typo would
+   * leave every modeled agent answering in text, or its output variable null.
+   */
+  @Test
+  public void shouldBindTheAnswerSchemaAndTheParsedAnswerInBothTemplates() throws IOException {
+    for (String file : new String[] {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"}) {
+      JsonNode schema = byLabel(file, "Answer JSON Schema");
+      assertThat(schema.path("binding").path("type").asText()).as(file)
+          .isEqualTo("camunda:inputParameter");
+      assertThat(schema.path("binding").path("name").asText()).as(file)
+          .isEqualTo(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
+      JsonNode output = byLabel(file, "Output variable for the answer as JSON");
+      assertThat(output.path("binding").path("type").asText()).as(file)
+          .isEqualTo("camunda:outputParameter");
+      assertThat(output.path("binding").path("source").asText()).as(file)
+          .isEqualTo("${" + AgentConnector.PARAM_NAME_OUTPUT_JSON + "}");
+    }
+  }
+
+  private static JsonNode byLabel(String file, String label) throws IOException {
+    try (InputStream in = ElementTemplateBindingTest.class
+        .getResourceAsStream("/element-templates/" + file)) {
+      assertThat(in).as(file + " on the classpath").isNotNull();
+      JsonNode template = new ObjectMapper().readTree(in);
+      List<JsonNode> found = new ArrayList<>();
+      template.path("properties").forEach(p -> {
+        if (label.equals(p.path("label").asText())) {
+          found.add(p);
+        }
+      });
+      template.path("scopes").forEach(scope -> scope.path("properties").forEach(p -> {
+        if (label.equals(p.path("label").asText())) {
+          found.add(p);
+        }
+      }));
+      assertThat(found).as(file + ": " + label).hasSize(1);
+      return found.get(0);
+    }
+  }
+
   /** Every dropdown choice must be a level the connector accepts. */
   @Test
   public void shouldOfferOnlyDetailLevelsTheConnectorAccepts() throws IOException {

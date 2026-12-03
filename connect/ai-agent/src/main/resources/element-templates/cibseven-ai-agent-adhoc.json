@@ -317,7 +317,7 @@
           "label": "Answer JSON Schema",
           "type": "Text",
           "group": "agent",
-          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match ends the turn with the outcome invalidResponse. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object.",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match ends the turn with the outcome invalidResponse. Only the answer that ends the agent's work is JSON: while work it started still runs, it answers in text, and outputJson is null. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object.",
           "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
           "binding": {
             "type": "camunda:inputParameter",
@@ -508,7 +508,7 @@
         },
         {
           "label": "Output variable for the turn's outcome",
-          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, or invalidResponse (with an answer JSON Schema, an answer that is no JSON or does not match the schema). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
+          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, or invalidResponse (with an answer JSON Schema, a final answer that is no JSON or does not match the schema). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
           "type": "String",
           "value": "agentOutput_outcome",
           "binding": {

@@ -53,6 +53,7 @@ import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
 import org.cibseven.connect.ai.agent.agentic.AgenticScopes;
 import org.cibseven.connect.ai.agent.agentic.AgenticToolCatalogParser;
+import org.cibseven.connect.ai.agent.agentic.AgenticTurnRunner;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
 import org.cibseven.bpm.engine.impl.context.Context;
@@ -237,7 +238,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   public AgentResponse execute(AgentRequest request) {
     checkEndpoints(request);
     // Before anything is built or connected: a format or schema that cannot be used fails here.
-    final StructuredAnswer answerFormat = StructuredAnswer.of(request);
+    final StructuredAnswer requestedFormat = StructuredAnswer.of(request);
 
     List<Object> tools = resolveToolInstances(request);
     String baseUrl = resolveBaseUrl(request);
@@ -288,6 +289,12 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       // Decided once per run: an agentic turn gets the scope's activities as tools,
       // the state block in its message and the scope's own loop bound.
       ExecutionEntity agenticScope = agenticTurnScope();
+      // In an agentic scope only the answer that ends the agent's work is the structured one: while
+      // work it started still runs, it answers in text, and the turn's outcome is waiting
+      // (CIB7-2170).
+      final StructuredAnswer answerFormat =
+          (agenticScope != null && !AgenticTurnRunner.answerEndsTheWork(agenticScope))
+              ? StructuredAnswer.TEXT : requestedFormat;
 
       // In an agentic scope the task message carries the turn's state up front:
       // what finished since the last turn, what still runs, where the turn counter
@@ -608,7 +615,8 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       return new AgentResponseImpl(output, memoryId, aiMeta, false,
           answerFormat.parse(output), null);
     } catch (StructuredAnswer.InvalidAnswer e) {
-      // The reason only: the answer may hold process data, which the log does not get by default.
+      // The reason only, without values of the answer: it may hold process data, which the log
+      // does not get by default.
       LOG.warn("{} The {}.", e.reason(), agenticTurn
           ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
           : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'");

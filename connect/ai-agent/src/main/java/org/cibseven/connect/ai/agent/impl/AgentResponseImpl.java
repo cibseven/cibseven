@@ -123,9 +123,9 @@ public class AgentResponseImpl extends AbstractConnectorResponse
 
     // Always present, null with the text format, so ${outputJson} resolves either way (CIB7-2170).
     responseParameters.put(AgentConnector.PARAM_NAME_OUTPUT_JSON, outputJson);
-    if (invalidResponse != null) {
-      responseParameters.put(AgenticTurnRunner.INVALID_RESPONSE, invalidResponse);
-    }
+    // Always present too, null when the answer is valid or text, so an output parameter
+    // ${invalidResponseReason} resolves in every turn.
+    responseParameters.put(AgenticTurnRunner.INVALID_RESPONSE, invalidResponse);
 
     // Only in a step of an agentic turn, for the turn runner: there is no answer yet.
     if (stepCalledTools) {
