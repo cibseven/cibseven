@@ -65,8 +65,9 @@ public final class AgenticTurnRunner {
 
   /**
    * Where the answer parsed as JSON goes when the agent's connector has no output parameters
-   * (CIB7-2170): written when the agent answers in the JSON format, and cleared by a turn that
-   * ends without such an answer once it was written.
+   * (CIB7-2170): written after every turn of an agent with a {@code responseSchema}, null when the
+   * turn ends without a valid answer (an invalid one, a limit), so a gateway finds it from the
+   * first turn on and never reads the fields of an earlier turn's answer.
    */
   public static final String DEFAULT_JSON_RESULT_VARIABLE = "agentOutputJson";
 
@@ -254,7 +255,7 @@ public final class AgenticTurnRunner {
       for (OutputParameter parameter : io.getOutputParameters()) {
         Object value = parameter.getValueProvider().getValue(outputs);
         scopeExecution.setVariable(parameter.getName(),
-            (value != null && (value == aiMeta || (value == json && isMapOrList(value))))
+            (value != null && (value == aiMeta || AdHocAgentState.isMapOrListOf(json, value)))
                 ? AdHocAgentState.javaSerialized(value)
                 : storable(value));
       }
@@ -264,16 +265,25 @@ public final class AgenticTurnRunner {
     scopeExecution.setVariable(AgenticOutcome.DEFAULT_VARIABLE, outcome);
     Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
     if (json != null || response.get(INVALID_RESPONSE) != null
-        || scopeExecution.hasVariable(DEFAULT_JSON_RESULT_VARIABLE)) {
-      // Written for an answer in the JSON format; cleared by a later answer without one, so a
-      // gateway never reads the fields of an earlier turn's answer.
+        || scopeExecution.hasVariable(DEFAULT_JSON_RESULT_VARIABLE)
+        || asksForJson(io)) {
+      // Written after every turn of an agent that asks for JSON, null when the turn has none (an
+      // invalid answer, a limit), so a gateway finds the variable from the first turn on and never
+      // reads the fields of an earlier turn's answer.
       scopeExecution.setVariable(DEFAULT_JSON_RESULT_VARIABLE,
-          isMapOrList(json) ? AdHocAgentState.javaSerialized(json) : storable(json));
+          AdHocAgentState.isMapOrListOf(json, json) ? AdHocAgentState.javaSerialized(json)
+              : storable(json));
     }
   }
 
-  private static boolean isMapOrList(Object value) {
-    return value instanceof Map || value instanceof java.util.List;
+  /** Whether the agent's connector has a {@code responseSchema} input parameter (CIB7-2170). */
+  private static boolean asksForJson(IoMapping io) {
+    for (InputParameter parameter : io.getInputParameters()) {
+      if (AgentConnector.PARAM_NAME_RESPONSE_SCHEMA.equals(parameter.getName())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

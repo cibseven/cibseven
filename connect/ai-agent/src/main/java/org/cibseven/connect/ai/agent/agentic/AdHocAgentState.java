@@ -218,6 +218,30 @@ public final class AdHocAgentState {
     }
 
     /**
+     * Whether {@code value} is a map or list of the answer parsed as JSON, {@code json}: the whole
+     * of it or a part, such as {@code ${outputJson.items}} hands over (CIB7-2170). The same object,
+     * not an equal one: a map an output parameter builds of its own is not the answer's.
+     */
+    public static boolean isMapOrListOf(Object json, Object value) {
+        if (!(value instanceof Map) && !(value instanceof java.util.List)) {
+            return false;
+        }
+        if (json == value) {
+            return true;
+        }
+        Iterable<?> children = (json instanceof Map) ? ((Map<?, ?>) json).values()
+                : (json instanceof java.util.List) ? (java.util.List<?>) json : null;
+        if (children != null) {
+            for (Object child : children) {
+                if (isMapOrListOf(child, value)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * The state maps one command changed, written when it closes. Kept per command context,
      * so a command run inside another, on a context of its own, writes its own.
      */

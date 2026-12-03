@@ -183,9 +183,9 @@ public class AgentResponseImpl extends AbstractConnectorResponse
   }
 
   /**
-   * Stores each of the task's output variables that holds {@code marker} itself, and holds it as
-   * JSON, Java-serialized instead. Only a map or list: anything else the engine stores as a
-   * primitive value.
+   * Stores each of the task's output variables that holds {@code marker} itself, or a map or list
+   * within it, and holds it as JSON, Java-serialized instead. Only a map or list: anything else the
+   * engine stores as a primitive value.
    */
   private static void javaSerializeOutputsHolding(Object marker) {
     if (!(marker instanceof Map) && !(marker instanceof List)) {
@@ -207,20 +207,23 @@ public class AgentResponseImpl extends AbstractConnectorResponse
       return;
     }
     for (String name : outputs) {
-      if (storedAsJson(execution.getVariableTyped(name, false), marker)
-          && javaSerializable(marker)) {
-        execution.setVariable(name, AdHocAgentState.javaSerialized(marker));
+      TypedValue stored = execution.getVariableTyped(name, false);
+      if (storedAsJson(stored, marker)) {
+        Object value = ((ObjectValue) stored).getValue();
+        if (javaSerializable(value)) {
+          execution.setVariable(name, AdHocAgentState.javaSerialized(value));
+        }
       }
     }
   }
 
-  /** Whether the engine stored this value, the marker itself, as JSON. */
+  /** Whether the engine stored this value, the marker itself or a map or list within it, as JSON. */
   private static boolean storedAsJson(TypedValue stored, Object marker) {
     if (!(stored instanceof ObjectValue)) {
       return false;
     }
     ObjectValue value = (ObjectValue) stored;
-    return value.isDeserialized() && value.getValue() == marker
+    return value.isDeserialized() && AdHocAgentState.isMapOrListOf(marker, value.getValue())
         && Variables.SerializationDataFormats.JSON.getName()
             .equals(value.getSerializationDataFormat());
   }

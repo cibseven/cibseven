@@ -608,9 +608,11 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       return new AgentResponseImpl(output, memoryId, aiMeta, false,
           answerFormat.parse(output), null);
     } catch (StructuredAnswer.InvalidAnswer e) {
-      LOG.warn("{} The {}.", e.getMessage(), agenticTurn
+      // The reason only: the answer may hold process data, which the log does not get by default.
+      LOG.warn("{} The {}.", e.reason(), agenticTurn
           ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
           : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'");
+      LOG.debug("The invalid answer: {}", e.getMessage());
       if (agenticTurn) {
         return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
       }

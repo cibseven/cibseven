@@ -28,6 +28,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.erosb.jsonsKema.JsonParser;
 import com.github.erosb.jsonsKema.PrepopulatedSchemaClient;
 import com.github.erosb.jsonsKema.Schema;
@@ -69,9 +70,13 @@ final class StructuredAnswer {
   /** The answer is text, as without the parameter. */
   static final StructuredAnswer TEXT = new StructuredAnswer(null, null);
 
-  /** A Markdown code fence around the whole answer, which some models add despite being told. */
-  private static final Pattern FENCED =
-      Pattern.compile("^```[a-zA-Z]*\\s*\\n(.*)\\n\\s*```$", Pattern.DOTALL);
+  /**
+   * A Markdown code fence around the whole answer, which some models add despite being told: with
+   * or without a language tag, on lines of its own or on the line of the JSON.
+   */
+  private static final Pattern FENCED = Pattern.compile(
+      "^```[ \\t]*[a-zA-Z][\\w-]*(?:[ \\t]*\\n|[ \\t]+)(.*?)\\s*```$|^```\\s*(.*?)\\s*```$",
+      Pattern.DOTALL);
 
   /** How much of a bad answer goes into a message: enough to recognise it, not the whole text. */
   static final int ANSWER_EXCERPT_CHARS = 200;
@@ -79,8 +84,22 @@ final class StructuredAnswer {
   /** How many of the schema's complaints a message names. */
   private static final int ERRORS_SHOWN = 5;
 
+  /** How long one complaint may be in a message; a long enum or path is cut. */
+  private static final int ERROR_CHARS = 200;
+
+  /**
+   * How long a message may be at most. It may go to a String variable (an error boundary event's
+   * {@code errorMessageVariable}), which holds 2000 characters on Oracle.
+   */
+  static final int MESSAGE_CHARS = 1500;
+
+  /**
+   * Reads the schema and the answer. A key given twice is no JSON the schema can check: json-sKema
+   * refuses it, and so does this, rather than keep one of the two values.
+   */
   private static final ObjectMapper JSON = new ObjectMapper()
-      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
   /** The dialect json-sKema checks; a schema may name it in {@code $schema}, or no dialect. */
   static final String DIALECT = "https://json-schema.org/draft/2020-12/schema";
@@ -129,10 +148,14 @@ final class StructuredAnswer {
           + "' must be a JSON object, a JSON Schema.");
     }
     JsonNode dialect = schemaNode.get("$schema");
-    if (dialect != null && !DIALECT.equals(dialect.asText().replaceAll("#$", ""))) {
-      throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
-          + "' names the dialect " + dialect + ": only JSON Schema draft 2020-12 is supported."
-          + " Leave '$schema' out, or name " + DIALECT + ".");
+    if (dialect != null) {
+      if (!DIALECT.equals(dialect.asText().replaceAll("#$", ""))) {
+        throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
+            + "' names the dialect " + dialect + ": only JSON Schema draft 2020-12 is supported."
+            + " Leave '$schema' out, or name " + DIALECT + ".");
+      }
+      // json-sKema knows the dialect without the empty fragment only.
+      ((ObjectNode) schemaNode).put("$schema", DIALECT);
     }
     String text = schemaNode.toString();
     Schema schema;
@@ -189,26 +212,36 @@ final class StructuredAnswer {
 
   /**
    * The answer as a value the process can read: {@code Map}, {@code List}, {@code String},
-   * number, {@code Boolean} or {@code null}, nested as in the JSON. A Markdown code fence around
-   * the whole answer is left out.
+   * {@code Boolean}, or a number, nested as in the JSON. A whole number is an {@code Integer}, a
+   * {@code Long} or a {@code BigInteger}, as large as it is; one with a fraction or an exponent a
+   * {@code Double}. A Markdown code fence around the whole answer is left out.
    *
-   * @throws InvalidAnswer when the answer is no JSON, or does not match the schema
+   * @throws InvalidAnswer when the answer is no JSON, JSON {@code null}, or does not match the
+   *     schema
    */
   Object parse(String answer) throws InvalidAnswer {
     if (answer == null || answer.trim().isEmpty()) {
-      throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.");
+      throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.", null);
     }
     String json = answer.trim();
     Matcher fenced = FENCED.matcher(json);
     if (fenced.matches()) {
-      json = fenced.group(1).trim();
+      json = ((fenced.group(1) != null) ? fenced.group(1) : fenced.group(2)).trim();
     }
     JsonNode node;
     try {
       node = JSON.readTree(json);
     } catch (JsonProcessingException e) {
       throw new InvalidAnswer("The agent's answer is not valid JSON (" + e.getOriginalMessage()
-          + "): " + excerpt(answer));
+          + ").", answer);
+    }
+    if (node == null || node.isMissingNode()) {
+      throw new InvalidAnswer("The agent's answer holds no JSON.", answer);
+    }
+    if (node.isNull()) {
+      // Null gives the process nothing to read, and cannot be told from no answer in JSON at all.
+      throw new InvalidAnswer("The agent answered JSON null, where JSON matching the schema was"
+          + " asked for.", null);
     }
     ValidationFailure failure;
     try {
@@ -216,7 +249,7 @@ final class StructuredAnswer {
     } catch (RuntimeException e) {
       // JSON that Jackson read and json-sKema does not; not expected, but no incident either.
       throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema ("
-          + e.getMessage() + "): " + excerpt(answer));
+          + e.getMessage() + ").", answer);
     }
     if (failure != null) {
       List<String> errors = new ArrayList<String>();
@@ -228,9 +261,9 @@ final class StructuredAnswer {
           message.append(" (and ").append(errors.size() - i).append(" more)");
           break;
         }
-        message.append(i == 0 ? " " : "; ").append(errors.get(i));
+        message.append(i == 0 ? " " : "; ").append(cut(errors.get(i), ERROR_CHARS));
       }
-      throw new InvalidAnswer(message.append(". Answer: ").append(excerpt(answer)).toString());
+      throw new InvalidAnswer(message.append('.').toString(), answer);
     }
     return JSON.convertValue(node, Object.class);
   }
@@ -257,13 +290,28 @@ final class StructuredAnswer {
         : flat.substring(0, ANSWER_EXCERPT_CHARS) + "... (" + flat.length() + " characters)";
   }
 
-  /** An answer that is no JSON, or none that matches the schema; the message says which. */
+  private static String cut(String text, int chars) {
+    return (text.length() <= chars) ? text : text.substring(0, chars) + "...";
+  }
+
+  /**
+   * An answer that is no JSON, or none that matches the schema; the message says which, and shows
+   * the start of the answer. The reason alone, without it, is for the log.
+   */
   static final class InvalidAnswer extends Exception {
 
     private static final long serialVersionUID = 1L;
 
-    InvalidAnswer(String message) {
-      super(message);
+    private final String reason;
+
+    InvalidAnswer(String reason, String answer) {
+      super(cut((answer == null) ? reason : reason + " Answer: " + excerpt(answer), MESSAGE_CHARS));
+      this.reason = cut(reason, MESSAGE_CHARS);
+    }
+
+    /** What is wrong, without the answer. */
+    String reason() {
+      return reason;
     }
   }
 }

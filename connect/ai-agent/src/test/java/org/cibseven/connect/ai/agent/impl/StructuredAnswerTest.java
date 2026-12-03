@@ -111,9 +111,13 @@ public class StructuredAnswerTest {
   /** Draft 2020-12 is the dialect; a schema may name it, and one that names another is refused. */
   @Test
   public void onlyDraft202012IsTaken() throws Exception {
-    StructuredAnswer named = json("{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\","
-        + " \"type\": \"object\", \"required\": [\"decision\"]}");
-    assertThatThrownBy(() -> named.parse("{}")).isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+    for (String dialect : Arrays.asList("https://json-schema.org/draft/2020-12/schema",
+        "https://json-schema.org/draft/2020-12/schema#")) {
+      StructuredAnswer named = json("{\"$schema\": \"" + dialect + "\","
+          + " \"type\": \"object\", \"required\": [\"decision\"]}");
+      assertThatThrownBy(() -> named.parse("{}")).as(dialect)
+          .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+    }
 
     assertThatThrownBy(() -> json("{\"$schema\": \"http://json-schema.org/draft-07/schema#\"}"))
         .isInstanceOf(AgentConnectorException.class)
@@ -164,6 +168,64 @@ public class StructuredAnswerTest {
     Object value = json(SCHEMA).parse("```json\n{\"decision\": \"reject\"}\n```");
 
     assertThat(((Map<?, ?>) value).get("decision")).isEqualTo("reject");
+  }
+
+  @Test
+  public void fencesOfEveryShapeAreLeftOut() throws Exception {
+    for (String answer : Arrays.asList(
+        "```json\n{\"decision\": \"reject\"}\n```",
+        "```json\n{\"decision\": \"reject\"}```",
+        "```json {\"decision\": \"reject\"}```",
+        "``` json\n{\"decision\": \"reject\"}\n```",
+        "```\n{\"decision\": \"reject\"}\n```",
+        "```{\"decision\": \"reject\"}```")) {
+      assertThat(((Map<?, ?>) json(SCHEMA).parse(answer)).get("decision"))
+          .as(answer).isEqualTo("reject");
+    }
+  }
+
+  /** A key given twice is no answer the schema can check, whichever value would count. */
+  @Test
+  public void aKeyGivenTwiceIsNoValidJson() {
+    assertThatThrownBy(() -> json(SCHEMA).parse("{\"decision\": \"approve\", \"decision\": 1}"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class)
+        .hasMessageContaining("not valid JSON");
+  }
+
+  /** JSON null gives the process nothing to read, even where the schema would allow it. */
+  @Test
+  public void anAnswerOfNullIsInvalid() {
+    assertThatThrownBy(() -> json("{}").parse("null"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class)
+        .hasMessageContaining("JSON null");
+  }
+
+  /** The message fits a String variable on every database, the reason alone goes to the log. */
+  @Test
+  public void theMessageIsCutAndItsReasonHoldsNoAnswer() {
+    StringBuilder values = new StringBuilder();
+    for (int i = 0; i < 400; i++) {
+      values.append(i == 0 ? "" : ", ").append("\"value-").append(i).append('"');
+    }
+    StructuredAnswer format = json("{\"type\": \"object\", \"properties\": {"
+        + "\"a\": {\"enum\": [" + values + "]}, \"b\": {\"enum\": [" + values + "]}}}");
+
+    StructuredAnswer.InvalidAnswer invalid = catchInvalid(format, "{\"a\": 1, \"b\": 2}");
+
+    assertThat(invalid.getMessage().length()).isLessThanOrEqualTo(
+        StructuredAnswer.MESSAGE_CHARS + 3);
+    assertThat(invalid.getMessage()).contains("Answer: ");
+    assertThat(invalid.reason()).doesNotContain("Answer: ").doesNotContain("{\"a\": 1");
+  }
+
+  private static StructuredAnswer.InvalidAnswer catchInvalid(StructuredAnswer format,
+      String answer) {
+    try {
+      format.parse(answer);
+    } catch (StructuredAnswer.InvalidAnswer e) {
+      return e;
+    }
+    throw new AssertionError("no InvalidAnswer for " + answer);
   }
 
   @Test

@@ -213,8 +213,9 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   String getReasoningSummary();
 
   /**
-   * The JSON Schema of the answer as text, or {@code null}. A map or list given instead (e.g. a
-   * {@code camunda:map}) is written as JSON.
+   * The JSON Schema of the answer as text, or {@code null}. A map or list given instead, e.g. one a
+   * script builds, is written as JSON. A {@code camunda:map} holds Strings only, so it cannot carry
+   * {@code "additionalProperties": false} or {@code "minimum": 0}: give the schema as JSON text.
    */
   String getResponseSchema();
 

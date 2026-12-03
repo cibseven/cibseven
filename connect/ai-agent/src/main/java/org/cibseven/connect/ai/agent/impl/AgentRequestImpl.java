@@ -16,6 +16,12 @@
  */
 package org.cibseven.connect.ai.agent.impl;
 
+import java.util.Collection;
+import java.util.Map;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.AgentRequest;
@@ -31,6 +37,9 @@ import org.cibseven.connect.spi.Connector;
  * registered {@link org.cibseven.connect.spi.ConnectorRequestInterceptor}.
  */
 public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> implements AgentRequest {
+
+  /** Writes a {@code responseSchema} given as a map or list as JSON. */
+  private static final ObjectMapper SCHEMA_WRITER = new ObjectMapper();
 
   public AgentRequestImpl(Connector<AgentRequest> connector) {
     super(connector);
@@ -152,7 +161,6 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA, responseSchema);
     return this;
   }
-
 
   // ── Chat memory setters ────────────────────────────────────────────────────
 
@@ -375,19 +383,16 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   @Override
   public String getResponseSchema() {
     Object schema = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
-    if (schema instanceof java.util.Map || schema instanceof java.util.Collection) {
+    if (schema instanceof Map || schema instanceof Collection) {
       try {
         return SCHEMA_WRITER.writeValueAsString(schema);
-      } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      } catch (JsonProcessingException e) {
         throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
             + "' cannot be written as JSON: " + e.getOriginalMessage(), e);
       }
     }
     return (schema == null) ? null : schema.toString();
   }
-
-  private static final com.fasterxml.jackson.databind.ObjectMapper SCHEMA_WRITER =
-      new com.fasterxml.jackson.databind.ObjectMapper();
 
   // ── Chat memory getters ────────────────────────────────────────────────────
 

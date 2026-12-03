@@ -593,9 +593,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * nested as in the JSON, so an expression reads its fields, e.g.
    * {@code ${agentResult.decision == 'approve'}}. {@code null} without a schema.
    *
-   * <p>A variable an output parameter maps it to holds it Java-serialized, as the AI-output
-   * marker: stored as JSON, Spin would name the map's type after its first value, and the variable
-   * could not be read back. It has no size limit.
+   * <p>A variable an output parameter maps it to, or a map or list within it (e.g.
+   * {@code ${outputJson.items}}), holds it Java-serialized, as the AI-output marker: stored as JSON,
+   * Spin would name the map's type after its first value, and the variable could not be read back.
+   * It has no size limit. A whole number is an {@code Integer}, a {@code Long} or a
+   * {@code BigInteger}, as large as it is; one with a fraction or an exponent a {@code Double}.
    */
   String PARAM_NAME_OUTPUT_JSON = "outputJson";
 

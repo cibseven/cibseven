@@ -23,8 +23,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.langchain4j.agent.tool.Tool;
+
 /**
  * A structured answer (CIB7-2170): the agent asked for JSON, with a schema, hands the process a
  * value whose fields a gateway reads; an answer that is not that JSON ends in a BPMN error on a
@@ -70,6 +74,11 @@ public class StructuredAnswerEngineTest {
   private ProcessEngine engine;
   /** What the stub model answers. */
   private String answer = "{\"decision\": \"approve\", \"amount\": 120}";
+  /**
+   * What the stub model answers first, one reply per request, before {@link #answer}: a
+   * {@code tool:<name>} reply is a call of that tool.
+   */
+  private final Deque<String> replies = new ArrayDeque<String>();
   /** The request bodies the stub received. */
   private final List<JsonNode> requests = Collections.synchronizedList(new ArrayList<JsonNode>());
 
@@ -176,6 +185,58 @@ public class StructuredAnswerEngineTest {
     assertThat(requests).isEmpty();
   }
 
+
+  /**
+   * A part of the answer an output parameter takes, such as its list of items, is stored
+   * Java-serialized too: under JSON, a map whose first value is a Boolean would not read back.
+   */
+  @Test
+  public void aPartOfTheAnswerAnOutputParameterTakesReadsBack() throws IOException {
+    answer = "{\"decision\": \"approve\", \"items\": [{\"approved\": true, \"amount\": 3}]}";
+    start("json", () -> serviceTask(jsonInputs(SCHEMA)
+        + "<camunda:outputParameter name='items'>${outputJson.items}</camunda:outputParameter>"
+        + "<camunda:outputParameter name='first'>${outputJson.items[0]}</camunda:outputParameter>"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+
+    assertWaitsIn(pi, "approved");
+    assertStoredJavaSerialized(pi, "agentResult", "items", "first");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+        .as("all of the instance's variables read back").containsKeys("items", "first");
+    assertThat(((Map<?, ?>) engine.getRuntimeService().getVariable(pi.getId(), "first"))
+        .get("approved")).isEqualTo(true);
+  }
+
+  /**
+   * A model asked for JSON is asked for it with every call, also the one that follows the result
+   * of a tool it called.
+   */
+  @Test
+  public void theModelIsAskedForJsonAfterAToolResultAsWell() throws IOException {
+    replies.add("tool:lookUp");
+    start("java", () -> serviceTask(jsonInputs(SCHEMA)
+        + "<camunda:inputParameter name='toolClasses'>" + LookUp.class.getName()
+        + "</camunda:inputParameter>"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+
+    assertWaitsIn(pi, "approved");
+    assertThat(requests).hasSize(2);
+    for (JsonNode request : requests) {
+      assertThat(request.get("response_format").get("type").asText()).isEqualTo("json_schema");
+    }
+    assertThat(requests.get(1).toString()).as("the second call carries the tool's result")
+        .contains("record 42");
+  }
+
+  /** A tool of the service task's agent. */
+  public static class LookUp {
+    @Tool("Looks the application up.")
+    public String lookUp() {
+      return "record 42";
+    }
+  }
+
   // ── agentic ad hoc sub process ─────────────────────────────────────────────
 
   /** The scope's agent answers in JSON: its fields reach the gateway after the scope. */
@@ -227,7 +288,152 @@ public class StructuredAnswerEngineTest {
         .isEqualTo("ended");
   }
 
+
+  /**
+   * The answer and a part of it reach their variables Java-serialized, so they read back under
+   * JSON even with a Boolean as the first value.
+   */
+  @Test
+  public void theAgentsAnswerIsStoredJavaSerialized() throws IOException {
+    answer = "{\"approved\": true, \"decision\": \"approve\", \"items\": [{\"approved\": true}]}";
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)
+        + "<camunda:outputParameter name='items'>${outputJson.items}</camunda:outputParameter>"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "approved");
+    assertStoredJavaSerialized(pi, "agentResult", "items");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+        .as("all of the instance's variables read back").containsKeys("agentResult", "items");
+  }
+
+  @Test
+  public void withoutOutputParametersTheAnswerIsStoredJavaSerialized() throws IOException {
+    answer = "{\"approved\": true, \"decision\": \"approve\"}";
+    start("json", () -> adHocSubProcessWithoutOutputs(jsonInputs(SCHEMA)));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "approved");
+    assertStoredJavaSerialized(pi, "agentOutputJson");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("agentOutputJson");
+  }
+
+  /**
+   * A later turn without a valid answer clears agentOutputJson, so no gateway reads the fields of
+   * an earlier answer.
+   */
+  @Test
+  public void aLaterTurnWithoutAValidAnswerClearsAgentOutputJson() throws IOException {
+    replies.add("tool:worker");
+    replies.add("{\"decision\": \"approve\"}");
+    answer = "{\"decision\": \"maybe\"}";
+    start("json", () -> adHocSubProcessWithoutOutputs(jsonInputs(SCHEMA)));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("waiting");
+    assertThat(((Map<?, ?>) engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson"))
+        .get("decision")).isEqualTo("approve");
+
+    engine.getTaskService().complete(engine.getTaskService().createTaskQuery()
+        .processInstanceId(pi.getId()).taskDefinitionKey("worker").singleResult().getId());
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("invalidResponse");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson")).isNull();
+    assertWaitsIn(pi, "rejected");
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /** While work runs, an invalid answer is invalidResponse, not waiting. */
+  @Test
+  public void anInvalidAnswerWhileWorkRunsIsInvalidResponse() throws IOException {
+    replies.add("tool:worker");
+    answer = "{\"decision\": \"maybe\"}";
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("invalidResponse");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+  }
+
+  /** After completeScope as well: the scope completes, and the outcome says the answer is bad. */
+  @Test
+  public void anInvalidAnswerAfterCompleteScopeIsInvalidResponse() throws IOException {
+    replies.add("tool:completeScope");
+    answer = "{\"decision\": \"maybe\"}";
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA)));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("invalidResponse");
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /** At a limit, ${outputJson} resolves to null: no incident, and the outcome is the limit. */
+  @Test
+  public void atALimitTheParsedAnswerIsNull() throws IOException {
+    replies.add("tool:worker");
+    start("json", () -> withModelCallLimit(adHocSubProcess(jsonInputs(SCHEMA))));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("callLimit");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("agentResult");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /**
+   * Without output parameters, agentOutputJson is there from the first turn on, null at a limit,
+   * so a gateway that reads it finds it.
+   */
+  @Test
+  public void atALimitInTheFirstTurnAgentOutputJsonIsThereAndNull() throws IOException {
+    replies.add("tool:worker");
+    start("json", () -> withModelCallLimit(adHocSubProcessWithoutOutputs(jsonInputs(SCHEMA))));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("callLimit");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("agentOutputJson");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson")).isNull();
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
   // ── helpers ────────────────────────────────────────────────────────────────
+
+  /** The scope allows the model one call per turn. */
+  private static String withModelCallLimit(String model) {
+    return model.replaceFirst("<extensionElements>", "<extensionElements><camunda:properties>"
+        + "<camunda:property name='cibseven.agentic.maxModelCalls' value='1' />"
+        + "</camunda:properties>");
+  }
+
+  private void assertStoredJavaSerialized(ProcessInstance pi, String... names) {
+    for (String name : names) {
+      ObjectValue stored = (ObjectValue) engine.getRuntimeService()
+          .getVariableTyped(pi.getId(), name, false);
+      assertThat(stored.getSerializationDataFormat()).as(name)
+          .isEqualTo(Variables.SerializationDataFormats.JAVA.getName());
+    }
+  }
 
   private static String jsonInputs(String schema) {
     return "<camunda:inputParameter name='responseSchema'>" + xml(schema)
@@ -359,13 +565,30 @@ public class StructuredAnswerEngineTest {
 
   private void answer(HttpExchange exchange) throws IOException {
     requests.add(JSON.readTree(exchange.getRequestBody()));
+    String reply;
+    synchronized (replies) {
+      reply = replies.isEmpty() ? answer : replies.poll();
+    }
     Map<String, Object> message = new LinkedHashMap<String, Object>();
     message.put("role", "assistant");
-    message.put("content", answer);
     Map<String, Object> choice = new LinkedHashMap<String, Object>();
     choice.put("index", 0);
+    if (reply.startsWith("tool:")) {
+      Map<String, Object> function = new LinkedHashMap<String, Object>();
+      function.put("name", reply.substring("tool:".length()));
+      function.put("arguments", "{}");
+      Map<String, Object> call = new LinkedHashMap<String, Object>();
+      call.put("id", "call-" + requests.size());
+      call.put("type", "function");
+      call.put("function", function);
+      message.put("content", null);
+      message.put("tool_calls", Collections.singletonList(call));
+      choice.put("finish_reason", "tool_calls");
+    } else {
+      message.put("content", reply);
+      choice.put("finish_reason", "stop");
+    }
     choice.put("message", message);
-    choice.put("finish_reason", "stop");
     Map<String, Object> usage = new LinkedHashMap<String, Object>();
     usage.put("prompt_tokens", 1);
     usage.put("completion_tokens", 1);
