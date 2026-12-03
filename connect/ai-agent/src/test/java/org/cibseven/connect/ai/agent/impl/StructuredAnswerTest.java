@@ -44,23 +44,21 @@ public class StructuredAnswerTest {
       + " \"$defs\": {\"item\": {\"type\": \"object\", \"properties\":"
       + " {\"amount\": {\"type\": \"number\", \"minimum\": 0}}, \"required\": [\"amount\"]}}}";
 
-  private static AgentRequest request(String format, Object schema, String name) {
+  private static AgentRequest request(Object schema) {
     AgentRequestImpl request = new AgentRequestImpl(new AgentConnectorImpl());
-    request.setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_FORMAT, format);
     request.setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA, schema);
-    request.setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME, name);
     return request;
   }
 
   private static StructuredAnswer json(String schema) {
-    return StructuredAnswer.of(request("json", schema, null));
+    return StructuredAnswer.of(request(schema));
   }
 
   // ── reading the request ────────────────────────────────────────────────────
 
   @Test
   public void withoutTheParameterTheAnswerIsText() {
-    StructuredAnswer format = StructuredAnswer.of(request(null, null, null));
+    StructuredAnswer format = StructuredAnswer.of(request(null));
 
     assertThat(format.isJson()).isFalse();
     assertThat(format.instruction()).isEmpty();
@@ -69,23 +67,9 @@ public class StructuredAnswerTest {
   }
 
   @Test
-  public void theFormatIsReadTrimmedAndInAnyCase() {
-    assertThat(StructuredAnswer.of(request(" JSON ", null, null)).isJson()).isTrue();
-    assertThat(StructuredAnswer.of(request("", null, null)).isJson()).isFalse();
-  }
-
-  @Test
-  public void anUnknownFormatIsRefused() {
-    assertThatThrownBy(() -> StructuredAnswer.of(request("xml", null, null)))
-        .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("Unknown responseFormat 'xml'");
-  }
-
-  @Test
-  public void aSchemaWithTheTextFormatIsRefused() {
-    assertThatThrownBy(() -> StructuredAnswer.of(request("text", SCHEMA, null)))
-        .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("'responseSchema' is set, but 'responseFormat' is 'text'");
+  public void aBlankSchemaMeansText() {
+    assertThat(json("").isJson()).isFalse();
+    assertThat(json(" \t ").isJson()).isFalse();
   }
 
   @Test
@@ -96,20 +80,13 @@ public class StructuredAnswerTest {
         .isInstanceOf(AgentConnectorException.class).hasMessageContaining("is not valid JSON");
   }
 
-  @Test
-  public void aSchemaNameOpenAiWouldRefuseIsRefused() {
-    assertThatThrownBy(() -> StructuredAnswer.of(request("json", SCHEMA, "my schema")))
-        .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("Invalid responseSchemaName 'my schema'");
-  }
-
   /** A schema may be given as a map, e.g. a camunda:map; it is written as JSON. */
   @Test
   public void aSchemaGivenAsAMapIsTaken() throws Exception {
     Map<String, Object> schema = new LinkedHashMap<String, Object>();
     schema.put("type", "object");
     schema.put("required", Collections.singletonList("decision"));
-    StructuredAnswer format = StructuredAnswer.of(request("json", schema, null));
+    StructuredAnswer format = StructuredAnswer.of(request(schema));
 
     assertThatThrownBy(() -> format.parse("{}"))
         .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
@@ -131,26 +108,17 @@ public class StructuredAnswerTest {
 
   @Test
   public void theSchemaGoesToTheModelAsStructuredOutput() {
-    StructuredAnswer format = StructuredAnswer.of(request("json", SCHEMA, "decision"));
+    StructuredAnswer format = json(SCHEMA);
 
     ChatRequest chat = format.applyTo(
         ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
     assertThat(chat.responseFormat().type()).isEqualTo(ResponseFormatType.JSON);
-    assertThat(chat.responseFormat().jsonSchema().name()).isEqualTo("decision");
+    assertThat(chat.responseFormat().jsonSchema().name()).isEqualTo("response");
     assertThat(((JsonRawSchema) chat.responseFormat().jsonSchema().rootElement()).schema())
         .contains("\"decision\"");
     assertThat(chat.messages()).hasSize(1);
     assertThat(format.instruction()).contains("JSON").contains("\"$defs\"");
-  }
-
-  @Test
-  public void withoutASchemaTheModelIsAskedForJson() {
-    ChatRequest chat = json(null).applyTo(
-        ChatRequest.builder().messages(UserMessage.from("hi")).build());
-
-    assertThat(chat.responseFormat().type()).isEqualTo(ResponseFormatType.JSON);
-    assertThat(chat.responseFormat().jsonSchema()).isNull();
   }
 
   // ── parsing the answer ─────────────────────────────────────────────────────
@@ -179,7 +147,7 @@ public class StructuredAnswerTest {
     assertThatThrownBy(() -> json(SCHEMA).parse(
         "{\"decision\": \"maybe\", \"items\": [{\"amount\": -1}, {}]}"))
         .isInstanceOf(StructuredAnswer.InvalidAnswer.class)
-        .hasMessageContaining("does not match the JSON Schema 'response'")
+        .hasMessageContaining("does not match the JSON Schema")
         .hasMessageContaining("decision")
         .hasMessageContaining("amount")
         .hasMessageContaining("Answer: {\"decision\": \"maybe\"");
@@ -194,10 +162,10 @@ public class StructuredAnswerTest {
     }
   }
 
-  /** Without a schema any JSON is taken, an array as well. */
+  /** A schema may allow an array at the root; the validator takes it, whatever a provider does. */
   @Test
-  public void withoutASchemaAnyJsonIsTaken() throws Exception {
-    assertThat(json(null).parse("[1, 2]")).isEqualTo(Arrays.asList(1, 2));
+  public void aSchemaForAnArrayTakesAnArray() throws Exception {
+    assertThat(json("{\"type\": \"array\"}").parse("[1, 2]")).isEqualTo(Arrays.asList(1, 2));
   }
 
   @Test
@@ -207,7 +175,7 @@ public class StructuredAnswerTest {
       answer.append("blah ");
     }
 
-    assertThatThrownBy(() -> json(null).parse(answer.toString()))
+    assertThatThrownBy(() -> json(SCHEMA).parse(answer.toString()))
         .hasMessageContaining("... (" + answer.toString().trim().length() + " characters)");
   }
 }

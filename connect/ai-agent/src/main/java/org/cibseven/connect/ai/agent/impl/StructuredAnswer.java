@@ -18,6 +18,7 @@ package org.cibseven.connect.ai.agent.impl;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -43,13 +44,14 @@ import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.AgentRequest;
 
 /**
- * The format the agent answers in (CIB7-2170): text, as always, or JSON, optionally checked
- * against a JSON Schema.
+ * The format the agent answers in (CIB7-2170): text, as always, or, with a {@code responseSchema},
+ * JSON checked against that schema.
  *
- * <p>Read from the request once, before the model is asked, so a format or schema that cannot be
- * used fails the activity rather than a model call later. For JSON the format goes to the model
- * with every call of the invocation ({@link #applyTo}), and the final answer is parsed and checked
- * ({@link #parse}).
+ * <p>Read from the request once, before the model is asked, so a schema that cannot be used fails
+ * the activity rather than a model call later. With a schema it goes to the model with every call
+ * of the invocation ({@link #applyTo}), and the final answer is parsed and checked
+ * ({@link #parse}). JSON comes with a schema only: Anthropic and Bedrock take no JSON format
+ * without one, and an answer without one gives the process no fields it can rely on.
  *
  * <p>The schema is checked by the networknt validator, on the dialect the schema names in
  * {@code $schema}, else draft 2020-12. It loads nothing from elsewhere: a {@code $ref} reaches
@@ -58,10 +60,7 @@ import org.cibseven.connect.ai.agent.AgentRequest;
 final class StructuredAnswer {
 
   /** The answer is text, as without the parameter. */
-  static final StructuredAnswer TEXT = new StructuredAnswer(null, null, null);
-
-  /** What OpenAI accepts as the name of a response schema. */
-  private static final Pattern SCHEMA_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
+  static final StructuredAnswer TEXT = new StructuredAnswer(null, null);
 
   /** A Markdown code fence around the whole answer, which some models add despite being told. */
   private static final Pattern FENCED =
@@ -69,6 +68,9 @@ final class StructuredAnswer {
 
   /** How much of a bad answer goes into a message: enough to recognise it, not the whole text. */
   static final int ANSWER_EXCERPT_CHARS = 200;
+
+  /** How many of the schema's complaints a message names. */
+  private static final int ERRORS_SHOWN = 5;
 
   private static final ObjectMapper JSON = new ObjectMapper()
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -86,47 +88,23 @@ final class StructuredAnswer {
       ExecutionConfig.builder().locale(Locale.ENGLISH).build();
 
   private final String schemaText;
-  private final String schemaName;
   private final Schema schema;
 
-  private StructuredAnswer(String schemaText, String schemaName, Schema schema) {
+  private StructuredAnswer(String schemaText, Schema schema) {
     this.schemaText = schemaText;
-    this.schemaName = schemaName;
     this.schema = schema;
   }
 
   /**
-   * The format the request asks for.
+   * The format the request asks for: text without a schema, JSON with one.
    *
-   * @throws AgentConnectorException for an unknown format, a schema that is no JSON object or no
-   *     schema the validator can read, a schema name OpenAI would refuse, or a schema without JSON
+   * @throws AgentConnectorException for a schema that is no JSON object, or no schema the
+   *     validator can read
    */
   static StructuredAnswer of(AgentRequest request) {
-    String format = request.getResponseFormat();
     String schemaText = request.getResponseSchema();
-    boolean hasSchema = schemaText != null && !schemaText.trim().isEmpty();
-    if (AgentConnectorConstants.RESPONSE_FORMAT_TEXT.equals(format)) {
-      if (hasSchema) {
-        throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
-            + "' is set, but '" + AgentConnector.PARAM_NAME_RESPONSE_FORMAT + "' is '"
-            + format + "'. Set '" + AgentConnector.PARAM_NAME_RESPONSE_FORMAT + "' to '"
-            + AgentConnectorConstants.RESPONSE_FORMAT_JSON + "' to have the answer checked"
-            + " against the schema.");
-      }
+    if (schemaText == null || schemaText.trim().isEmpty()) {
       return TEXT;
-    }
-    if (!AgentConnectorConstants.RESPONSE_FORMAT_JSON.equals(format)) {
-      throw new AgentConnectorException("Unknown " + AgentConnector.PARAM_NAME_RESPONSE_FORMAT
-          + " '" + format + "'. Allowed: '" + AgentConnectorConstants.RESPONSE_FORMAT_TEXT
-          + "' (the default) or '" + AgentConnectorConstants.RESPONSE_FORMAT_JSON + "'.");
-    }
-    String name = request.getResponseSchemaName();
-    if (!SCHEMA_NAME.matcher(name).matches()) {
-      throw new AgentConnectorException("Invalid " + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME
-          + " '" + name + "': allowed are 1 to 64 characters of [a-zA-Z0-9_-].");
-    }
-    if (!hasSchema) {
-      return new StructuredAnswer(null, name, null);
     }
     JsonNode schemaNode;
     try {
@@ -136,7 +114,7 @@ final class StructuredAnswer {
           + "' is not valid JSON: " + e.getOriginalMessage(), e);
     }
     if (schemaNode == null || !schemaNode.isObject()) {
-      // OpenAI takes an object only, and a boolean schema says nothing about the answer.
+      // The providers take an object only, and a boolean schema says nothing about the answer.
       throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
           + "' must be a JSON object, a JSON Schema.");
     }
@@ -150,7 +128,7 @@ final class StructuredAnswer {
       throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
           + "' cannot be used as a JSON Schema: " + e.getMessage(), e);
     }
-    return new StructuredAnswer(schemaNode.toString(), name, schema);
+    return new StructuredAnswer(schemaNode.toString(), schema);
   }
 
   boolean isJson() {
@@ -158,44 +136,38 @@ final class StructuredAnswer {
   }
 
   /**
-   * Asks the model for JSON on every call of the invocation, after tool results as well: with the
-   * schema as the provider's structured output where there is one, else as a JSON object.
-   * Not strict: OpenAI's strict mode refuses a schema that does not list every property as required
-   * and forbid all others, so the answer is checked here instead.
+   * Asks the model for JSON on every call of the invocation, after tool results as well: the schema
+   * as the provider's structured output. Not strict: OpenAI's strict mode refuses a schema that
+   * does not list every property as required and forbid all others, so the answer is checked here
+   * instead.
    */
   ChatRequest applyTo(ChatRequest request) {
     if (!isJson()) {
       return request;
     }
-    ResponseFormat format = (schemaText == null)
-        ? ResponseFormat.JSON
-        : ResponseFormat.builder()
-            .type(ResponseFormatType.JSON)
-            .jsonSchema(JsonSchema.builder()
-                .name(schemaName)
-                .rootElement(JsonRawSchema.from(schemaText))
-                .build())
-            .build();
+    ResponseFormat format = ResponseFormat.builder()
+        .type(ResponseFormatType.JSON)
+        .jsonSchema(JsonSchema.builder()
+            .name(AgentConnectorConstants.RESPONSE_SCHEMA_NAME)
+            .rootElement(JsonRawSchema.from(schemaText))
+            .build())
+        .build();
     ChatRequestParameters parameters = request.parameters().overrideWith(
         ChatRequestParameters.builder().responseFormat(format).build());
     return request.toBuilder().parameters(parameters).build();
   }
 
   /**
-   * What the system prompt says about the format. OpenAI refuses a request for a JSON object
-   * whose messages do not mention JSON, and an endpoint that ignores the response format learns
-   * the schema from here. Appended after templating, so braces in the schema stay as they are.
+   * What the system prompt says about the format: an endpoint that ignores the response format
+   * learns the schema from here. Appended after templating, so braces in the schema stay as they
+   * are.
    */
   String instruction() {
     if (!isJson()) {
       return "";
     }
-    StringBuilder text = new StringBuilder("Give your final answer as JSON only, without any"
-        + " text or Markdown around it.");
-    if (schemaText != null) {
-      text.append(" It must match this JSON Schema:\n").append(schemaText);
-    }
-    return text.toString();
+    return "Give your final answer as JSON only, without any text or Markdown around it. It must"
+        + " match this JSON Schema:\n" + schemaText;
   }
 
   /**
@@ -210,7 +182,7 @@ final class StructuredAnswer {
       throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.");
     }
     String json = answer.trim();
-    java.util.regex.Matcher fenced = FENCED.matcher(json);
+    Matcher fenced = FENCED.matcher(json);
     if (fenced.matches()) {
       json = fenced.group(1).trim();
     }
@@ -221,23 +193,21 @@ final class StructuredAnswer {
       throw new InvalidAnswer("The agent's answer is not valid JSON (" + e.getOriginalMessage()
           + "): " + excerpt(answer));
     }
-    if (schema != null) {
-      List<Error> errors = schema.validate(node,
-          context -> context.setExecutionConfig(MESSAGES_IN_ENGLISH));
-      if (!errors.isEmpty()) {
-        StringBuilder message = new StringBuilder("The agent's answer does not match the JSON"
-            + " Schema '" + schemaName + "':");
-        int shown = 0;
-        for (Error error : errors) {
-          if (shown == 5) {
-            message.append(" (and ").append(errors.size() - shown).append(" more)");
-            break;
-          }
-          message.append(shown == 0 ? " " : "; ").append(error.toString());
-          shown++;
+    List<Error> errors = schema.validate(node,
+        context -> context.setExecutionConfig(MESSAGES_IN_ENGLISH));
+    if (!errors.isEmpty()) {
+      StringBuilder message = new StringBuilder(
+          "The agent's answer does not match the JSON Schema:");
+      int shown = 0;
+      for (Error error : errors) {
+        if (shown == ERRORS_SHOWN) {
+          message.append(" (and ").append(errors.size() - shown).append(" more)");
+          break;
         }
-        throw new InvalidAnswer(message.append(". Answer: ").append(excerpt(answer)).toString());
+        message.append(shown == 0 ? " " : "; ").append(error.toString());
+        shown++;
       }
+      throw new InvalidAnswer(message.append(". Answer: ").append(excerpt(answer)).toString());
     }
     return JSON.convertValue(node, Object.class);
   }

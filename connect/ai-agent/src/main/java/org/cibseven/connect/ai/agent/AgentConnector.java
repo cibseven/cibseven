@@ -56,10 +56,8 @@ import org.cibseven.connect.spi.Connector;
  *       <camunda:inputParameter name="reasoningEffort">medium</camunda:inputParameter>
  *       <camunda:inputParameter name="reasoningSummary">auto</camunda:inputParameter>
  *
- *       <!-- Structured answer: JSON, checked against a schema -->
- *       <camunda:inputParameter name="responseFormat">json</camunda:inputParameter>
+ *       <!-- Structured answer: JSON, checked against this schema; without it the answer is text -->
  *       <camunda:inputParameter name="responseSchema">{"type": "object", "properties": {"decision": {"enum": ["approve", "reject"]}}, "required": ["decision"]}</camunda:inputParameter>
- *       <camunda:inputParameter name="responseSchemaName">decision</camunda:inputParameter>
  *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
@@ -405,12 +403,23 @@ public interface AgentConnector extends Connector<AgentRequest> {
   // ── Structured answer input parameter names (CIB7-2170) ──────────────────
 
   /**
-   * Optional. The format of the agent's answer: {@code "text"} (default, the answer is text as
-   * it always was) or {@code "json"}. With {@code "json"} the model is asked for JSON with every
-   * call — as the provider's structured output, with {@link #PARAM_NAME_RESPONSE_SCHEMA} if set —
-   * and the final answer is parsed: {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an
-   * expression can read, {@link #PARAM_NAME_OUTPUT} keeps the text. An unknown value fails the
-   * activity with {@code AgentConnectorException}.
+   * Optional. A JSON Schema (a JSON object, as text) the agent's answer must match. Empty or unset,
+   * the answer is text, as it always was. Set, the model is asked for JSON matching it with every
+   * call — as the provider's structured output under the name {@code response}, and in the system
+   * prompt — and the final answer is parsed and checked against the schema here:
+   * {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an expression can read,
+   * {@link #PARAM_NAME_OUTPUT} keeps the text. A schema that is no JSON object, or no schema the
+   * validator can read, fails the activity before the model is asked.
+   *
+   * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
+   * refuses most schemas that do not list every property as required. Draft 2020-12 unless
+   * {@code $schema} names another dialect; a {@code $ref} reaches the schema itself only, nothing
+   * is loaded from the network or the class path.
+   *
+   * <p>Providers take only part of JSON Schema as structured output: OpenAI asks for an object at
+   * the root ({@code "type": "object"}); Anthropic, reached directly or through Bedrock, asks for
+   * {@code "additionalProperties": false} on every object and refuses some keywords. A schema the
+   * provider refuses fails the model call.
    *
    * <p>An answer that is no JSON, or does not match the schema, is no incident:
    * <ul>
@@ -423,34 +432,16 @@ public interface AgentConnector extends Connector<AgentRequest> {
    *       {@code invalidResponse}, the text in {@code output} and {@code outputJson} null.</li>
    * </ul>
    * The whole answer is in the chat log either way.
-   */
-  String PARAM_NAME_RESPONSE_FORMAT = "responseFormat";
-
-  /**
-   * Optional, with {@link #PARAM_NAME_RESPONSE_FORMAT} {@code "json"} only. A JSON Schema (a JSON
-   * object, as text) the answer must match. It goes to the model as the provider's structured
-   * output and into the system prompt, and the answer is checked against it here, as no provider
-   * guarantees it: OpenAI's strict mode is not used, since it refuses most schemas that do not list
-   * every property as required. Draft 2020-12 unless {@code $schema} names another dialect; a
-   * {@code $ref} reaches the schema itself only. OpenAI asks for an object at the root
-   * ({@code "type": "object"}).
    *
    * <p>Example:
    * {@code {"type":"object","properties":{"decision":{"enum":["approve","reject"]},
-   * "amount":{"type":"number"}},"required":["decision"]}}
+   * "amount":{"type":"number"}},"required":["decision"],"additionalProperties":false}}
    */
   String PARAM_NAME_RESPONSE_SCHEMA = "responseSchema";
 
   /**
-   * Optional. The name the schema goes to the model under, 1 to 64 characters of
-   * {@code [a-zA-Z0-9_-]}. Defaults to
-   * {@value AgentConnectorConstants#DEFAULT_RESPONSE_SCHEMA_NAME}.
-   */
-  String PARAM_NAME_RESPONSE_SCHEMA_NAME = "responseSchemaName";
-
-  /**
    * The code of the BPMN error a service task throws when the answer is not the JSON that
-   * {@link #PARAM_NAME_RESPONSE_FORMAT} asked for; also the outcome of an agentic turn in that
+   * {@link #PARAM_NAME_RESPONSE_SCHEMA} asked for; also the outcome of an agentic turn in that
    * case.
    */
   String ERROR_CODE_INVALID_RESPONSE = "invalidResponse";
@@ -597,10 +588,10 @@ public interface AgentConnector extends Connector<AgentRequest> {
   String PARAM_NAME_OUTPUT_AI_META = "outputAiMeta";
 
   /**
-   * The answer parsed as JSON, with {@link #PARAM_NAME_RESPONSE_FORMAT} {@code "json"}: a
+   * The answer parsed as JSON, with {@link #PARAM_NAME_RESPONSE_SCHEMA} set: a
    * {@code Map} for an object, else a {@code List}, {@code String}, number or {@code Boolean},
    * nested as in the JSON, so an expression reads its fields, e.g.
-   * {@code ${agentResult.decision == 'approve'}}. {@code null} with the text format.
+   * {@code ${agentResult.decision == 'approve'}}. {@code null} without a schema.
    *
    * <p>A variable an output parameter maps it to holds it Java-serialized, as the AI-output
    * marker: stored as JSON, Spin would name the map's type after its first value, and the variable

@@ -72,7 +72,7 @@ public final class AgenticTurnRunner {
 
   /**
    * The response parameter that says the answer is not the JSON the connector's
-   * {@code responseFormat} asked for, and why (CIB7-2170). The turn ends with the outcome
+   * {@code responseSchema} asked for, and why (CIB7-2170). The turn ends with the outcome
    * {@link AgenticOutcome#INVALID_RESPONSE}.
    */
   public static final String INVALID_RESPONSE = "invalidResponseReason";

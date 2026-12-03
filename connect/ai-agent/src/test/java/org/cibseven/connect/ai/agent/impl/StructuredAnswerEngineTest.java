@@ -117,22 +117,9 @@ public class StructuredAnswerEngineTest {
 
     JsonNode format = requests.get(0).get("response_format");
     assertThat(format.get("type").asText()).isEqualTo("json_schema");
-    assertThat(format.get("json_schema").get("name").asText()).isEqualTo("decision");
+    assertThat(format.get("json_schema").get("name").asText()).isEqualTo("response");
     assertThat(format.get("json_schema").get("schema")).isEqualTo(JSON.readTree(SCHEMA));
     assertThat(systemMessage(requests.get(0))).contains("JSON").contains("\"decision\"");
-  }
-
-  /** Without a schema the model is asked for a JSON object, and any JSON is taken. */
-  @Test
-  public void withoutASchemaTheModelIsAskedForAJsonObject() throws IOException {
-    start("java", () -> serviceTask(jsonInputs(null)));
-
-    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
-
-    assertWaitsIn(pi, "approved");
-    assertThat(requests.get(0).get("response_format").get("type").asText())
-        .isEqualTo("json_object");
-    assertThat(systemMessage(requests.get(0))).contains("JSON");
   }
 
   /** An answer that does not match the schema is a BPMN error the boundary event catches. */
@@ -145,7 +132,7 @@ public class StructuredAnswerEngineTest {
 
     assertWaitsIn(pi, "invalid");
     assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
-        .contains("does not match the JSON Schema 'decision'")
+        .contains("does not match the JSON Schema")
         .contains("maybe");
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
@@ -179,18 +166,7 @@ public class StructuredAnswerEngineTest {
     assertThat(systemMessage(requests.get(0))).doesNotContain("Give your final answer as JSON");
   }
 
-  /** A format the connector does not know fails the task before the model is asked. */
-  @Test
-  public void anUnknownFormatFailsBeforeTheModelIsAsked() throws IOException {
-    start("java", () -> serviceTask(
-        "<camunda:inputParameter name='responseFormat'>xml</camunda:inputParameter>"));
-
-    assertThatThrownBy(() -> engine.getRuntimeService().startProcessInstanceByKey("structured"))
-        .hasMessageContaining("Unknown responseFormat 'xml'");
-    assertThat(requests).isEmpty();
-  }
-
-  /** So does a schema that is no JSON. */
+  /** A schema that is no JSON fails the task before the model is asked. */
   @Test
   public void aSchemaThatIsNoJsonFailsBeforeTheModelIsAsked() throws IOException {
     start("java", () -> serviceTask(jsonInputs("{\"type\": ")));
@@ -254,13 +230,8 @@ public class StructuredAnswerEngineTest {
   // ── helpers ────────────────────────────────────────────────────────────────
 
   private static String jsonInputs(String schema) {
-    String inputs = "<camunda:inputParameter name='responseFormat'>json</camunda:inputParameter>"
-        + "<camunda:inputParameter name='responseSchemaName'>decision</camunda:inputParameter>";
-    if (schema != null) {
-      inputs += "<camunda:inputParameter name='responseSchema'>" + xml(schema)
-          + "</camunda:inputParameter>";
-    }
-    return inputs;
+    return "<camunda:inputParameter name='responseSchema'>" + xml(schema)
+        + "</camunda:inputParameter>";
   }
 
   private static String xml(String text) {

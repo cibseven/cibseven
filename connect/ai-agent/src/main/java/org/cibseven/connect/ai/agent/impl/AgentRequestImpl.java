@@ -148,22 +148,11 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
-  public AgentRequest responseFormat(String responseFormat) {
-    setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_FORMAT, responseFormat);
-    return this;
-  }
-
-  @Override
   public AgentRequest responseSchema(String responseSchema) {
     setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA, responseSchema);
     return this;
   }
 
-  @Override
-  public AgentRequest responseSchemaName(String responseSchemaName) {
-    setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME, responseSchemaName);
-    return this;
-  }
 
   // ── Chat memory setters ────────────────────────────────────────────────────
 
@@ -384,15 +373,6 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
-  public String getResponseFormat() {
-    Object format = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_FORMAT);
-    String text = (format == null) ? "" : format.toString().trim();
-    return text.isEmpty()
-        ? AgentConnectorConstants.RESPONSE_FORMAT_TEXT
-        : text.toLowerCase(java.util.Locale.ROOT);
-  }
-
-  @Override
   public String getResponseSchema() {
     Object schema = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
     if (schema instanceof java.util.Map || schema instanceof java.util.Collection) {
@@ -404,13 +384,6 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
       }
     }
     return (schema == null) ? null : schema.toString();
-  }
-
-  @Override
-  public String getResponseSchemaName() {
-    Object name = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA_NAME);
-    String text = (name == null) ? "" : name.toString().trim();
-    return text.isEmpty() ? AgentConnectorConstants.DEFAULT_RESPONSE_SCHEMA_NAME : text;
   }
 
   private static final com.fasterxml.jackson.databind.ObjectMapper SCHEMA_WRITER =

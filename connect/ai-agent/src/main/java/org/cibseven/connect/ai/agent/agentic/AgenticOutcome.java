@@ -60,7 +60,7 @@ public final class AgenticOutcome {
   public static final String CALL_LIMIT = "callLimit";
 
   /**
-   * The agent answered, but not with the JSON its connector's {@code responseFormat} asked for: no
+   * The agent answered, but not with the JSON its connector's {@code responseSchema} asked for: no
    * JSON, or none that matches {@code responseSchema} (CIB7-2170). The answer stays the text in
    * {@code output}, {@code outputJson} is null. Takes the place of {@link #COMPLETED},
    * {@link #ENDED} and {@link #WAITING}; the scope goes on as after them. No limit, so
