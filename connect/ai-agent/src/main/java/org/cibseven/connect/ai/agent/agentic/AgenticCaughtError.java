@@ -72,7 +72,8 @@ import org.slf4j.LoggerFactory;
  */
 public class AgenticCaughtError extends ErrorEventDefinition {
 
-  // Kept at 1: the fields added since 3.0.0 are compatible and read as null from older data.
+  // Kept at 1, as released in 3.0.0: the fields added since read as null or false from its data,
+  // which held no watch on a scope.
   private static final long serialVersionUID = 1L;
 
   private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
@@ -104,8 +105,10 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   private static final ThreadLocal<List<Caught>> UNCAUGHT_IN_SCOPE = new ThreadLocal<List<Caught>>();
 
   /**
-   * The errors watches on agentic scopes recorded in this command: the engine may offer one throw
-   * to a scope twice (from a concurrent execution), and it must be recorded once (CIB7-2438).
+   * The errors watches on agentic scopes recorded in this command: the engine offers one throw to
+   * a scope once per execution of its own between thrower and scope, and it must be recorded once
+   * (CIB7-2438). Keyed by activity instance: another instance of the same activity is another
+   * error.
    */
   private static final ThreadLocal<List<Caught>> RECORDED_IN_SCOPE =
       new ThreadLocal<List<Caught>>();
@@ -222,7 +225,8 @@ public class AgenticCaughtError extends ErrorEventDefinition {
 
   /**
    * For the watch on an agentic scope, its process definition id, which names the scope once
-   * {@code scope} is lost by serialization. Set on writing: at parse time the id is not known yet.
+   * {@code scope} is lost by serialization. The id, not the key: a tool may call another version
+   * of the same process. Set on writing: at parse time the id is not known yet.
    */
   private String scopeDefinitionId;
 
@@ -394,8 +398,9 @@ public class AgenticCaughtError extends ErrorEventDefinition {
 
   /**
    * The execution whose operation threw the error being offered, or null when no operation of the
-   * running command threw it, as with the task service or an external task worker (see
-   * {@link AgenticCommandStart}).
+   * running command threw it, as with the task service or an external task worker, also when a
+   * delegate calls them: the current context is then the calling delegate's, which did not throw
+   * (see {@link AgenticCommandStart}).
    */
   private static ExecutionEntity thrower() {
     CoreExecutionContext<?> current = Context.getCoreExecutionContext();

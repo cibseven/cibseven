@@ -32,7 +32,11 @@ import org.slf4j.LoggerFactory;
  * recorded by the scope's watch ({@link AgenticCaughtError#watchScope}) through
  * {@link #recordThrownBy}. An error thrown from no operation (task service, external task worker,
  * signal) is only noted there; this end listener, set on every user task, external task and
- * delegate, records it in the same command.
+ * delegate, records it in the same command, also on a call activity that does not end with it.
+ *
+ * <p>Built in, so {@code skipCustomListeners} does not skip it. Recorded at once: should a
+ * handler further out catch the error after all, it cancels the scope and the record with it.
+ * With {@code enableExceptionsAfterUnhandledBpmnError} on, nothing is recorded.
  */
 public class AgenticUncaughtErrorRecorder implements ExecutionListener {
 
@@ -76,8 +80,8 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
    */
   static ExecutionEntity toolExecutionOf(ExecutionEntity execution) {
     if (execution != null && activityOf(execution) == null) {
-      LOG.debug("Execution '{}' is at no activity; its BPMN error is not recorded on a tool.",
-          execution.getId());
+      LOG.warn("Execution '{}' is at no activity; its BPMN error that nothing catches is not"
+          + " recorded on a tool, and the agent is told the tool finished.", execution.getId());
       return null;
     }
     ExecutionEntity at = execution;

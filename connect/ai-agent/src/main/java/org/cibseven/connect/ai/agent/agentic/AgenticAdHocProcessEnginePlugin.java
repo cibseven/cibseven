@@ -82,8 +82,9 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
   }
 
   /**
-   * Adds an {@link AgenticCommandStart} as a post interceptor to both chains, one instance and a
-   * copied list each (CIB7-2438).
+   * Adds an {@link AgenticCommandStart} as a post interceptor to both chains (CIB7-2438). One
+   * instance per chain, since an interceptor holds its next; a copied list, since the configured
+   * one may be immutable or shared by both chains.
    */
   protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
     processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(withCommandStart(

@@ -248,8 +248,10 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   }
 
   /**
-   * Adds the recorder to activities that may throw a BPMN error from no operation: external tasks
-   * and signalled delegates (CIB7-2438). In every process, since a call activity tool may call it.
+   * Adds the recorder to activities that may throw a BPMN error from no operation (CIB7-2438):
+   * external tasks, and every Java delegate or custom behaviour, any of which may be signalled.
+   * User tasks get it in {@link #parseUserTask}. In every process: a call activity tool may call
+   * it.
    */
   protected static void recordUncaughtErrorsOfWorkers(ActivityImpl activity) {
     Object behavior = activity.getActivityBehavior();

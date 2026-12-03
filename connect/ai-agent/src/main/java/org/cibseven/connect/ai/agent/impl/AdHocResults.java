@@ -180,9 +180,10 @@ public final class AdHocResults {
 
     /**
      * How many distinct uncaught BPMN errors one performance lists; the rest are only counted
-     * under {@link #NOT_LISTED}. Beyond it, the first error within each activity of the tool's
-     * chain, the tool's own among them, is still listed, up to {@link #MAX_UNCAUGHT_ERRORS_EXEMPT}
-     * more, so the agent learns the tool's own code however many came first.
+     * under {@link #NOT_LISTED}. Beyond it, the first error within each other activity of the
+     * tool's chain is listed for up to {@link #MAX_UNCAUGHT_ERRORS_EXEMPT} more. The tool's own
+     * first error, and the first it ended in itself, are always listed, so the agent learns the
+     * tool's code however many came first.
      */
     static final int MAX_UNCAUGHT_ERRORS = 10;
 
@@ -191,6 +192,9 @@ public final class AdHocResults {
 
     /** Key of the entry that counts the throws not listed. */
     private static final String NOT_LISTED = "uncaughtErrorsNotListed";
+
+    /** Marks the counter when a throw it counts was within the tool, or the tool is not known. */
+    private static final String NOT_LISTED_IN_TOOL = "inTheTool";
 
     /** Marks a performance given to {@link #describeEnd} that still runs. Never stored. */
     private static final String STILL_RUNNING = "stillRunning";
@@ -453,6 +457,16 @@ public final class AdHocResults {
         if (handle == null) {
             return false;
         }
+        recordUncaughtErrorOn(handle, calledTool(handle.getParent(), handle), thrownAt, within,
+                errorCode, fromCalledProcess);
+        return true;
+    }
+
+    /**
+     * Records on the performance {@code handle} of the tool {@code toolId}, null when not known.
+     */
+    static void recordUncaughtErrorOn(ExecutionEntity handle, String toolId, String thrownAt,
+            String within, String errorCode, boolean fromCalledProcess) {
         Map<String, Object> uncaught = new TreeMap<String, Object>();
         uncaught.put(THROWN_AT, thrownAt);
         uncaught.put(WITHIN, within);
@@ -470,12 +484,15 @@ public final class AdHocResults {
         Map<String, Object> notListed = null;
         Map<String, Object> same = null;
         boolean withinListed = false;
+        boolean toolEndListed = false;
         for (Map<String, Object> one : interrupted) {
             if (one.get(NOT_LISTED) != null) {
                 notListed = one;
             } else if (isUncaught(one)) {
                 listed++;
                 withinListed |= String.valueOf(within).equals(String.valueOf(one.get(WITHIN)));
+                toolEndListed |= toolId != null && toolId.equals(one.get(WITHIN))
+                        && toolId.equals(one.get(THROWN_AT));
                 Map<String, Object> key = new TreeMap<String, Object>(one);
                 key.remove(TIMES);
                 if (key.equals(uncaught)) {
@@ -483,20 +500,28 @@ public final class AdHocResults {
                 }
             }
         }
+        boolean inTheTool = toolId != null && toolId.equals(within);
+        // The tool's first error, and the first it ended in itself: at most two beyond any cap.
+        boolean toolsOwn = inTheTool
+                && (!withinListed || (toolId.equals(thrownAt) && !toolEndListed));
         if (same != null) {
             same.put(TIMES, Integer.valueOf(timesOf(same, TIMES) + 1));
-        } else if (listed < MAX_UNCAUGHT_ERRORS
+        } else if (listed < MAX_UNCAUGHT_ERRORS || toolsOwn
                 || (!withinListed && listed < MAX_UNCAUGHT_ERRORS + MAX_UNCAUGHT_ERRORS_EXEMPT)) {
             interrupted.add(uncaught);
-        } else if (notListed != null) {
-            notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED) + 1));
         } else {
-            Map<String, Object> counter = new TreeMap<String, Object>();
-            counter.put(NOT_LISTED, Integer.valueOf(1));
-            interrupted.add(counter);
+            if (notListed == null) {
+                notListed = new TreeMap<String, Object>();
+                interrupted.add(notListed);
+            } else {
+                notListed.put(NOT_LISTED, Integer.valueOf(timesOf(notListed, NOT_LISTED) + 1));
+            }
+            notListed.putIfAbsent(NOT_LISTED, Integer.valueOf(1));
+            if (inTheTool || toolId == null) {
+                notListed.put(NOT_LISTED_IN_TOOL, Boolean.TRUE);
+            }
         }
         handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
-        return true;
     }
 
     /** The count under {@code key} in {@code one}: 1 when there is none. */
@@ -737,13 +762,13 @@ public final class AdHocResults {
 
     /**
      * What an entry takes in the prompt as written (CIB7-2233): its values, its interruptions and
-     * uncaught errors, and, where it has either, its note, which grows with them (CIB7-2438).
+     * uncaught errors, and, with uncaught errors, its note, which grows with them (CIB7-2438).
      */
     static int writtenCost(Map<String, Object> entry) {
         int cost = AdHocToolProvider.writtenLength(entry.get("results"));
         List<String> charged = new ArrayList<String>(
                 Arrays.asList(INTERRUPTED_BY, UNCAUGHT_ERRORS, NOT_LISTED));
-        if (entry.get(UNCAUGHT_ERRORS) != null || entry.get(INTERRUPTED_BY) != null) {
+        if (entry.get(UNCAUGHT_ERRORS) != null) {
             charged.add("resultsNote");
         }
         for (String key : charged) {
@@ -842,7 +867,8 @@ public final class AdHocResults {
      * <p>{@code uncaughtErrors} lists, oldest first, the BPMN errors nothing in the process caught,
      * with code, thrower, {@code times} and {@code fromCalledProcess} (CIB7-2438); throws not
      * listed are counted in {@code uncaughtErrorsNotListed}. {@code status} is
-     * {@code uncaughtError} when one was thrown in the tool itself.
+     * {@code uncaughtError} when one was thrown by the tool or inside it, ahead of
+     * {@code interrupted}; thrown only further along its chain, the tool ran.
      *
      * <p>A performance that completed gets no status here: the state block shows it as it did
      * before, and a tool result says {@code finished} itself.
@@ -899,9 +925,11 @@ public final class AdHocResults {
         List<String> what = new ArrayList<String>();
         List<String> uncaught = new ArrayList<String>();
         int notListed = 0;
+        boolean notListedInTheTool = false;
         for (Map<?, ?> one : interrupted) {
             if (one.get(NOT_LISTED) != null) {
                 notListed += timesOf(one, NOT_LISTED);
+                notListedInTheTool |= Boolean.TRUE.equals(one.get(NOT_LISTED_IN_TOOL));
                 continue;
             }
             if (isUncaught(one)) {
@@ -979,8 +1007,9 @@ public final class AdHocResults {
             if (notListed > 0) {
                 into.put(NOT_LISTED, Integer.valueOf(notListed));
                 uncaught.add("more BPMN errors that nothing in the process catches were thrown"
-                        + " in the tool or along its flow, how many times in all is in"
-                        + " uncaughtErrorsNotListed");
+                        + (notListedInTheTool ? " in the tool or along its flow"
+                                : " further along its flow")
+                        + ", how many times in all is in uncaughtErrorsNotListed");
             }
             parts.addAll(uncaught);
         }

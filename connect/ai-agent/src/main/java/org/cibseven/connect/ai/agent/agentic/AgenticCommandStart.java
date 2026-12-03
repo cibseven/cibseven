@@ -29,7 +29,8 @@ import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 /**
  * Remembers the execution context each command began with (CIB7-2438). A BPMN error thrown while
  * that context is still current came from no operation of the command (task service, external
- * task worker), not from a delegate, script or error end event.
+ * task worker), not from a delegate, script or error end event. The context decides, not the
+ * command: in the same command the flow may go on and a later activity throw from its own.
  *
  * <p>Must sit after the command context interceptor, one instance per chain.
  * {@link AgenticAdHocProcessEnginePlugin} adds it; with custom chains, add a new instance to each.
