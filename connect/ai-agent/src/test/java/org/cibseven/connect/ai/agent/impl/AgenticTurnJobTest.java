@@ -4802,8 +4802,11 @@ public class AgenticTurnJobTest {
 
     runWaitingTurn();
 
+    // The tool ran: the error is further along its flow, where the flow leads.
     assertThat(toolResults(requestBodies.get(1)))
-        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"anfang\"}]");
+        .contains("\"status\":\"finished\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"GESPERRT\",\"thrownAt\":\"anfang\"}]")
+        .doesNotContain("uncaughtError\"");
   }
 
   /**

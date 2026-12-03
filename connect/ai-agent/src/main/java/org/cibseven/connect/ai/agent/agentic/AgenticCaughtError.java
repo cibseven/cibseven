@@ -19,8 +19,13 @@ package org.cibseven.connect.ai.agent.agentic;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javax.script.ScriptException;
 
@@ -114,8 +119,8 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    * same activity is another error. A throw no tool stands for is kept with no watch, so it is
    * logged once.
    */
-  private static final ThreadLocal<List<Caught>> RECORDED_IN_SCOPE =
-      new ThreadLocal<List<Caught>>();
+  private static final ThreadLocal<Map<CommandContext, Set<List<Object>>>> RECORDED_IN_SCOPE =
+      new ThreadLocal<Map<CommandContext, Set<List<Object>>>>();
 
   /**
    * Clears what this thread caught or was offered in the command that closes, and only that: a
@@ -141,7 +146,13 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     }
     removeOf(UNCAUGHT, commandContext);
     removeOf(UNCAUGHT_IN_SCOPE, commandContext);
-    removeOf(RECORDED_IN_SCOPE, commandContext);
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
+    if (recorded != null) {
+      recorded.remove(commandContext);
+      if (recorded.isEmpty()) {
+        RECORDED_IN_SCOPE.remove();
+      }
+    }
   }
 
   /** Removes what {@code notes} holds of {@code command}, and the list once it is empty. */
@@ -185,8 +196,6 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     private final AgenticCaughtError watch;
     /** For a note of a watch on an agentic scope, the command invocation it was thrown in. */
     private final Object invocation;
-    /** For an error a watch recorded where it was thrown, the activity instance that threw it. */
-    private Object thrownBy;
 
     private Caught(CommandContext command, String attachedTo, String handlerActivityId,
         String errorCode, String exceptionClass) {
@@ -360,12 +369,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
       } else if (AgenticUncaughtErrorRecorder.activityOf(thrower) == null) {
         // At no activity: no tool stands for it (see toolExecutionOf). Said once per throw, at
         // debug: a handler further out may still catch it.
-        Object thrownBy = thrownBy(thrower);
-        if (!isRecorded(command, null, thrownBy, errorCode)) {
-          Caught unattributed = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
-              null, null);
-          unattributed.thrownBy = thrownBy;
-          note(RECORDED_IN_SCOPE, unattributed);
+        if (markRecorded(command, null, thrownBy(thrower), errorCode)) {
           LOG.debug("A BPMN error with code '{}' that nothing inside agentic scope '{}' caught was"
               + " thrown by execution '{}' of process instance '{}', which is at no activity; it"
               + " is recorded on no tool.", truncated(errorCode), attachedTo, thrower.getId(),
@@ -376,10 +380,7 @@ public class AgenticCaughtError extends ErrorEventDefinition {
         Object thrownBy = thrownBy(thrower);
         if (!isRecorded(command, this, thrownBy, errorCode)
             && AgenticUncaughtErrorRecorder.recordThrownBy(thrower, this, errorCode)) {
-          Caught recorded = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
-              null, this);
-          recorded.thrownBy = thrownBy;
-          note(RECORDED_IN_SCOPE, recorded);
+          markRecorded(command, this, thrownBy, errorCode);
         }
       }
     } catch (RuntimeException e) {
@@ -412,17 +413,32 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   /** Whether {@code watch} (null: none) recorded this throw already in {@code command}. */
   private static boolean isRecorded(CommandContext command, AgenticCaughtError watch,
       Object thrownBy, String errorCode) {
-    List<Caught> recorded = RECORDED_IN_SCOPE.get();
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
+    Set<List<Object>> ofCommand = (recorded == null) ? null : recorded.get(command);
+    return ofCommand != null && ofCommand.contains(Arrays.asList(watch, thrownBy, errorCode));
+  }
+
+  /**
+   * Notes that {@code watch} (null: none) recorded this throw in {@code command}. A set, not a
+   * list: a multi-instance tool may throw many times in one command. A watch defines no equality,
+   * so it is told by identity.
+   *
+   * @return false when it was noted already
+   */
+  private static boolean markRecorded(CommandContext command, AgenticCaughtError watch,
+      Object thrownBy, String errorCode) {
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
     if (recorded == null) {
-      return false;
+      recorded = new IdentityHashMap<CommandContext, Set<List<Object>>>();
+      RECORDED_IN_SCOPE.set(recorded);
     }
-    for (Caught one : recorded) {
-      if (one.command == command && one.watch == watch && thrownBy.equals(one.thrownBy)
-          && (errorCode == null ? one.errorCode == null : errorCode.equals(one.errorCode))) {
-        return true;
-      }
+    Set<List<Object>> ofCommand = recorded.get(command);
+    if (ofCommand == null) {
+      ofCommand = new HashSet<List<Object>>();
+      recorded.put(command, ofCommand);
+      command.registerCommandContextListener(FORGET);
     }
-    return false;
+    return ofCommand.add(Arrays.asList(watch, thrownBy, errorCode));
   }
 
   /**
@@ -478,8 +494,26 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     CAUGHT.set(new Caught(command, attachedTo, getHandlerActivityId(), errorCode, exceptionClass));
     // Caught after all, by this definition: what the others were offered on its way is moot.
     removeOf(UNCAUGHT, command);
-    removeOf(UNCAUGHT_IN_SCOPE, command);
+    // On its way only: an invocation around this one, sharing the command, keeps its notes.
+    removeOfInvocation(command, Context.getCommandInvocationContext());
     command.registerCommandContextListener(FORGET);
+  }
+
+  /** Removes the notes of watches on scopes that {@code invocation} of {@code command} made. */
+  private static void removeOfInvocation(CommandContext command, Object invocation) {
+    List<Caught> noted = UNCAUGHT_IN_SCOPE.get();
+    if (noted == null) {
+      return;
+    }
+    for (Iterator<Caught> it = noted.iterator(); it.hasNext();) {
+      Caught one = it.next();
+      if (one.command == command && one.invocation == invocation) {
+        it.remove();
+      }
+    }
+    if (noted.isEmpty()) {
+      UNCAUGHT_IN_SCOPE.remove();
+    }
   }
 
   /**

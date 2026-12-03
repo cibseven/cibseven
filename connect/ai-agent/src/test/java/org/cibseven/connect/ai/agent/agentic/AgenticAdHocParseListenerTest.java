@@ -208,6 +208,25 @@ public class AgenticAdHocParseListenerTest {
   }
 
   /**
+   * The recorder runs before the model's own end listeners: one of them may throw an error that a
+   * boundary event catches, which drops the note the recorder takes (CIB7-2438).
+   */
+  @Test
+  public void theRecorderRunsBeforeTheModelsEndListeners() {
+    deploy(process("<adHocSubProcess id='adHoc'>" + agentConnector(message())
+        + "<userTask id='pruefen'><extensionElements><camunda:executionListener event='end'"
+        + " expression='${true}' /></extensionElements></userTask>"
+        + "</adHocSubProcess>"));
+
+    assertThat(onActivity("pruefen", activity -> activity.getListeners(
+        org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END).size()))
+        .isGreaterThan(1);
+    assertThat(onActivity("pruefen", activity -> activity.getListeners(
+        org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END).get(0)
+        instanceof AgenticUncaughtErrorRecorder ? 1 : 0)).isOne();
+  }
+
+  /**
    * The handler the scope's watch names contains no activity, so the engine never takes it for an
    * event sub process around the activity that throws, and always asks the watch (CIB7-2438).
    */

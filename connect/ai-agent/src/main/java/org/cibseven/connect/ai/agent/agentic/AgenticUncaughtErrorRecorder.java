@@ -21,6 +21,7 @@ import org.cibseven.bpm.engine.delegate.ExecutionListener;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
 import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
+import org.cibseven.bpm.engine.impl.pvm.process.TransitionImpl;
 import org.cibseven.connect.ai.agent.impl.AdHocResults;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -115,7 +116,20 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
       return false;
     }
     return AdHocResults.recordUncaughtError(at, AgenticToolEndRecorder.attachedTo(activity),
-        chainActivityOf(activity, scope), errorCode, isInCalledProcess(thrower, at));
+        withinOf(at, activity, scope), errorCode, isInCalledProcess(thrower, at));
+  }
+
+  /**
+   * The activity of the scope's own flow an error thrown by {@code at} is within. On a flow that
+   * leaves {@code activity} of that flow: where the flow leads, as {@code activity} ran.
+   */
+  static String withinOf(ExecutionEntity at, ActivityImpl activity, ScopeImpl scope) {
+    TransitionImpl flow = at.getTransition();
+    if (flow != null && flow.getSource() == activity && activity.getFlowScope() == scope
+        && flow.getDestination() instanceof ActivityImpl) {
+      return chainActivityOf((ActivityImpl) flow.getDestination(), scope);
+    }
+    return chainActivityOf(activity, scope);
   }
 
   /** Whether {@code thrower} is in a process that the call activity tool {@code at} called. */

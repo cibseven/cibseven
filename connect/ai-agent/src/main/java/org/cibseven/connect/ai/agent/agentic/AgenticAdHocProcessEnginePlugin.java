@@ -93,16 +93,12 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
         processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew()));
   }
 
-  /** A copy of {@code interceptors} with a new {@link AgenticCommandStart} last, in place of any. */
+  /** A copy of {@code interceptors} with a new {@link AgenticCommandStart} last, in place of all. */
   protected static List<CommandInterceptor> withCommandStart(List<CommandInterceptor> interceptors) {
     List<CommandInterceptor> copy = (interceptors == null)
         ? new ArrayList<CommandInterceptor>() : new ArrayList<CommandInterceptor>(interceptors);
-    for (CommandInterceptor interceptor : copy) {
-      if (interceptor instanceof AgenticCommandStart) {
-        copy.remove(interceptor);
-        break;
-      }
-    }
+    // Every one: one left behind would be wired into both chains.
+    copy.removeIf(interceptor -> interceptor instanceof AgenticCommandStart);
     copy.add(new AgenticCommandStart());
     return copy;
   }

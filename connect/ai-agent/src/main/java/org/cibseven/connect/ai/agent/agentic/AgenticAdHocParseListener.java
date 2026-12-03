@@ -264,11 +264,14 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     }
   }
 
-  /** The uncaught-error recorder on the end of {@code activity}, once. */
+  /**
+   * The uncaught-error recorder on the end of {@code activity}, once, and first: an end listener
+   * of the model may throw an error that a boundary event catches, which drops the pending note.
+   */
   protected static void addUncaughtErrorRecorder(ActivityImpl activity) {
     if (!activity.getBuiltInListeners(ExecutionListener.EVENTNAME_END)
         .contains(UNCAUGHT_ERROR_RECORDER)) {
-      activity.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER);
+      activity.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER, 0);
     }
   }
 

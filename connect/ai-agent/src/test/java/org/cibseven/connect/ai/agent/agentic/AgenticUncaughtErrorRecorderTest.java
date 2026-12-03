@@ -29,8 +29,11 @@ import java.io.ObjectStreamClass;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 
+import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
+import org.cibseven.bpm.engine.impl.interceptor.ProcessDataContext;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
@@ -211,6 +214,41 @@ public class AgenticUncaughtErrorRecorderTest {
         });
   }
 
+  /**
+   * An error caught in a command run inside another, in the same command context: the note the
+   * outer invocation made stays for the end of its task.
+   */
+  @Test
+  public void anErrorCaughtInANestedInvocationKeepsTheOuterNote() {
+    ActivityImpl scope = scopeIn(definition("agent:1", "agent"));
+    AgenticCaughtError watch = AgenticCaughtError.watchScope(scope, leafIn(scope));
+    ActivityImpl aufruf = scope.createActivity("aufruf");
+    ErrorEventDefinition boundary = new ErrorEventDefinition("fangen");
+    boundary.setErrorCode("INNEN");
+    AgenticCaughtError catching = new AgenticCaughtError(boundary, aufruf);
+
+    Context.setCommandContext(mock(CommandContext.class));
+    Context.setCommandInvocationContext(invocation());
+    AgenticCaughtError.Caught noted;
+    try {
+      assertThat(watch.catchesError("AUSSEN")).isFalse();
+      Context.setCommandInvocationContext(invocation());
+      try {
+        assertThat(catching.catchesError("INNEN")).isTrue();
+        AgenticCaughtError.takeCaughtOn(aufruf);
+      } finally {
+        Context.removeCommandInvocationContext();
+      }
+      noted = AgenticCaughtError.takeUncaughtIn(scope);
+    } finally {
+      Context.removeCommandInvocationContext();
+      Context.removeCommandContext();
+    }
+
+    assertThat(noted).isNotNull();
+    assertThat(noted.errorCode()).isEqualTo("AUSSEN");
+  }
+
   /** Recording that fails is logged, never thrown: the end it listens to must go on. */
   @Test
   public void aRecordingThatFailsIsLoggedNotThrown() throws Exception {
@@ -239,6 +277,13 @@ public class AgenticUncaughtErrorRecorderTest {
       assertThat(event.getFormattedMessage())
           .contains("Could not record that 'pruefen' ended in a BPMN error nothing caught");
     });
+  }
+
+  /** A command invocation that can be left again. */
+  private static CommandInvocationContext invocation() {
+    CommandInvocationContext invocation = mock(CommandInvocationContext.class);
+    when(invocation.getProcessDataContext()).thenReturn(mock(ProcessDataContext.class));
+    return invocation;
   }
 
   @SuppressWarnings("unchecked")

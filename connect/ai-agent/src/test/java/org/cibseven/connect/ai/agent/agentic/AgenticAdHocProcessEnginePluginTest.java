@@ -101,6 +101,19 @@ public class AgenticAdHocProcessEnginePluginTest {
     assertThat(log.list).noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN));
   }
 
+  /** Every command start already in a list is replaced: one left would sit in both chains. */
+  @Test
+  public void everyCommandStartInAListIsReplaced() {
+    AgenticCommandStart first = new AgenticCommandStart();
+    AgenticCommandStart second = new AgenticCommandStart();
+    List<CommandInterceptor> both = Arrays.<CommandInterceptor>asList(first, second);
+
+    List<CommandInterceptor> chain = AgenticAdHocProcessEnginePlugin.withCommandStart(both);
+
+    assertThat(chain).singleElement().isInstanceOf(AgenticCommandStart.class)
+        .isNotSameAs(first).isNotSameAs(second);
+  }
+
   /**
    * A plugin after this one that replaces the interceptor lists: the engine says so at start,
    * since BPMN errors are then attributed less precisely (CIB7-2438).
