@@ -73,13 +73,14 @@ final class StructuredAnswer {
   /** The answer is text, as without the parameter. */
   static final StructuredAnswer TEXT = new StructuredAnswer(null, null);
 
+  /** The Markdown code fence some models put around the answer despite being told not to. */
+  private static final String FENCE = "```";
+
   /**
-   * A Markdown code fence around the whole answer, which some models add despite being told: with
-   * or without a language tag, on lines of its own or on the line of the JSON.
+   * The language tag after an opening fence, such as {@code json}: followed by white space or by
+   * the JSON itself. Without backtracking over the answer, however long it is.
    */
-  private static final Pattern FENCED = Pattern.compile(
-      "^```[ \\t]*[a-zA-Z][\\w-]*(?:[ \\t]*\\n|[ \\t]+)(.*?)\\s*```$|^```\\s*(.*?)\\s*```$",
-      Pattern.DOTALL);
+  private static final Pattern FENCE_TAG = Pattern.compile("[ \\t]*+[a-zA-Z][\\w-]*+(?=[\\s\\[{])");
 
   /** How much of a bad answer goes into a message: enough to recognise it, not the whole text. */
   static final int ANSWER_EXCERPT_CHARS = 200;
@@ -244,10 +245,7 @@ final class StructuredAnswer {
       throw new InvalidAnswer("The agent gave no answer, where JSON was asked for.", null, null);
     }
     String json = answer.trim();
-    Matcher fenced = FENCED.matcher(json);
-    if (fenced.matches()) {
-      json = ((fenced.group(1) != null) ? fenced.group(1) : fenced.group(2)).trim();
-    }
+    json = unfenced(json);
     JsonNode node;
     try {
       node = JSON.readTree(json);
@@ -278,9 +276,10 @@ final class StructuredAnswer {
     try {
       failure = Validator.forSchema(schema).validate(new JsonParser(json).parse());
     } catch (StackOverflowError e) {
-      // A $ref that leads back to itself once the check steps into the answer.
+      // A $ref that leads back to itself once the check steps into the answer, or an answer
+      // nested deeper than the thread's stack lets the check follow.
       throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema:"
-          + " a $ref leads back to itself.", null, answer);
+          + " a $ref leads back to itself, or the answer is nested too deeply.", null, answer);
     } catch (RuntimeException e) {
       // JSON that Jackson read and json-sKema does not; not expected, but no incident either.
       throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema ("
@@ -313,6 +312,20 @@ final class StructuredAnswer {
           answer);
     }
     return JSON.convertValue(node, Object.class);
+  }
+
+  /**
+   * The answer without a code fence around the whole of it: with or without a language tag, on
+   * lines of its own (LF or CRLF) or on the line of the JSON, even right after the tag.
+   */
+  static String unfenced(String answer) {
+    if (answer.length() < 2 * FENCE.length() || !answer.startsWith(FENCE)
+        || !answer.endsWith(FENCE)) {
+      return answer;
+    }
+    String inner = answer.substring(FENCE.length(), answer.length() - FENCE.length());
+    Matcher tag = FENCE_TAG.matcher(inner);
+    return (tag.lookingAt() ? inner.substring(tag.end()) : inner).trim();
   }
 
   /** The failures that have no causes of their own: what is wrong, each where in the answer. */

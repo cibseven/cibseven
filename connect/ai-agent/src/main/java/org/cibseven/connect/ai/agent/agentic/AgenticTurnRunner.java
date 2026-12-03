@@ -341,8 +341,10 @@ public final class AgenticTurnRunner {
     response.put("output", answer);
     response.put("outputAiMeta", aiMeta);
     response.put("memoryId", memoryId(scopeExecution));
-    // No JSON: the loop wrote the answer. Present, so an output parameter ${outputJson} resolves.
+    // No JSON: the loop wrote the answer. Present, so an output parameter ${outputJson} or
+    // ${invalidResponseReason} resolves.
     response.put(AgentConnector.PARAM_NAME_OUTPUT_JSON, null);
+    response.put(INVALID_RESPONSE, null);
     return response;
   }
 

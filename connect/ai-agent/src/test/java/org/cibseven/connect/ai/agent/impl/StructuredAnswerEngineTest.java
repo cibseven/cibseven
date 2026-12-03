@@ -442,15 +442,17 @@ public class StructuredAnswerEngineTest {
   @Test
   public void atALimitTheParsedAnswerIsNull() throws IOException {
     replies.add("tool:worker");
-    start("json", () -> withModelCallLimit(adHocSubProcess(jsonInputs(SCHEMA))));
+    start("json", () -> withModelCallLimit(adHocSubProcess(jsonInputs(SCHEMA) + WHY)));
 
     ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
     TurnSteps.runToTheEnd(engine, pi.getId());
 
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
         .isEqualTo("callLimit");
-    assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("agentResult");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+        .containsKeys("agentResult", "why");
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 

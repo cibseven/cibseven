@@ -410,7 +410,8 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an expression can read,
    * {@link #PARAM_NAME_OUTPUT} keeps the text. A schema that is no JSON object, or no schema the
    * validator can read, fails the activity before the model is asked; so does one whose
-   * {@code $ref} leads back to itself.
+   * {@code $ref} leads back to itself at its root. A {@code $ref} cycle met only inside the answer
+   * (below {@code properties} or {@code items}) makes every answer that reaches it invalid.
    *
    * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
    * refuses most schemas that do not list every property as required. JSON Schema draft 2020-12

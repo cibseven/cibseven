@@ -212,10 +212,26 @@ public class StructuredAnswerTest {
         "```json {\"decision\": \"reject\"}```",
         "``` json\n{\"decision\": \"reject\"}\n```",
         "```\n{\"decision\": \"reject\"}\n```",
-        "```{\"decision\": \"reject\"}```")) {
+        "```{\"decision\": \"reject\"}```",
+        "```json\r\n{\"decision\": \"reject\"}\r\n```",
+        "```json{\"decision\": \"reject\"}```",
+        "```JSON  {\"decision\": \"reject\"}  ```")) {
       assertThat(((Map<?, ?>) json(SCHEMA).parse(answer)).get("decision"))
           .as(answer).isEqualTo("reject");
     }
+  }
+
+  /** A fence that is never closed costs no backtracking over a long answer. */
+  @Test
+  public void anOpenFenceOverALongAnswerIsQuick() {
+    StringBuilder answer = new StringBuilder("```");
+    for (int i = 0; i < 50000; i++) {
+      answer.append(' ');
+    }
+    answer.append("x");
+
+    org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),
+        () -> catchInvalid(json(SCHEMA), answer.toString()));
   }
 
   /** A key given twice is no answer the schema can check, whichever value would count. */
