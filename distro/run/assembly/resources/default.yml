@@ -109,6 +109,15 @@ cibseven:
   # `gpt-6-luna`. See CIB7-1415 for the full list of override hooks
   # (chat-log opt-out, content redaction, default model).
   #
+  # To set a default reasoning effort for tasks without `reasoningEffort`
+  # (it goes to every provider and model), set ONE of:
+  #
+  #   JVM arg:  -Dcibseven.connect.ai-agent.defaultReasoningEffort=<effort>
+  #   Env var:  CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT=<effort>
+  #
+  # `none` is still sent where OpenAI requires it (gpt-6-luna with tools).
+  # Details: https://docs.cibseven.org/manual/latest/reference/connect/ai-agent-connector/installation/#setting-the-default-reasoning-effort
+  #
   # Chat memory is stored as a process variable, so it survives restarts and
   # works with multiple engine replicas. To restore the old JVM-local behaviour
   # (single node only, memory lost on restart), set ONE of:

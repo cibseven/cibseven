@@ -17,11 +17,15 @@
 package org.cibseven.connect.ai.agent.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.util.Map;
+import java.util.function.Function;
 
 import org.cibseven.connect.ai.agent.AgentConnector;
+import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.cibseven.connect.ai.agent.AgentRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -44,10 +48,18 @@ import dev.langchain4j.model.openai.OpenAiResponsesChatRequestParameters;
 public class AgentConnectorReasoningTest {
 
   private AgentConnectorImpl connector;
+  private ServerDefaultsIsolation serverDefaults;
 
   @BeforeEach
   public void setUp() {
     connector = new AgentConnectorImpl();
+    // No server default or OPENAI_BASE_URL from the real environment of the build machine.
+    serverDefaults = ServerDefaultsIsolation.isolate();
+  }
+
+  @AfterEach
+  public void tearDown() {
+    serverDefaults.restore();
   }
 
   // ── Setter / getter wiring ───────────────────────────────────────────────
@@ -165,6 +177,340 @@ public class AgentConnectorReasoningTest {
         Map.of("Authorization", "Bearer test"));
 
     assertThat(model).isInstanceOf(OpenAiResponsesChatModel.class);
+  }
+
+  // ── Effective reasoning effort (CIB7-3005) ───────────────────────────────
+
+  private static final String OPENAI = AgentConnectorConstants.DEFAULT_BASE_URL;
+
+  @Test
+  public void ticketCaseSendsNoneForDefaultModelWithTools() {
+    AgentRequest request = connector.createRequest();
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true))
+        .isEqualTo("none");
+  }
+
+  @Test
+  public void fallbackAlsoAppliesToExplicitDefaultModel() {
+    AgentRequest request = connector.createRequest().model(AgentConnectorConstants.DEFAULT_MODEL);
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true))
+        .isEqualTo("none");
+  }
+
+  @Test
+  public void fallbackMatchesOriginNotFullUrl() {
+    AgentRequest request = connector.createRequest();
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
+        "https://API.openai.com:443/v1/", true)).isEqualTo("none");
+  }
+
+  @Test
+  public void noReasoningEffortWithoutTools() {
+    AgentRequest request = connector.createRequest();
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, false)).isNull();
+  }
+
+  @Test
+  public void requestValueWins() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "medium");
+    AgentRequest request = connector.createRequest().reasoningEffort("low");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true))
+        .isEqualTo("low");
+  }
+
+  @Test
+  public void blankRequestValueCountsAsUnset() {
+    AgentRequest request = connector.createRequest().reasoningEffort("  ");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true))
+        .isEqualTo("none");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, false)).isNull();
+  }
+
+  @Test
+  public void serverDefaultAppliesToOtherEndpointWithoutTools() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "medium");
+    AgentRequest request = connector.createRequest().model("llama3");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
+        "http://localhost:11434/v1", false)).isEqualTo("medium");
+  }
+
+  @Test
+  public void serverDefaultAppliesOnResponsesPathWithTools() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "medium");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().reasoningSummary("auto"), OPENAI, true)).isEqualTo("medium");
+  }
+
+  @Test
+  public void serverDefaultFromEnv() {
+    setEnv("high");
+    AgentRequest request = connector.createRequest().model("gpt-6.1-terra");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, false))
+        .isEqualTo("high");
+  }
+
+  @Test
+  public void propertyWinsOverEnv() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+    setEnv("high");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true)).isEqualTo("low");
+  }
+
+  @Test
+  public void blankPropertyFallsThroughToEnv() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "  ");
+    setEnv("high");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true)).isEqualTo("high");
+  }
+
+  @Test
+  public void noFallbackOnOtherEndpoints() {
+    AgentRequest request = connector.createRequest();
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
+        "https://openrouter.ai/api/v1", true)).isNull();
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("openai/" + AgentConnectorConstants.DEFAULT_MODEL),
+        "https://openrouter.ai/api/v1", true)).isNull();
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
+        "http://localhost:11434/v1", true)).isNull();
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request,
+        "https://api.openai.com@attacker.test/v1", true)).isNull();
+  }
+
+  @Test
+  public void noFallbackForOtherModels() {
+    AgentRequest request = connector.createRequest().model("gpt-6.1-terra");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true)).isNull();
+  }
+
+  @Test
+  public void noFallbackWhenOperatorChangedDefaultModel() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_MODEL_PROPERTY, "gpt-6.1-terra");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI, true))
+        .isNull();
+  }
+
+  /** Matched exactly as sent: a padded name is not the default model and fails anyway. */
+  @Test
+  public void noFallbackForPaddedModelName() {
+    AgentRequest request = connector.createRequest()
+        .model(" " + AgentConnectorConstants.DEFAULT_MODEL + " ");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true)).isNull();
+  }
+
+  @Test
+  public void noFallbackOnResponsesPath() {
+    AgentRequest request = connector.createRequest().reasoningSummary("auto");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true)).isNull();
+  }
+
+  @Test
+  public void createChatModelSendsEffectiveValue() {
+    AgentRequest request = connector.createRequest();
+    request.reasoningEffort(AgentConnectorImpl.effectiveReasoningEffort(request, OPENAI, true));
+
+    ChatModel model = connector.createChatModel(request, "test-key", OPENAI, Map.of());
+
+    assertThat(model).isInstanceOf(OpenAiChatModel.class);
+    OpenAiChatRequestParameters params = (OpenAiChatRequestParameters) model.defaultRequestParameters();
+    assertThat(params.reasoningEffort()).isEqualTo("none");
+    assertThat(params.modelName()).isEqualTo(AgentConnectorConstants.DEFAULT_MODEL);
+  }
+
+  // ── execute() writes the effective value before createChatModel ──────────
+
+  @Test
+  public void executeSendsNoneWithLocalTool() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isEqualTo("none");
+  }
+
+  @Test
+  public void executeSendsNoneWithMcpServersOnly() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .mcpServers("[{\"url\": \"http://localhost:8081/mcp\"}]")))
+        .isEqualTo("none");
+  }
+
+  /** execute() and createChatModel pick the Responses API by the same rule. */
+  @Test
+  public void executeSendsNothingOnResponsesPathWithTool() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .reasoningSummary("auto")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isNull();
+  }
+
+  @Test
+  public void executeSendsNothingForEmptyMcpServerList() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .mcpServers("[]")))
+        .isNull();
+  }
+
+  /** Malformed mcpServers still fails where the MCP clients are set up, after the model. */
+  @Test
+  public void executeStillReportsMalformedMcpServersAfterCreateChatModel() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .mcpServers("not json")))
+        .isEqualTo("none");
+    assertThat(AgentConnectorImpl.declaresMcpServers("not json")).isTrue();
+    assertThat(AgentConnectorImpl.declaresMcpServers("[]")).isFalse();
+    assertThat(AgentConnectorImpl.declaresMcpServers("  ")).isFalse();
+    assertThat(AgentConnectorImpl.declaresMcpServers(null)).isFalse();
+  }
+
+  @Test
+  public void executeSendsNothingWithoutTools() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")))
+        .isNull();
+  }
+
+  @Test
+  public void executeSendsNothingForBlankRequestValueWithoutTools() {
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .reasoningEffort("  ")))
+        .isNull();
+  }
+
+  @Test
+  public void executeSendsNothingWithToolWhenOpenAiBaseUrlPointsElsewhere() {
+    // The resolved base URL decides, not the request's empty baseUrl.
+    ConnectorSettings.ENV_READER = name ->
+        AgentConnectorConstants.ENV_BASE_URL.equals(name) ? "http://localhost:11434/v1" : null;
+
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isNull();
+  }
+
+  /** Any other value fails there, so the fallback wins over a server default (CIB7-3005). */
+  @Test
+  public void fallbackWinsOverServerDefault() {
+    for (String serverDefault : new String[] { "low", "None", "high" }) {
+      System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, serverDefault);
+
+      assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+          true)).as(serverDefault).isEqualTo("none");
+    }
+  }
+
+  @Test
+  public void serverDefaultStillAppliesWhereTheFallbackDoesNot() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(), OPENAI,
+        false)).as("no tools").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().model("gpt-6.1-terra"), OPENAI, true))
+        .as("other model").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(connector.createRequest(),
+        "http://localhost:11434/v1", true)).as("other endpoint").isEqualTo("low");
+    assertThat(AgentConnectorImpl.effectiveReasoningEffort(
+        connector.createRequest().reasoningSummary("auto"), OPENAI, true))
+        .as("Responses API").isEqualTo("low");
+  }
+
+  @Test
+  public void executeSendsNoneWithToolEvenWithServerDefault() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isEqualTo("none");
+  }
+
+  @Test
+  public void executeSendsServerDefaultForOtherModelWithTool() {
+    System.setProperty(AgentConnectorConstants.DEFAULT_REASONING_EFFORT_PROPERTY, "low");
+
+    assertThat(reasoningEffortSeenByCreateChatModel(
+        connector -> connector.createRequest().agentName("agent").message("hi")
+            .model("gpt-6.1-terra")
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName())))
+        .isEqualTo("low");
+  }
+
+  // ── The caller's request keeps its own value ─────────────────────────────
+
+  @Test
+  public void executePutsTheCallersValueBack() {
+    for (String requested : new String[] { null, "  " }) {
+      AgentRequest[] request = new AgentRequest[1];
+
+      assertThat(reasoningEffortSeenByCreateChatModel(connector -> {
+        request[0] = connector.createRequest().agentName("agent").message("hi")
+            .reasoningEffort(requested)
+            .toolClasses(AgentConnectorImplCoverageTest.HelloTool.class.getName());
+        return request[0];
+      })).as("sent for %s", requested).isEqualTo("none");
+      assertThat(request[0].getReasoningEffort()).as("kept for %s", requested)
+          .isEqualTo(requested);
+    }
+  }
+
+  /**
+   * Runs {@code execute()} and returns the reasoning effort on the request when
+   * {@code createChatModel} is called. The override then aborts the run, so no model, tool or
+   * MCP server is contacted. Unless a test sets {@code OPENAI_BASE_URL}, the default base URL
+   * applies (see {@link #setUp()}).
+   */
+  private static String reasoningEffortSeenByCreateChatModel(
+      Function<AgentConnectorImpl, AgentRequest> requestFactory) {
+    String[] seen = new String[1];
+    boolean[] called = new boolean[1];
+    AgentConnectorImpl capturing = new AgentConnectorImpl() {
+      @Override
+      protected ChatModel createChatModel(AgentRequest request, String apiKey, String baseUrl,
+          Map<String, String> customHeaders) {
+        called[0] = true;
+        seen[0] = request.getReasoningEffort();
+        throw new IllegalStateException("stop after createChatModel");
+      }
+    };
+    Throwable thrown = catchThrowable(() -> capturing.execute(requestFactory.apply(capturing)));
+    Throwable root = thrown;
+    while (root != null && root.getCause() != null) {
+      root = root.getCause();
+    }
+    assertThat(root).hasMessage("stop after createChatModel");
+    assertThat(called[0]).isTrue();
+    return seen[0];
+  }
+
+  /** Simulates the env var for the server default. */
+  private static void setEnv(String reasoningEffort) {
+    ServerDefaultsIsolation.setConstantsEnvReader(
+        name -> AgentConnectorConstants.DEFAULT_REASONING_EFFORT_ENV_VAR.equals(name)
+            ? reasoningEffort : null);
   }
 
 }
