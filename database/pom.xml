@@ -26,7 +26,7 @@
     <version.sqlserver>12.8.2.jre11</version.sqlserver>
     <version.db2-11.5>11.5.0.0</version.db2-11.5>
     <version.db2>${version.db2-11.5}</version.db2>
-    <version.postgresql>42.7.13</version.postgresql>
+    <version.postgresql>42.7.14</version.postgresql>
     <version.liquibase>4.8.0</version.liquibase>
 
     <!-- needed for sql script and backward compatibility checks -->
@@ -52,6 +52,9 @@
       again. It defaults to the normal property. The jobs that test an externally hosted database
       pass the password twice: XML encoded as database.password, as is as database.password.raw. -->
     <database.password.raw>${database.password}</database.password.raw>
+
+    <!-- Ping pooled connections of the engine tests before use (camunda.cfg.xml of the engine). -->
+    <jdbcPingEnabled>false</jdbcPingEnabled>
 
   </properties>
 
@@ -586,6 +589,9 @@
         <database.url>jdbc:sqlserver://${database.host}:${database.port};databaseName=${database.name};encrypt=true;trustServerCertificate=false;loginTimeout=90</database.url>
         <!-- not a Testcontainers URL: undo the Testcontainers driver of the sqlserver profile -->
         <database.plugin.driver>${database.driver}</database.plugin.driver>
+        <!-- the Azure SQL gateway closes connections idle for 30 minutes: the pool of the cached test engine
+          would hand them out dead to the next test class that uses it -->
+        <jdbcPingEnabled>true</jdbcPingEnabled>
       </properties>
     </profile>
 

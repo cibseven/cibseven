@@ -810,11 +810,13 @@ public class HistoricExternalTaskLogTest {
         .externalTaskId(externalTaskId)
         .fetchedLog()
         .list();
+    // the table prefix is set when the tests run with -Pdb-table-prefix
+    String tablePrefix = engineRule.getProcessEngineConfiguration().getDatabaseTablePrefix();
     engineRule.getProcessEngineConfiguration()
         .getCommandExecutorTxRequired()
         .execute(commandContext -> {
           Connection connection = commandContext.getDbSqlSession().getSqlSession().getConnection();
-          try (PreparedStatement delete = connection.prepareStatement("DELETE FROM ACT_HI_EXT_TASK_LOG WHERE ID_ = ?")) {
+          try (PreparedStatement delete = connection.prepareStatement("DELETE FROM " + tablePrefix + "ACT_HI_EXT_TASK_LOG WHERE ID_ = ?")) {
             for (HistoricExternalTaskLog log : fetchedLogs) {
               delete.setString(1, log.getId());
               delete.executeUpdate();
