@@ -512,10 +512,14 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     scope.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, definitions);
   }
 
-  /** The first activity inside {@code scope}, depth first, that contains none, or null. */
+  /**
+   * The first activity inside {@code scope}, depth first, that contains none and has an id, or
+   * null. An id: the engine looks the handler up by it, and fails the propagation without one.
+   */
   protected static ActivityImpl firstLeaf(ScopeImpl scope) {
     for (ActivityImpl child : scope.getActivities()) {
-      ActivityImpl leaf = child.getActivities().isEmpty() ? child : firstLeaf(child);
+      ActivityImpl leaf = !child.getActivities().isEmpty() ? firstLeaf(child)
+          : (child.getId() == null) ? null : child;
       if (leaf != null) {
         return leaf;
       }

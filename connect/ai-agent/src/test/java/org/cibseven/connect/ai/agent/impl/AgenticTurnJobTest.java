@@ -4025,6 +4025,23 @@ public class AgenticTurnJobTest {
   }
 
   /**
+   * An activity without an id comes first in the scope: the watch's handler is one with an id,
+   * which the engine can look up, so the error is still recorded.
+   */
+  @Test
+  public void aTaskWithoutAnIdFirstLeavesTheErrorRecorded() throws IOException {
+    script.add(toolCall("buchen", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <task />      " + throwingTool("buchen", "KEIN_BESTAND"));
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"uncaughtError\"")
+        .contains("\"uncaughtErrors\":[{\"errorCode\":\"KEIN_BESTAND\",\"thrownAt\":\"buchen\"}]");
+  }
+
+  /**
    * A delegate throws an error nothing catches: the result says so, with the code only in a field.
    */
   @Test
