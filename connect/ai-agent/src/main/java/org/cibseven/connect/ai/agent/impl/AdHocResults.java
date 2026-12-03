@@ -185,22 +185,24 @@ public final class AdHocResults {
 
     /**
      * How many distinct uncaught BPMN errors one performance lists; the rest are only counted
-     * under {@link #NOT_LISTED}. Beyond it, the first error within each other activity of the
-     * tool's chain is listed for up to {@link #MAX_UNCAUGHT_ERRORS_EXEMPT} more. The tool's own
-     * first error, and the first it ended in itself (not one from a process it called), are always
-     * listed, so the agent learns the tool's code however many came first. When the tool is not
-     * known, the first error within every activity of the chain is listed, which the model bounds.
+     * under {@link #NOT_LISTED}. Past it, the first error within each other activity of the tool's
+     * chain is listed, up to {@link #MAX_UNCAUGHT_ERRORS_EXEMPT} of them (entries within the tool
+     * use none). The tool's own first error is always listed, and so is the first it ended in
+     * itself, which for a call activity tool never applies: its errors come from the called
+     * process. So the agent learns the tool's code however many came first. When the tool is not
+     * known (not started by the agent, or its state unreadable), the first error within every
+     * activity is listed, up to {@link #MAX_UNCAUGHT_ERRORS_TOOL_NOT_KNOWN} in all.
      */
     static final int MAX_UNCAUGHT_ERRORS = 10;
 
     /** How many errors beyond {@link #MAX_UNCAUGHT_ERRORS} may be listed as a chain's first. */
     static final int MAX_UNCAUGHT_ERRORS_EXEMPT = 5;
 
+    /** How many errors one performance lists at most while its tool is not known. */
+    static final int MAX_UNCAUGHT_ERRORS_TOOL_NOT_KNOWN = 30;
+
     /** Key of the entry that counts the throws not listed. */
     private static final String NOT_LISTED = "uncaughtErrorsNotListed";
-
-    /** Marks the counter when a throw it counts was within the tool. */
-    private static final String NOT_LISTED_IN_TOOL = "inTheTool";
 
     /** Marks the counter while every throw it counts is known to be further along the chain. */
     private static final String NOT_LISTED_FURTHER_ALONG = "furtherAlong";
@@ -471,7 +473,8 @@ public final class AdHocResults {
             toolId = calledTool(handle.getParent(), handle);
         } catch (RuntimeException e) {
             // The agent's state could not be read: record all the same, as for a tool not known.
-            LOG.debug("Could not tell the tool of performance '{}'.", handle.getId(), e);
+            LOG.warn("Could not tell the tool of performance '{}'; its BPMN errors that nothing"
+                    + " catches are listed as for a tool not known.", handle.getId(), e);
             toolId = null;
         }
         recordUncaughtErrorOn(handle, toolId, thrownAt, within, errorCode, fromCalledProcess);
@@ -525,8 +528,9 @@ public final class AdHocResults {
         boolean toolsOwn = inTheTool
                 && (!withinListed || (isToolEnd(uncaught, toolId) && !toolEndListed));
         // The first of another activity of the chain; all of them while the tool is not known.
-        boolean chainsFirst = !withinListed
-                && (toolId == null || exemptions < MAX_UNCAUGHT_ERRORS_EXEMPT);
+        boolean chainsFirst = !withinListed && (toolId == null
+                ? listed < MAX_UNCAUGHT_ERRORS_TOOL_NOT_KNOWN
+                : exemptions < MAX_UNCAUGHT_ERRORS_EXEMPT);
         if (same != null) {
             same.put(TIMES, Integer.valueOf(timesOf(same, TIMES) + 1));
         } else if (listed < MAX_UNCAUGHT_ERRORS || toolsOwn || chainsFirst) {
@@ -545,9 +549,6 @@ public final class AdHocResults {
                 if (!furtherAlong) {
                     notListed.remove(NOT_LISTED_FURTHER_ALONG);
                 }
-            }
-            if (inTheTool) {
-                notListed.put(NOT_LISTED_IN_TOOL, Boolean.TRUE);
             }
         }
         handle.setVariableLocal(INTERRUPTED, AdHocAgentState.javaSerialized(interrupted));
@@ -903,7 +904,8 @@ public final class AdHocResults {
      * listed are counted in {@code uncaughtErrorsNotListed}. {@code status} is
      * {@code uncaughtError} when one was thrown by the tool or inside it, ahead of
      * {@code interrupted}; thrown only further along its chain, the tool ran, unless a boundary
-     * event on it interrupted it.
+     * event on it interrupted it. The status follows the listed errors only, which always hold the
+     * tool's first. The count is said to be further along only when that is known.
      *
      * <p>A performance that completed gets no status here: the state block shows it as it did
      * before, and a tool result says {@code finished} itself.
@@ -964,8 +966,6 @@ public final class AdHocResults {
         for (Map<?, ?> one : interrupted) {
             if (one.get(NOT_LISTED) != null) {
                 notListed += timesOf(one, NOT_LISTED);
-                // Thrown in the tool: it did not complete, though the error is only counted.
-                uncaughtInTheTool |= Boolean.TRUE.equals(one.get(NOT_LISTED_IN_TOOL));
                 notListedFurtherAlong &= Boolean.TRUE.equals(one.get(NOT_LISTED_FURTHER_ALONG));
                 continue;
             }

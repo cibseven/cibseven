@@ -29,6 +29,8 @@ import java.io.ObjectStreamClass;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 
+import org.cibseven.bpm.engine.impl.context.Context;
+import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
@@ -166,6 +168,47 @@ public class AgenticUncaughtErrorRecorderTest {
   public void theSerialVersionIsTheReleasedOne() {
     assertThat(ObjectStreamClass.lookup(AgenticCaughtError.class).getSerialVersionUID())
         .isEqualTo(1L);
+  }
+
+  /**
+   * A throw at no activity is recorded on no tool and said once per throw, at debug, with its
+   * code on one line.
+   */
+  @Test
+  public void aThrowAtNoActivityIsLoggedOnce() throws Exception {
+    ActivityImpl scope = scopeIn(definition("agent:1", "agent"));
+    AgenticCaughtError watch = AgenticCaughtError.watchScope(scope, leafIn(scope));
+    ExecutionEntity atNone = mock(ExecutionEntity.class);
+    when(atNone.getId()).thenReturn("7");
+    when(atNone.getProcessInstanceId()).thenReturn("1");
+
+    Logger logger = (Logger) LoggerFactory.getLogger(AgenticCaughtError.class);
+    Level level = logger.getLevel();
+    logger.setLevel(Level.DEBUG);
+    ListAppender<ILoggingEvent> log = new ListAppender<ILoggingEvent>();
+    log.start();
+    logger.addAppender(log);
+    Field recorded = AgenticCaughtError.class.getDeclaredField("RECORDED_IN_SCOPE");
+    recorded.setAccessible(true);
+    Context.setCommandContext(mock(CommandContext.class));
+    Context.setExecutionContext(atNone);
+    try {
+      assertThat(watch.catchesError("GESPERRT\nX")).isFalse();
+      assertThat(watch.catchesError("GESPERRT\nX")).as("offered again").isFalse();
+    } finally {
+      Context.removeExecutionContext();
+      Context.removeCommandContext();
+      threadLocal(recorded.get(null)).remove();
+      logger.detachAppender(log);
+      logger.setLevel(level);
+    }
+
+    assertThat(log.list)
+        .filteredOn(event -> event.getFormattedMessage().contains("which is at no activity"))
+        .singleElement().satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.DEBUG);
+          assertThat(event.getFormattedMessage()).contains("'GESPERRT X'");
+        });
   }
 
   /** Recording that fails is logged, never thrown: the end it listens to must go on. */

@@ -4190,12 +4190,16 @@ public class AgenticTurnJobTest {
 
     runWaitingTurn();
 
-    assertThat(toolResults(requestBodies.get(1)))
-        .contains("\"status\":\"finished\"")
-        .contains("\"uncaughtErrorsNotListed\":3")
-        .contains("were thrown further along its flow, how many times in all is in"
-            + " uncaughtErrorsNotListed")
-        .doesNotContain("uncaughtError\"");
+    String result = toolResults(requestBodies.get(1));
+    JsonNode anfang = new ObjectMapper().readTree(result.trim());
+    assertThat(anfang.findValue("status").asText()).isEqualTo("finished");
+    assertThat(anfang.findValue("uncaughtErrors")).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS);
+    for (JsonNode listed : anfang.findValue("uncaughtErrors")) {
+      assertThat(listed.path("thrownAt").asText()).isEqualTo("werfen");
+    }
+    assertThat(anfang.findValue("uncaughtErrorsNotListed").asInt()).isEqualTo(3);
+    assertThat(result).contains("were thrown further along its flow, how many times in all is in"
+        + " uncaughtErrorsNotListed");
   }
 
   /** An error on a concurrent branch, offered to the scope twice, is recorded once. */

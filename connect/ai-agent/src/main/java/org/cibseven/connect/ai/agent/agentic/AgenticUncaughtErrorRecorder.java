@@ -77,8 +77,9 @@ public class AgenticUncaughtErrorRecorder implements ExecutionListener {
   /**
    * The execution of the tool {@code execution} belongs to: itself inside an agentic scope, else
    * the first calling execution that is (a call activity tool). Null outside every agentic scope,
-   * and for an execution at no activity: no reachable case is known, so it is not attributed (the
-   * watch logs it, see {@link AgenticCaughtError}).
+   * and for an execution at no activity: no reachable case is known, so it is not attributed.
+   * Callers handle that case first; the watch on the scope logs it (see
+   * {@link AgenticCaughtError}).
    */
   static ExecutionEntity toolExecutionOf(ExecutionEntity execution) {
     if (execution != null && activityOf(execution) == null) {

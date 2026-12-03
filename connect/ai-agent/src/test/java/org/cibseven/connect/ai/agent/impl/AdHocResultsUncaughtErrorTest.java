@@ -35,6 +35,12 @@ import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
 import org.cibseven.bpm.engine.variable.value.ObjectValue;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /** How the uncaught BPMN errors of one performance are recorded and shown (CIB7-2438). */
 public class AdHocResultsUncaughtErrorTest {
@@ -185,28 +191,65 @@ public class AdHocResultsUncaughtErrorTest {
   }
 
   /**
-   * A counter that counts an error in the tool makes the tool's status uncaughtError; one written
-   * before the counter knew where its errors were is worded without saying where.
+   * The status follows the listed errors only; a counter without the mark that all it counts is
+   * further along, one written by an earlier build too, is worded without saying where.
    */
   @Test
-  public void theCounterTellsTheStatusAndTheWording() {
+  public void theCounterTellsOnlyTheWording() {
     Map<String, Object> furtherAlong = new TreeMap<String, Object>();
     furtherAlong.put("thrownAt", "danach");
     furtherAlong.put("within", "danach");
     furtherAlong.put("errorCode", "E");
-    Map<String, Object> inTheTool = new TreeMap<String, Object>();
-    inTheTool.put("uncaughtErrorsNotListed", 2);
-    inTheTool.put("inTheTool", Boolean.TRUE);
-    Map<String, Object> shown = new LinkedHashMap<String, Object>();
-    AdHocResults.describeEnd(gathered(List.of(furtherAlong, inTheTool)), shown);
-    assertThat(shown.get("status")).isEqualTo("uncaughtError");
-
     Map<String, Object> older = new TreeMap<String, Object>();
     older.put("uncaughtErrorsNotListed", 2);
-    shown = new LinkedHashMap<String, Object>();
+    older.put("inTheTool", Boolean.TRUE);
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
     String note = AdHocResults.describeEnd(gathered(List.of(furtherAlong, older)), shown);
     assertThat(shown.get("status")).isNull();
-    assertThat(note).contains("were thrown in the tool or along its flow");
+    assertThat(note).startsWith("'buchen' ran;")
+        .contains("were thrown in the tool or along its flow");
+  }
+
+  /** The tool not known: the first errors of the activities are listed up to a hard bound. */
+  @Test
+  public void aToolNotKnownListsUpToItsBound() {
+    ExecutionEntity performance = performance();
+    int activities = AdHocResults.MAX_UNCAUGHT_ERRORS_TOOL_NOT_KNOWN + 3;
+    for (int i = 0; i < activities; i++) {
+      AdHocResults.recordUncaughtErrorOn(performance, null, "a" + i, "a" + i, "E" + i, false);
+    }
+
+    Map<String, Object> shown = describe();
+    assertThat((List<?>) shown.get("uncaughtErrors"))
+        .hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS_TOOL_NOT_KNOWN);
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(3);
+  }
+
+  /**
+   * The agent's state cannot be read: the error is recorded all the same, as for a tool not
+   * known, and said in the log.
+   */
+  @Test
+  public void anUnreadableStateStillRecordsTheError() {
+    ExecutionEntity performance = performance();
+    when(performance.getParent().getEventScopeExecutions())
+        .thenThrow(new IllegalStateException("kaputt"));
+    Logger logger = (Logger) LoggerFactory.getLogger(AdHocResults.class);
+    ListAppender<ILoggingEvent> log = new ListAppender<ILoggingEvent>();
+    log.start();
+    logger.addAppender(log);
+    try {
+      assertThat(AdHocResults.recordUncaughtError(performance, "buchen", "buchen", "X", false))
+          .isTrue();
+    } finally {
+      logger.detachAppender(log);
+    }
+
+    assertThat(describe().get("uncaughtErrors").toString()).contains("X");
+    assertThat(log.list).anySatisfy(event -> {
+      assertThat(event.getLevel()).isEqualTo(Level.WARN);
+      assertThat(event.getFormattedMessage()).contains("Could not tell the tool of performance");
+    });
   }
 
   /** The same error of the same activity again is counted on its entry, not listed again. */

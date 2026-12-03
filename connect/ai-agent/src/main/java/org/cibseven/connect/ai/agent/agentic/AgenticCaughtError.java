@@ -78,6 +78,9 @@ public class AgenticCaughtError extends ErrorEventDefinition {
 
   private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
 
+  /** How much of an error code a log line shows. */
+  private static final int MAX_LOGGED_CODE = 200;
+
   /** The precedence of a watch on a scope: below every engine definition, which is >= 0. */
   private static final int LAST = -1;
 
@@ -355,16 +358,18 @@ public class AgenticCaughtError extends ErrorEventDefinition {
         note(UNCAUGHT_IN_SCOPE,
             new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, this));
       } else if (AgenticUncaughtErrorRecorder.activityOf(thrower) == null) {
-        // At no activity: no tool stands for it (see toolExecutionOf). Said once per throw.
+        // At no activity: no tool stands for it (see toolExecutionOf). Said once per throw, at
+        // debug: a handler further out may still catch it.
         Object thrownBy = thrownBy(thrower);
         if (!isRecorded(command, null, thrownBy, errorCode)) {
           Caught unattributed = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
               null, null);
           unattributed.thrownBy = thrownBy;
           note(RECORDED_IN_SCOPE, unattributed);
-          LOG.warn("A BPMN error with code '{}' that nothing catches was thrown by execution '{}'"
-              + " of process instance '{}', which is at no activity; it is recorded on no tool.",
-              errorCode, thrower.getId(), thrower.getProcessInstanceId());
+          LOG.debug("A BPMN error with code '{}' that nothing inside agentic scope '{}' caught was"
+              + " thrown by execution '{}' of process instance '{}', which is at no activity; it"
+              + " is recorded on no tool.", truncated(errorCode), attachedTo, thrower.getId(),
+              thrower.getProcessInstanceId());
         }
       } else {
         // Known where it was thrown: recorded there, once.
@@ -392,6 +397,16 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     Object flow = (thrower.getTransition() == null) ? null : thrower.getTransition().getId();
     return thrower.getId() + "|" + thrower.getActivityInstanceId() + "|"
         + (activity == null ? null : activity.getId()) + "|" + flow;
+  }
+
+  /** {@code errorCode}, process data, on one line and cut for a log line. */
+  private static String truncated(String errorCode) {
+    if (errorCode == null) {
+      return null;
+    }
+    String oneLine = errorCode.replace('\r', ' ').replace('\n', ' ');
+    return (oneLine.length() <= MAX_LOGGED_CODE) ? oneLine
+        : oneLine.substring(0, MAX_LOGGED_CODE) + "...";
   }
 
   /** Whether {@code watch} (null: none) recorded this throw already in {@code command}. */
