@@ -412,9 +412,9 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * validator can read, fails the activity before the model is asked.
    *
    * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
-   * refuses most schemas that do not list every property as required. Draft 2020-12 unless
-   * {@code $schema} names another dialect; a {@code $ref} reaches the schema itself only, nothing
-   * is loaded from the network or the class path.
+   * refuses most schemas that do not list every property as required. JSON Schema draft 2020-12
+   * only: a {@code $schema} that names another dialect fails the activity. A {@code $ref} reaches
+   * the schema itself only, nothing is loaded from the network, the class path or a file.
    *
    * <p>Providers take only part of JSON Schema as structured output: OpenAI asks for an object at
    * the root ({@code "type": "object"}); Anthropic, reached directly or through Bedrock, asks for

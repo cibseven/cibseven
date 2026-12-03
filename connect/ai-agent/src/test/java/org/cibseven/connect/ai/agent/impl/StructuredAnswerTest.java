@@ -99,7 +99,31 @@ public class StructuredAnswerTest {
     assertThatThrownBy(() -> json("{\"$ref\": \"https://example.org/schema.json\"}"))
         .isInstanceOf(AgentConnectorException.class)
         .hasMessageContaining("cannot be used as a JSON Schema");
-    assertThatThrownBy(() -> json("{\"$ref\": \"classpath:logback-test.xml\"}"))
+    assertThatThrownBy(() -> json("{\"$ref\": \"classpath://logback-test.xml\"}"))
+        .isInstanceOf(AgentConnectorException.class)
+        .hasMessageContaining("cannot be used as a JSON Schema")
+        .hasMessageContaining("not loaded");
+    assertThatThrownBy(() -> json("{\"$ref\": \"file:///etc/hosts\"}"))
+        .isInstanceOf(AgentConnectorException.class)
+        .hasMessageContaining("not loaded");
+  }
+
+  /** Draft 2020-12 is the dialect; a schema may name it, and one that names another is refused. */
+  @Test
+  public void onlyDraft202012IsTaken() throws Exception {
+    StructuredAnswer named = json("{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\","
+        + " \"type\": \"object\", \"required\": [\"decision\"]}");
+    assertThatThrownBy(() -> named.parse("{}")).isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+
+    assertThatThrownBy(() -> json("{\"$schema\": \"http://json-schema.org/draft-07/schema#\"}"))
+        .isInstanceOf(AgentConnectorException.class)
+        .hasMessageContaining("only JSON Schema draft 2020-12 is supported");
+  }
+
+  /** A schema that is JSON but no schema fails at once, not at the first answer. */
+  @Test
+  public void aSchemaWithAWrongKeywordValueIsRefused() {
+    assertThatThrownBy(() -> json("{\"type\": 5}"))
         .isInstanceOf(AgentConnectorException.class)
         .hasMessageContaining("cannot be used as a JSON Schema");
   }
@@ -148,8 +172,9 @@ public class StructuredAnswerTest {
         "{\"decision\": \"maybe\", \"items\": [{\"amount\": -1}, {}]}"))
         .isInstanceOf(StructuredAnswer.InvalidAnswer.class)
         .hasMessageContaining("does not match the JSON Schema")
-        .hasMessageContaining("decision")
-        .hasMessageContaining("amount")
+        .hasMessageContaining("#/decision: ")
+        .hasMessageContaining("#/items/0/amount: -1 is lower than minimum 0")
+        .hasMessageContaining("#/items/1: required properties are missing: amount")
         .hasMessageContaining("Answer: {\"decision\": \"maybe\"");
   }
 

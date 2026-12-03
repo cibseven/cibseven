@@ -16,8 +16,11 @@
  */
 package org.cibseven.connect.ai.agent.impl;
 
+import java.io.InputStream;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,12 +28,14 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.Error;
-import com.networknt.schema.ExecutionConfig;
-import com.networknt.schema.Schema;
-import com.networknt.schema.SchemaException;
-import com.networknt.schema.SchemaRegistry;
-import com.networknt.schema.SpecificationVersion;
+import com.github.erosb.jsonsKema.JsonParser;
+import com.github.erosb.jsonsKema.PrepopulatedSchemaClient;
+import com.github.erosb.jsonsKema.Schema;
+import com.github.erosb.jsonsKema.SchemaClient;
+import com.github.erosb.jsonsKema.SchemaLoader;
+import com.github.erosb.jsonsKema.SchemaLoaderConfig;
+import com.github.erosb.jsonsKema.ValidationFailure;
+import com.github.erosb.jsonsKema.Validator;
 
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
@@ -53,9 +58,11 @@ import org.cibseven.connect.ai.agent.AgentRequest;
  * ({@link #parse}). JSON comes with a schema only: Anthropic and Bedrock take no JSON format
  * without one, and an answer without one gives the process no fields it can rely on.
  *
- * <p>The schema is checked by the networknt validator, on the dialect the schema names in
- * {@code $schema}, else draft 2020-12. It loads nothing from elsewhere: a {@code $ref} reaches
- * the schema itself and the dialects' meta-schemas, not the network nor the class path.
+ * <p>The schema is checked by json-sKema, on JSON Schema draft 2020-12, the only dialect it knows.
+ * It needs no Jackson, so it cannot clash with another module's validator on another Jackson. It
+ * loads nothing from elsewhere: a {@code $ref} reaches the schema itself and the meta-schemas
+ * json-sKema ships, not the network, the class path nor a file. Its own default client would
+ * load all three.
  */
 final class StructuredAnswer {
 
@@ -75,17 +82,20 @@ final class StructuredAnswer {
   private static final ObjectMapper JSON = new ObjectMapper()
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-  /** The meta-schemas of the dialects, the only documents a schema may load. */
-  private static final SchemaRegistry SCHEMAS = SchemaRegistry.withDefaultDialect(
-      SpecificationVersion.DRAFT_2020_12,
-      builder -> builder.schemaLoader(loader -> loader.allow(iri -> {
-        String location = String.valueOf(iri);
-        return location.startsWith("https://json-schema.org/")
-            || location.startsWith("http://json-schema.org/");
-      })));
+  /** The dialect json-sKema checks; a schema may name it in {@code $schema}, or no dialect. */
+  static final String DIALECT = "https://json-schema.org/draft/2020-12/schema";
 
-  private static final ExecutionConfig MESSAGES_IN_ENGLISH =
-      ExecutionConfig.builder().locale(Locale.ENGLISH).build();
+  /** Loads nothing: a document the schema refers to that is not a meta-schema is refused. */
+  private static final SchemaClient LOADS_NOTHING = new SchemaClient() {
+    @Override
+    public InputStream get(URI uri) {
+      throw new IllegalArgumentException("a $ref to another document is not loaded: " + uri);
+    }
+  };
+
+  /** The meta-schemas of draft 2020-12, which json-sKema ships, the only documents it may read. */
+  private static final SchemaClient META_SCHEMAS_ONLY =
+      new PrepopulatedSchemaClient(LOADS_NOTHING, Collections.<URI, String>emptyMap());
 
   private final String schemaText;
   private final Schema schema;
@@ -118,17 +128,24 @@ final class StructuredAnswer {
       throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
           + "' must be a JSON object, a JSON Schema.");
     }
+    JsonNode dialect = schemaNode.get("$schema");
+    if (dialect != null && !DIALECT.equals(dialect.asText().replaceAll("#$", ""))) {
+      throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
+          + "' names the dialect " + dialect + ": only JSON Schema draft 2020-12 is supported."
+          + " Leave '$schema' out, or name " + DIALECT + ".");
+    }
+    String text = schemaNode.toString();
     Schema schema;
     try {
-      schema = SCHEMAS.getSchema(schemaNode);
-      // References resolve on first use; a schema that cannot be used fails here, not at the
+      // References are resolved here, so a schema that cannot be used fails now, not at the
       // first answer.
-      schema.initializeValidators();
-    } catch (SchemaException | IllegalArgumentException e) {
+      schema = new SchemaLoader(new JsonParser(text).parse(),
+          new SchemaLoaderConfig(META_SCHEMAS_ONLY)).load();
+    } catch (RuntimeException e) {
       throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_RESPONSE_SCHEMA
           + "' cannot be used as a JSON Schema: " + e.getMessage(), e);
     }
-    return new StructuredAnswer(schemaNode.toString(), schema);
+    return new StructuredAnswer(text, schema);
   }
 
   boolean isJson() {
@@ -193,23 +210,43 @@ final class StructuredAnswer {
       throw new InvalidAnswer("The agent's answer is not valid JSON (" + e.getOriginalMessage()
           + "): " + excerpt(answer));
     }
-    List<Error> errors = schema.validate(node,
-        context -> context.setExecutionConfig(MESSAGES_IN_ENGLISH));
-    if (!errors.isEmpty()) {
+    ValidationFailure failure;
+    try {
+      failure = Validator.forSchema(schema).validate(new JsonParser(json).parse());
+    } catch (RuntimeException e) {
+      // JSON that Jackson read and json-sKema does not; not expected, but no incident either.
+      throw new InvalidAnswer("The agent's answer cannot be checked against the JSON Schema ("
+          + e.getMessage() + "): " + excerpt(answer));
+    }
+    if (failure != null) {
+      List<String> errors = new ArrayList<String>();
+      collectErrors(failure, errors);
       StringBuilder message = new StringBuilder(
           "The agent's answer does not match the JSON Schema:");
-      int shown = 0;
-      for (Error error : errors) {
-        if (shown == ERRORS_SHOWN) {
-          message.append(" (and ").append(errors.size() - shown).append(" more)");
+      for (int i = 0; i < errors.size(); i++) {
+        if (i == ERRORS_SHOWN) {
+          message.append(" (and ").append(errors.size() - i).append(" more)");
           break;
         }
-        message.append(shown == 0 ? " " : "; ").append(error.toString());
-        shown++;
+        message.append(i == 0 ? " " : "; ").append(errors.get(i));
       }
       throw new InvalidAnswer(message.append(". Answer: ").append(excerpt(answer)).toString());
     }
     return JSON.convertValue(node, Object.class);
+  }
+
+  /**
+   * What is wrong, each where in the answer: the failures that have no causes of their own, as
+   * {@code #/items/0/amount: -1 is lower than minimum 0}.
+   */
+  private static void collectErrors(ValidationFailure failure, List<String> errors) {
+    if (failure.getCauses().isEmpty()) {
+      errors.add(failure.getInstance().getLocation().getPointer() + ": " + failure.getMessage());
+      return;
+    }
+    for (ValidationFailure cause : failure.getCauses()) {
+      collectErrors(cause, errors);
+    }
   }
 
   /** The start of an answer, for a message. */
