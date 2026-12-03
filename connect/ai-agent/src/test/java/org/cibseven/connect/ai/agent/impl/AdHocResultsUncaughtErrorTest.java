@@ -46,8 +46,7 @@ public class AdHocResultsUncaughtErrorTest {
   public void theToolsOwnErrorIsListedBeyondTheCap() {
     ExecutionEntity performance = performance();
     for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS + 2; i++) {
-      assertThat(AdHocResults.recordUncaughtError(performance, "danach", "danach", "E" + i,
-          false)).isTrue();
+      record(performance, "danach", "danach", "E" + i);
     }
     record(performance, "buchen", "buchen", "IM_WERKZEUG");
     record(performance, "buchen", "buchen", "NOCH_EINER");
@@ -119,6 +118,95 @@ public class AdHocResultsUncaughtErrorTest {
     assertThat(shown.get("uncaughtErrors").toString()).contains("IM_WERKZEUG");
     assertThat(shown.get("uncaughtErrorsNotListed")).isNull();
     assertThat(shown.get("status")).isEqualTo("uncaughtError");
+  }
+
+  /** The tool's own first errors past the cap leave the other activities all their exemptions. */
+  @Test
+  public void theExemptionsDoNotDependOnTheOrder() {
+    ExecutionEntity performance = performance();
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      record(performance, "danach", "danach", "E" + i);
+    }
+    record(performance, "innen", "buchen", "INNEN");
+    record(performance, "buchen", "buchen", "IM_WERKZEUG");
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS_EXEMPT; i++) {
+      record(performance, "innen" + i, "kette" + i, "K" + i);
+    }
+
+    Map<String, Object> shown = describe();
+    assertThat((List<?>) shown.get("uncaughtErrors")).hasSize(
+        AdHocResults.MAX_UNCAUGHT_ERRORS + 2 + AdHocResults.MAX_UNCAUGHT_ERRORS_EXEMPT);
+    assertThat(shown.get("uncaughtErrorsNotListed")).isNull();
+  }
+
+  /**
+   * A call activity tool: an error from the process it called takes no place of the error the
+   * tool ended in itself, which is listed past the cap.
+   */
+  @Test
+  public void anErrorFromACalledProcessTakesNoPlaceOfTheToolsEnd() {
+    ExecutionEntity performance = performance();
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      record(performance, "danach", "danach", "E" + i);
+    }
+    record(performance, "buchen", "buchen", "ZWEIG_1", true);
+    record(performance, "buchen", "buchen", "ZWEIG_2", true);
+    record(performance, "buchen", "buchen", "ENDE", false);
+
+    Map<String, Object> shown = describe();
+    assertThat(shown.get("uncaughtErrors").toString()).contains("ZWEIG_1").contains("ENDE")
+        .doesNotContain("ZWEIG_2");
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(1);
+  }
+
+  /**
+   * The tool not known: the first error within each activity of the chain is listed, past the
+   * exemptions too; what is counted is worded without saying where.
+   */
+  @Test
+  public void aToolNotKnownListsTheFirstErrorOfEachActivity() {
+    ExecutionEntity performance = performance();
+    for (int i = 0; i < AdHocResults.MAX_UNCAUGHT_ERRORS; i++) {
+      AdHocResults.recordUncaughtErrorOn(performance, null, "danach", "danach", "E" + i, false);
+    }
+    int further = AdHocResults.MAX_UNCAUGHT_ERRORS_EXEMPT + 2;
+    for (int i = 0; i < further; i++) {
+      AdHocResults.recordUncaughtErrorOn(performance, null, "innen" + i, "kette" + i, "K" + i,
+          false);
+    }
+    AdHocResults.recordUncaughtErrorOn(performance, null, "danach", "danach", "NOCH", false);
+
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered(), shown);
+    assertThat((List<?>) shown.get("uncaughtErrors"))
+        .hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + further);
+    assertThat(shown.get("uncaughtErrorsNotListed")).isEqualTo(1);
+    assertThat(note).contains("were thrown in the tool or along its flow");
+  }
+
+  /**
+   * A counter that counts an error in the tool makes the tool's status uncaughtError; one written
+   * before the counter knew where its errors were is worded without saying where.
+   */
+  @Test
+  public void theCounterTellsTheStatusAndTheWording() {
+    Map<String, Object> furtherAlong = new TreeMap<String, Object>();
+    furtherAlong.put("thrownAt", "danach");
+    furtherAlong.put("within", "danach");
+    furtherAlong.put("errorCode", "E");
+    Map<String, Object> inTheTool = new TreeMap<String, Object>();
+    inTheTool.put("uncaughtErrorsNotListed", 2);
+    inTheTool.put("inTheTool", Boolean.TRUE);
+    Map<String, Object> shown = new LinkedHashMap<String, Object>();
+    AdHocResults.describeEnd(gathered(List.of(furtherAlong, inTheTool)), shown);
+    assertThat(shown.get("status")).isEqualTo("uncaughtError");
+
+    Map<String, Object> older = new TreeMap<String, Object>();
+    older.put("uncaughtErrorsNotListed", 2);
+    shown = new LinkedHashMap<String, Object>();
+    String note = AdHocResults.describeEnd(gathered(List.of(furtherAlong, older)), shown);
+    assertThat(shown.get("status")).isNull();
+    assertThat(note).contains("were thrown in the tool or along its flow");
   }
 
   /** The same error of the same activity again is counted on its entry, not listed again. */
@@ -210,7 +298,13 @@ public class AdHocResultsUncaughtErrorTest {
   /** Records on {@code performance}, a performance of the tool 'buchen'. */
   private static void record(ExecutionEntity performance, String thrownAt, String within,
       String code) {
-    AdHocResults.recordUncaughtErrorOn(performance, "buchen", thrownAt, within, code, false);
+    record(performance, thrownAt, within, code, false);
+  }
+
+  private static void record(ExecutionEntity performance, String thrownAt, String within,
+      String code, boolean fromCalledProcess) {
+    AdHocResults.recordUncaughtErrorOn(performance, "buchen", thrownAt, within, code,
+        fromCalledProcess);
   }
 
   /** The entry of the performance as the state block shows it. */
@@ -224,9 +318,13 @@ public class AdHocResultsUncaughtErrorTest {
   }
 
   private Map<String, Object> gathered() {
+    return gathered(variables.get("adHocAgentInterruptedBy"));
+  }
+
+  private static Map<String, Object> gathered(Object interruptedBy) {
     Map<String, Object> gathered = new TreeMap<String, Object>();
     gathered.put("activityId", "buchen");
-    gathered.put("interruptedBy", variables.get("adHocAgentInterruptedBy"));
+    gathered.put("interruptedBy", interruptedBy);
     return gathered;
   }
 

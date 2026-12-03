@@ -107,8 +107,9 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   /**
    * The errors watches on agentic scopes recorded in this command: the engine offers one throw to
    * a scope once per execution of its own between thrower and scope, and it must be recorded once
-   * (CIB7-2438). Keyed by activity instance: another instance of the same activity is another
-   * error.
+   * (CIB7-2438). Keyed by watch, code and the throw ({@code thrownBy}): another instance of the
+   * same activity is another error. A throw no tool stands for is kept with no watch, so it is
+   * logged once.
    */
   private static final ThreadLocal<List<Caught>> RECORDED_IN_SCOPE =
       new ThreadLocal<List<Caught>>();
@@ -353,10 +354,22 @@ public class AgenticCaughtError extends ErrorEventDefinition {
         // Thrown from no operation: the end of the throwing task takes the note.
         note(UNCAUGHT_IN_SCOPE,
             new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, this));
+      } else if (AgenticUncaughtErrorRecorder.activityOf(thrower) == null) {
+        // At no activity: no tool stands for it (see toolExecutionOf). Said once per throw.
+        Object thrownBy = thrownBy(thrower);
+        if (!isRecorded(command, null, thrownBy, errorCode)) {
+          Caught unattributed = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
+              null, null);
+          unattributed.thrownBy = thrownBy;
+          note(RECORDED_IN_SCOPE, unattributed);
+          LOG.warn("A BPMN error with code '{}' that nothing catches was thrown by execution '{}'"
+              + " of process instance '{}', which is at no activity; it is recorded on no tool.",
+              errorCode, thrower.getId(), thrower.getProcessInstanceId());
+        }
       } else {
         // Known where it was thrown: recorded there, once.
         Object thrownBy = thrownBy(thrower);
-        if (!isRecorded(command, thrownBy, errorCode)
+        if (!isRecorded(command, this, thrownBy, errorCode)
             && AgenticUncaughtErrorRecorder.recordThrownBy(thrower, this, errorCode)) {
           Caught recorded = new Caught(command, attachedTo, getHandlerActivityId(), errorCode,
               null, this);
@@ -381,14 +394,15 @@ public class AgenticCaughtError extends ErrorEventDefinition {
         + (activity == null ? null : activity.getId()) + "|" + flow;
   }
 
-  /** Whether this watch recorded this throw already in {@code command}. */
-  private boolean isRecorded(CommandContext command, Object thrownBy, String errorCode) {
+  /** Whether {@code watch} (null: none) recorded this throw already in {@code command}. */
+  private static boolean isRecorded(CommandContext command, AgenticCaughtError watch,
+      Object thrownBy, String errorCode) {
     List<Caught> recorded = RECORDED_IN_SCOPE.get();
     if (recorded == null) {
       return false;
     }
     for (Caught one : recorded) {
-      if (one.command == command && one.watch == this && thrownBy.equals(one.thrownBy)
+      if (one.command == command && one.watch == watch && thrownBy.equals(one.thrownBy)
           && (errorCode == null ? one.errorCode == null : errorCode.equals(one.errorCode))) {
         return true;
       }

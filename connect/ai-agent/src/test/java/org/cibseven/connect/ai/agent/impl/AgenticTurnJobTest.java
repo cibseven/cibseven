@@ -4172,6 +4172,32 @@ public class AgenticTurnJobTest {
     assertThat(result.split("\"thrownAt\"", -1)).hasSize(AdHocResults.MAX_UNCAUGHT_ERRORS + 1);
   }
 
+  /**
+   * More errors nothing catches further along the chain than are listed: the engine tells the
+   * tool from the agent's call, so the count is worded as further along, and the tool ran.
+   */
+  @Test
+  public void errorsNotListedFurtherAlongTheChainLeaveTheToolFinished() throws IOException {
+    script.add(toolCall("anfang", "{}"));
+    script.add(answer("Gescheitert."));
+    startWith("      <serviceTask id='anfang' name='Anfang' camunda:expression='${true}' />"
+        + "      <sequenceFlow id='e0' sourceRef='anfang' targetRef='werfen' />"
+        + "      <serviceTask id='werfen' name='Werfen' camunda:class='"
+        + ThrowsTheCode.class.getName() + "'><extensionElements><camunda:field name='code'>"
+        + "<camunda:expression>E${loopCounter}</camunda:expression></camunda:field>"
+        + "</extensionElements><multiInstanceLoopCharacteristics><loopCardinality>13"
+        + "</loopCardinality></multiInstanceLoopCharacteristics></serviceTask>");
+
+    runWaitingTurn();
+
+    assertThat(toolResults(requestBodies.get(1)))
+        .contains("\"status\":\"finished\"")
+        .contains("\"uncaughtErrorsNotListed\":3")
+        .contains("were thrown further along its flow, how many times in all is in"
+            + " uncaughtErrorsNotListed")
+        .doesNotContain("uncaughtError\"");
+  }
+
   /** An error on a concurrent branch, offered to the scope twice, is recorded once. */
   @Test
   public void anErrorOnAConcurrentBranchIsRecordedOnce() throws IOException {
