@@ -95,11 +95,13 @@
     <file>
       <source>src/start-cibseven.bat</source>
       <filtered>true</filtered>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory></outputDirectory>
     </file>
     <file>
       <source>src/start-cibseven.sh</source>
       <filtered>true</filtered>
+      <lineEnding>unix</lineEnding>
       <outputDirectory></outputDirectory>
       <fileMode>0755</fileMode>
     </file>
@@ -125,10 +127,12 @@
     </file>
     <file>
       <source>src/wildfly/standalone.conf</source>
+      <lineEnding>unix</lineEnding>
       <outputDirectory>server/wildfly-${version.wildfly}/bin/</outputDirectory>
     </file>
     <file>
       <source>src/wildfly/standalone.conf.bat</source>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory>server/wildfly-${version.wildfly}/bin/</outputDirectory>
     </file>
   </files>
