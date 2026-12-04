@@ -63,6 +63,21 @@ public final class AgenticTurnRunner {
   /** Where the answer goes when the agent's connector has no output parameters. */
   public static final String DEFAULT_RESULT_VARIABLE = "agentOutput";
 
+  /**
+   * Where the answer parsed as JSON goes when the agent's connector has no output parameters
+   * (CIB7-2170): written after every turn of an agent with a {@code responseSchema}, null when the
+   * turn ends without a valid answer (one while work runs, an invalid one, a limit), so a gateway
+   * finds it from the first turn on and never reads the fields of an earlier turn's answer.
+   */
+  public static final String DEFAULT_JSON_RESULT_VARIABLE = "agentOutputJson";
+
+  /**
+   * The response parameter that says the answer is not the JSON the connector's
+   * {@code responseSchema} asked for, and why (CIB7-2170). The turn ends with the outcome
+   * {@link AgenticOutcome#INVALID_RESPONSE}.
+   */
+  public static final String INVALID_RESPONSE = "invalidResponseReason";
+
   private AgenticTurnRunner() {
   }
 
@@ -193,7 +208,11 @@ public final class AgenticTurnRunner {
       return;
     }
 
-    String outcome = AdHocAgentState.isCompletionRequested(scopeExecution)
+    // An answer that is not the JSON asked for says so first: the process branches on it rather
+    // than read a field that is not there (CIB7-2170). The scope goes on as it would otherwise.
+    String outcome = (response.get(INVALID_RESPONSE) != null)
+        ? AgenticOutcome.INVALID_RESPONSE
+        : AdHocAgentState.isCompletionRequested(scopeExecution)
         ? AgenticOutcome.COMPLETED
         : hasChildren(scopeExecution) ? AgenticOutcome.WAITING : AgenticOutcome.ENDED;
     writeAnswer(scopeExecution, response, outcome);
@@ -227,20 +246,43 @@ public final class AgenticTurnRunner {
       AgentConnectorVariableScope outputs = new AgentConnectorVariableScope(scopeExecution);
       outputs.read(withOutcome);
       Object aiMeta = response.get(AgentConnector.PARAM_NAME_OUTPUT_AI_META);
+      Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
       // One by one, as IoMapping.executeOutputParameters would, but not each in the engine's
-      // default format: the marker itself Java-serialized (see above), any other value through
+      // default format: the marker itself Java-serialized (see above), and so the answer parsed as
+      // JSON, a map or list of values of any type (CIB7-2170); any other value through
       // storable(), since EL hands ${output} over as a plain String, and a long one would not fit
       // its variable (CIB7-2165).
       for (OutputParameter parameter : io.getOutputParameters()) {
         Object value = parameter.getValueProvider().getValue(outputs);
-        scopeExecution.setVariable(parameter.getName(), (value != null && value == aiMeta)
-            ? AdHocAgentState.javaSerialized(value)
-            : storable(value));
+        scopeExecution.setVariable(parameter.getName(),
+            (value != null && (value == aiMeta || AdHocAgentState.isMapOrListOf(json, value)))
+                ? AdHocAgentState.javaSerialized(value)
+                : storable(value));
       }
       return;
     }
     scopeExecution.setVariable(DEFAULT_RESULT_VARIABLE, storable(response.get("output")));
     scopeExecution.setVariable(AgenticOutcome.DEFAULT_VARIABLE, outcome);
+    Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
+    if (json != null || asksForJson(io)) {
+      // Written after every turn of an agent that asks for JSON, null when the turn has none (an
+      // answer while work runs, an invalid one, a limit), so a gateway finds the variable from the
+      // first turn on and never reads the fields of an earlier turn's answer. Only by such an
+      // agent: another agentic scope of the instance leaves it alone.
+      scopeExecution.setVariable(DEFAULT_JSON_RESULT_VARIABLE,
+          AdHocAgentState.isMapOrListOf(json, json) ? AdHocAgentState.javaSerialized(json)
+              : storable(json));
+    }
+  }
+
+  /** Whether the agent's connector has a {@code responseSchema} input parameter (CIB7-2170). */
+  private static boolean asksForJson(IoMapping io) {
+    for (InputParameter parameter : io.getInputParameters()) {
+      if (AgentConnector.PARAM_NAME_RESPONSE_SCHEMA.equals(parameter.getName())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -299,6 +341,10 @@ public final class AgenticTurnRunner {
     response.put("output", answer);
     response.put("outputAiMeta", aiMeta);
     response.put("memoryId", memoryId(scopeExecution));
+    // No JSON: the loop wrote the answer. Present, so an output parameter ${outputJson} or
+    // ${invalidResponseReason} resolves.
+    response.put(AgentConnector.PARAM_NAME_OUTPUT_JSON, null);
+    response.put(INVALID_RESPONSE, null);
     return response;
   }
 
@@ -508,6 +554,15 @@ public final class AgenticTurnRunner {
     } catch (Exception e) {
       throw new ProcessEngineException(message, e);
     }
+  }
+
+  /**
+   * Whether an answer now ends the agent's work: nothing it started still runs, or it called
+   * {@code completeScope}. Only such an answer is the structured one a {@code responseSchema} asks
+   * for (CIB7-2170); one while work runs is text, and the turn's outcome is waiting.
+   */
+  public static boolean answerEndsTheWork(ExecutionEntity scopeExecution) {
+    return AdHocAgentState.isCompletionRequested(scopeExecution) || !hasChildren(scopeExecution);
   }
 
   protected static boolean hasChildren(ExecutionEntity scopeExecution) {

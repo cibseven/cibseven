@@ -23,6 +23,10 @@
          newer (LangChain4j 1.24.0 does). -->
     <version.opennlp>2.5.12</version.opennlp>
     <version.pdfbox>3.0.8</version.pdfbox>
+    <!-- JSON Schema check of a structured answer (CIB7-2170). json-sKema needs no Jackson: networknt's
+         validator would, and its 3.x, which the MCP REST API brings into the same Run folder, has the
+         same class names on Jackson 3. -->
+    <version.json-skema>0.33.0</version.json-skema>
   </properties>
 
   <dependencyManagement>
@@ -63,6 +67,13 @@
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-agentic-mcp</artifactId>
       <version>${version.langchain4j-beta}</version>
+    </dependency>
+
+    <!-- Checks a structured answer against the JSON Schema of the task (CIB7-2170). -->
+    <dependency>
+      <groupId>com.github.erosb</groupId>
+      <artifactId>json-sKema</artifactId>
+      <version>${version.json-skema}</version>
     </dependency>
 
     <!-- RAG: local embedding model (no external service required) -->

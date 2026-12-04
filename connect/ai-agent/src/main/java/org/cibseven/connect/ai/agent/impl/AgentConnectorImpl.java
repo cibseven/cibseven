@@ -44,6 +44,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.cibseven.bpm.BpmPlatform;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.delegate.BpmnError;
 import org.cibseven.bpm.engine.history.HistoricProcessInstance;
 import org.cibseven.bpm.engine.identity.Group;
 import org.cibseven.connect.ai.agent.agentic.AdHocAgentState;
@@ -52,6 +53,7 @@ import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
 import org.cibseven.connect.ai.agent.agentic.AgenticScopes;
 import org.cibseven.connect.ai.agent.agentic.AgenticToolCatalogParser;
+import org.cibseven.connect.ai.agent.agentic.AgenticTurnRunner;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
 import org.cibseven.bpm.engine.impl.context.Context;
@@ -235,6 +237,8 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   @Override
   public AgentResponse execute(AgentRequest request) {
     checkEndpoints(request);
+    // Before anything is built or connected: a format or schema that cannot be used fails here.
+    final StructuredAnswer requestedFormat = StructuredAnswer.of(request);
 
     List<Object> tools = resolveToolInstances(request);
     String baseUrl = resolveBaseUrl(request);
@@ -289,6 +293,12 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       // Decided once per run: an agentic turn gets the scope's activities as tools,
       // the state block in its message and the scope's own loop bound.
       ExecutionEntity agenticScope = agenticTurnScope();
+      // In an agentic scope only the answer that ends the agent's work is the structured one: while
+      // work it started still runs, it answers in text, and the turn's outcome is waiting
+      // (CIB7-2170).
+      final StructuredAnswer answerFormat =
+          (agenticScope != null && !AgenticTurnRunner.answerEndsTheWork(agenticScope))
+              ? StructuredAnswer.TEXT : requestedFormat;
 
       // In an agentic scope the task message carries the turn's state up front:
       // what finished since the last turn, what still runs, where the turn counter
@@ -416,7 +426,16 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       AiServices<?> builder = AiServices.builder(agentClass)
           .chatModel(chatModel)
           .systemMessageProvider(chatMemoryId -> buildSystemPrompt(request, agenticScope != null));
-      if (contextBlock != null && !contextBlock.isEmpty()) {
+      // What the system prompt says about the answer's format, appended after templating as the
+      // context block is, so the braces of a schema reach the model as they are (CIB7-2170).
+      final String formatInstruction = answerFormat.instruction();
+      if (!formatInstruction.isEmpty()) {
+        // The instruction first, the block last: the memory drops the block by its place at the end.
+        builder.systemMessageTransformer(prompt -> appendContextBlock(
+            appendContextBlock(prompt, formatInstruction), contextBlock));
+        // The model is asked for JSON with every call, after tool results as well.
+        builder.chatRequestTransformer(answerFormat::applyTo);
+      } else if (contextBlock != null && !contextBlock.isEmpty()) {
         // The block is appended here rather than inside the provider because
         // LangChain4j runs the provider's output through PromptTemplate
         // (DefaultAiServices.prepareSystemMessage). Process-variable values are
@@ -565,6 +584,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         // not answered, and does so in the next step of the turn.
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
+      if (answerFormat.isJson()) {
+        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null);
+      }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
       // Every throwable, a checked one thrown without being declared included: the flush below
@@ -594,6 +616,34 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         ProcessStarterToolContext.restore(previousContext);
         MCP_APPLICATION_ERROR.remove();
       }
+    }
+  }
+
+  /**
+   * The final answer in the JSON format (CIB7-2170): parsed, and checked against the schema.
+   *
+   * <p>An answer that is not what was asked for is no incident. For the agent of an agentic ad hoc
+   * sub process it goes back with its reason, and the turn ends with the outcome
+   * {@code invalidResponse}; the conversation, with the answer in it, is kept as after any turn. On
+   * a service task it is a BPMN error, {@link AgentConnector#ERROR_CODE_INVALID_RESPONSE}, which an
+   * error boundary event catches. The answer is in the chat log either way.
+   */
+  static AgentResponse structured(String output, String memoryId, Map<String, Object> aiMeta,
+      StructuredAnswer answerFormat, boolean agenticTurn) {
+    try {
+      return new AgentResponseImpl(output, memoryId, aiMeta, false,
+          answerFormat.parse(output), null);
+    } catch (StructuredAnswer.InvalidAnswer e) {
+      // The reason only, without values of the answer: it may hold process data, which the log
+      // does not get by default.
+      LOG.warn("{} The {}.", e.reason(), agenticTurn
+          ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
+          : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'");
+      LOG.debug("The invalid answer: {}", e.getMessage());
+      if (agenticTurn) {
+        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
+      }
+      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
     }
   }
 

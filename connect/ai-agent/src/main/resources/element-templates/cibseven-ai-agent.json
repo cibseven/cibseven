@@ -209,6 +209,17 @@
           }
         },
         {
+          "label": "Answer JSON Schema",
+          "type": "Text",
+          "group": "agent",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match throws the BPMN error invalidResponse, for an error boundary event; without one, the path ends there. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object.",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
+          }
+        },
+        {
           "label": "Agent description",
           "type": "Text",
           "group": "agent",
@@ -417,6 +428,15 @@
           },
           "constraints": {
             "notEmpty": true
+          }
+        },
+        {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the answer parsed as JSON (${outputJson}), with an answer JSON Schema: a map for an object, so a gateway reads e.g. ${agentResult.decision}. Stored Java-serialized. Null without a schema. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
           }
         },
         {
