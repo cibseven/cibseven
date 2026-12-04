@@ -31,6 +31,8 @@ import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessObserver;
+import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
+import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.cibseven.bpm.engine.impl.core.model.PropertyKey;
 import org.cibseven.bpm.engine.impl.core.variable.mapping.InputParameter;
@@ -161,6 +163,91 @@ public class AgenticAdHocParseListenerTest {
     assertThat(ourListenersOn("sub")).isOne();
     assertThat(ourListenersOn("simpleTool")).isZero();
     assertThat(ourListenersOn("s1")).as("inside a tool: no tool").isZero();
+  }
+
+  /**
+   * Every user task, external task and delegate, in any process, gets the recorder once; nothing
+   * else does (CIB7-2438).
+   */
+  @Test
+  public void everyUserTaskAndExternalTaskRecordsAnErrorNothingCatchesOnce() {
+    deploy(process("<userTask id='draussen' /><adHocSubProcess id='adHoc'>"
+        + agentConnector(message())
+        + "<subProcess id='sub'><startEvent id='s1' /><sequenceFlow id='i1' sourceRef='s1'"
+        + " targetRef='innen' /><userTask id='innen' /><sequenceFlow id='i2' sourceRef='innen'"
+        + " targetRef='e1' /><endEvent id='e1' /></subProcess>"
+        + "<serviceTask id='worker' camunda:type='external' camunda:topic='buchen' />"
+        + "<serviceTask id='rechnen' camunda:expression='${1}' />"
+        + "<serviceTask id='klasse' camunda:class='java.lang.Object' />"
+        + "<serviceTask id='ausdruck' camunda:delegateExpression='${irgendwas}' />"
+        + "<sendTask id='senden' camunda:type='external' camunda:topic='senden' />"
+        + "<businessRuleTask id='regeln' camunda:type='external' camunda:topic='regeln' />"
+        + "<subProcess id='melden'><startEvent id='m0' />"
+        + "<sequenceFlow id='m1' sourceRef='m0' targetRef='zwischen' />"
+        + "<intermediateThrowEvent id='zwischen'><messageEventDefinition"
+        + " camunda:type='external' camunda:topic='zwischen' /></intermediateThrowEvent>"
+        + "<sequenceFlow id='m2' sourceRef='zwischen' targetRef='nachricht' />"
+        + "<endEvent id='nachricht'><messageEventDefinition camunda:type='external'"
+        + " camunda:topic='nachricht' /></endEvent></subProcess>"
+        + "</adHocSubProcess>"));
+
+    String[] recording = {"draussen", "innen", "worker", "senden", "regeln", "zwischen",
+        "nachricht", "klasse", "ausdruck"};
+    for (String id : recording) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id).isOne();
+    }
+    for (String id : new String[] {"adHoc", "sub", "s1", "e1", "rechnen", "melden", "m0"}) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id).isZero();
+    }
+
+    // Parsed again, from a cache emptied: still once.
+    config.getDeploymentCache().discardProcessDefinitionCache();
+    for (String id : recording) {
+      assertThat(uncaughtErrorRecordersOn(id)).as(id + ", parsed again").isOne();
+    }
+  }
+
+  /**
+   * The recorder runs before the model's own end listeners: one of them may throw an error that a
+   * boundary event catches, which drops the note the recorder takes (CIB7-2438).
+   */
+  @Test
+  public void theRecorderRunsBeforeTheModelsEndListeners() {
+    deploy(process("<adHocSubProcess id='adHoc'>" + agentConnector(message())
+        + "<userTask id='pruefen'><extensionElements><camunda:executionListener event='end'"
+        + " expression='${true}' /></extensionElements></userTask>"
+        + "</adHocSubProcess>"));
+
+    assertThat(onActivity("pruefen", activity -> activity.getListeners(
+        org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END).size()))
+        .isGreaterThan(1);
+    assertThat(onActivity("pruefen", activity -> activity.getListeners(
+        org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END).get(0)
+        instanceof AgenticUncaughtErrorRecorder ? 1 : 0)).isOne();
+  }
+
+  /**
+   * The handler the scope's watch names contains no activity, so the engine never takes it for an
+   * event sub process around the activity that throws, and always asks the watch (CIB7-2438).
+   */
+  @Test
+  public void theWatchsHandlerContainsNoActivity() {
+    deploy(agentic("<subProcess id='sub'><startEvent id='s1' /><sequenceFlow id='i1' sourceRef='s1'"
+        + " targetRef='e1' /><endEvent id='e1' /></subProcess><userTask id='simpleTool' />"));
+
+    int leaf = onActivity("adHoc", activity -> {
+      for (ErrorEventDefinition definition : activity.getProperties()
+          .get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+        if (definition instanceof AgenticCaughtError
+            && ((AgenticCaughtError) definition).isOnScope()) {
+          ActivityImpl handler = activity.getProcessDefinition()
+              .findActivity(definition.getHandlerActivityId());
+          return (handler != null && handler.getActivities().isEmpty()) ? 1 : 0;
+        }
+      }
+      return -1;
+    });
+    assertThat(leaf).as("a watch, whose handler contains no activity").isOne();
   }
 
   /**
@@ -2202,6 +2289,67 @@ public class AgenticAdHocParseListenerTest {
     assertThat(noted[1]).as("uncaught").isFalse();
   }
 
+  /** An agentic scope's watch comes last of its error definitions, once also when parsed again. */
+  @Test
+  public void theWatchForErrorsNothingCatchesIsTheScopesLastErrorDefinitionOnce() {
+    deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>" + onLimit("error")
+        + connectorElement(message()) + "</extensionElements><userTask id='innen' />"
+        + "</adHocSubProcess>"
+        + "<boundaryEvent id='helferLimit' attachedToRef='helfer'><errorEventDefinition />"
+        + "</boundaryEvent>"));
+    final String definitionId = engine.getRepositoryService()
+        .createProcessDefinitionQuery().latestVersion().singleResult().getId();
+
+    for (int parse = 0; parse < 2; parse++) {
+      List<ErrorEventDefinition> definitions = config.getCommandExecutorTxRequired()
+          .execute(new Command<List<ErrorEventDefinition>>() {
+            @Override
+            public List<ErrorEventDefinition> execute(CommandContext ctx) {
+              DeploymentCache cache = ctx.getProcessEngineConfiguration().getDeploymentCache();
+              cache.discardProcessDefinitionCache();
+              return cache.findDeployedProcessDefinitionById(definitionId).findActivity("helfer")
+                  .getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS);
+            }
+          });
+
+      assertThat(definitions).as("parse " + parse).isNotEmpty();
+      ErrorEventDefinition last = definitions.get(definitions.size() - 1);
+      assertThat(last).isInstanceOf(AgenticCaughtError.class);
+      assertThat(((AgenticCaughtError) last).isOnScope()).isTrue();
+      assertThat(definitions.stream().filter(d -> d instanceof AgenticCaughtError
+          && ((AgenticCaughtError) d).isOnScope()).count()).isOne();
+      assertThat(definitions.get(0).getHandlerActivityId()).isEqualTo("helferLimit");
+    }
+  }
+
+  /** A nested agent with a timer boundary event keeps that watch besides its own scope watch. */
+  @Test
+  public void aNestedAgentWithATimerOnItsBoundaryKeepsItsWatchAsATool() {
+    deploy(agentic("<adHocSubProcess id='helfer'><extensionElements>"
+        + connectorElement(message()) + "</extensionElements><userTask id='innen' />"
+        + "</adHocSubProcess>"
+        + "<boundaryEvent id='helferZeit' attachedToRef='helfer'><timerEventDefinition>"
+        + "<timeDuration>PT1H</timeDuration></timerEventDefinition></boundaryEvent>"));
+    final String definitionId = engine.getRepositoryService()
+        .createProcessDefinitionQuery().latestVersion().singleResult().getId();
+
+    List<ErrorEventDefinition> definitions = config.getCommandExecutorTxRequired()
+        .execute(new Command<List<ErrorEventDefinition>>() {
+          @Override
+          public List<ErrorEventDefinition> execute(CommandContext ctx) {
+            return ctx.getProcessEngineConfiguration().getDeploymentCache()
+                .findDeployedProcessDefinitionById(definitionId).findActivity("helfer")
+                .getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS);
+          }
+        });
+
+    assertThat(definitions).hasSize(2);
+    assertThat(definitions.get(0)).isInstanceOf(AgenticCaughtError.class);
+    assertThat(((AgenticCaughtError) definitions.get(0)).isOnScope()).isFalse();
+    assertThat(definitions.get(0).getHandlerActivityId()).isEqualTo("helferZeit");
+    assertThat(((AgenticCaughtError) definitions.get(1)).isOnScope()).isTrue();
+  }
+
   @Test
   public void onLimitWithoutTheConnectorMarksTheScopeAsAnAgent() {
     String model = process("<adHocSubProcess id='adHoc'><extensionElements>" + onLimit("error")
@@ -2880,7 +3028,9 @@ public class AgenticAdHocParseListenerTest {
 
   /**
    * How many listeners of ours sit on the activity, custom or built in. Counting all of them says
-   * nothing: the engine puts two on every activity of its own accord.
+   * nothing: the engine puts two on every activity of its own accord. Not counted either: the
+   * recorder of errors nothing catches, which sits on every user task and external task of every
+   * process and only records (CIB7-2438).
    *
    * <p>The deployment cache needs a command context, so this runs as a command.
    */
@@ -2891,12 +3041,27 @@ public class AgenticAdHocParseListenerTest {
           org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_START,
           org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END}) {
         for (Object listener : activity.getListeners(event)) {
-          if (listener.getClass().getName().startsWith("org.cibseven.connect.ai.agent.")) {
+          if (listener.getClass().getName().startsWith("org.cibseven.connect.ai.agent.")
+              && !(listener instanceof AgenticUncaughtErrorRecorder)) {
             mine++;
           }
         }
       }
       return mine;
+    });
+  }
+
+  /** How often the recorder of errors nothing catches is on the end of an activity. */
+  protected int uncaughtErrorRecordersOn(final String activityId) {
+    return onActivity(activityId, activity -> {
+      int recorders = 0;
+      for (Object listener : activity.getListeners(
+          org.cibseven.bpm.engine.delegate.ExecutionListener.EVENTNAME_END)) {
+        if (listener instanceof AgenticUncaughtErrorRecorder) {
+          recorders++;
+        }
+      }
+      return recorders;
     });
   }
 
