@@ -263,10 +263,8 @@ pipeline {
                         stage('engine-rest-UNIT-ee10-compatibility') {
                             steps { script { engineRestTest('ee10-compatibility') }}
                         }
-                    }
-                }
-                stage("quarkus") {
-                    stages {
+                        // Moved here to avoid build conflict with parallel engine-api-compatibility test,
+                        // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
                         stage('quarkus-extension') {
                             steps {
                                 script { withMaven {
