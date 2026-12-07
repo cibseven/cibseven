@@ -89,7 +89,7 @@
           "label": "Context variables",
           "type": "Text",
           "group": "context",
-          "description": "Process variables the agent sees as data, by name, separated by commas, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each and about 20000 in all, formatting included; a file or bytes variable shows only its name and type. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
+          "description": "Process variables the agent sees as data, separated by commas, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each, about 20000 in all with formatting; a file goes as its file name and mime type, bytes as their length, never the content. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
           "placeholder": "orderId,totalAmount,escalationReason",
           "binding": {
             "type": "camunda:inputParameter",
