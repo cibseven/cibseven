@@ -3,7 +3,7 @@
   "name": "CIB seven - AI Agent",
   "id": "org.cibseven.connect.ai.agent",
   "version": 2,
-  "description": "Element template for the cibseven-ai-agent connector.",
+  "description": "An AI agent answers the Message of this task with a language model. It can use tools, documents, process variables, chat memory and a knowledge base (RAG).",
   "icon": {
     "contents": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTkuNTAwMSAxLjAwMDAxTDYuODQzODUgNi44NDM3NkwxLjAwMDEgOS41MDAwMUw2Ljg0Mzg1IDEyLjE1NjNMOS41MDAxIDE4TDEyLjE1NjMgMTIuMTU2M0wxOC4wMDAxIDkuNTAwMDFMMTIuMTU2MyA2Ljg0Mzc2IiBmaWxsPSIjRTExRTE5Ii8+CjxwYXRoIGQ9Ik0xOCAxM0wxNi40Mzc1IDE2LjQzNzVMMTMgMThMMTYuNDM3NSAxOS41NjI1TDE4IDIzTDE5LjU2MjUgMTkuNTYyNUwyMyAxOEwxOS41NjI1IDE2LjQzNzUiIGZpbGw9IiMwRjIxMzMiLz4KPC9zdmc+Cg=="
   },
@@ -48,6 +48,7 @@
         },
         {
           "label": "Message",
+          "description": "Required. What the agent is asked, e.g. 'Summarize complaint ${complaintId}.' To give it a process value as data, apart from the request, list the variable under Context variables.",
           "type": "Text",
           "group": "input",
           "binding": {
@@ -62,7 +63,7 @@
           "label": "Instruction",
           "type": "Text",
           "group": "input",
-          "description": "System prompt for the LLM. Leave empty to use the bundled default prompt (generic CIB seven agent that uses any wired-in tools, RAG and chat memory). Override to specialise the agent for a concrete task. See 'Instruction mode' to control whether this value replaces or augments the bundled default.",
+          "description": "Rules for this agent beyond the Message, e.g. the policy of the case. Empty: the built-in prompt alone, a general agent that uses the tools, RAG and chat memory set here. Instruction mode says how the two are combined.",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "instruction"
@@ -73,7 +74,7 @@
           "type": "Dropdown",
           "group": "input",
           "value": "replace",
-          "description": "How 'Instruction' is combined with the bundled CIB seven default prompt. 'Replace' (default) uses only your instruction. 'Append' keeps the default and adds your instruction after it. 'Prepend' puts your instruction before the default. Ignored when 'Instruction' is empty.",
+          "description": "'Replace default' (preset): only your instruction; 'Append to default': after the built-in prompt; 'Prepend to default': before it. Ignored when Instruction is empty.",
           "choices": [
             { "name": "Replace default",    "value": "replace" },
             { "name": "Append to default",  "value": "append"  },
@@ -88,7 +89,7 @@
           "label": "Context variables",
           "type": "Text",
           "group": "context",
-          "description": "Comma-separated NAMES of process variables (not ${expressions}) that the agent may see, e.g. orderId,totalAmount,escalationReason. They are rendered into a <process-context> block appended to the system prompt, with name, type and value, and null stays distinguishable from an empty string. EVERY name listed here is required: if it cannot reach the model the activity fails and the agent is not invoked — list the exceptions under Optional context variables. Leave this field empty (default) to pass no process data at all. File and byte variables appear as a descriptor only. Limits: 4000 characters per value, counted on the value itself, and 20000 for the whole block; a required value that is longer fails the activity, naming the variable and its length, an optional one is sent cut with a marker. Access: the variables are read as process data, like any other service task reads them — no user's permissions are checked, whoever triggered the task and whether it runs synchronously or as a job. Security: everything listed here goes to the model provider as it is, so list only what the model may see. Tokens, passwords and keys belong in system variables (environment or system properties), as the connector's own OPENAI_API_KEY does, not in process variables listed here; do not build this list from all variable names. The connector's own variables (chat log, chat memory) are not meant to be listed either.",
+          "description": "Process variables the agent sees as data, by name, separated by commas, e.g. 'orderId, totalAmount': names, not ${expressions}. Up to 4000 characters each and 20000 in all; a file or bytes variable shows its name and type only. Each one is required unless Optional context variables names it: one that is not set, null or too long fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
           "placeholder": "orderId,totalAmount,escalationReason",
           "binding": {
             "type": "camunda:inputParameter",
@@ -99,7 +100,7 @@
           "label": "Optional context variables",
           "type": "Text",
           "group": "context",
-          "description": "Comma-separated subset of 'Context variables' that is allowed to be missing. If such a variable does not reach the model, the agent runs on and the block says why: (absent) when it is not set, null when it holds no value, (unreadable) when reading it failed. Use it for context that exists on only some paths — an escalation reason from a branch that is often skipped, a value from a previous loop iteration. This list only modifies names from 'Context variables'; a name that is not declared there is ignored with a warning. An empty string counts as a value. A variable not listed here fails the activity when it is not set, holds null, cannot be read, is longer than 4000 characters, or was dropped because the context block reached its size limit — list it here if any of these is acceptable; a value that is too long is then sent cut, with a marker.",
+          "description": "Those of the context variables that may be missing, e.g. 'escalationReason'. One that is not set, null or unreadable is reported to the agent as such, and a long one is cut. Empty: every one is required.",
           "placeholder": "escalationReason",
           "binding": {
             "type": "camunda:inputParameter",
@@ -110,7 +111,7 @@
           "label": "Documents",
           "type": "Text",
           "group": "documents",
-          "description": "Comma-separated NAMES of file or bytes process variables sent to the model with the message, which must not be empty. PDFs and images go as native attachments — a PDF as a PDF, an image as an image. Text, JSON, XML and YAML documents are inserted into the prompt as a delimited block and count in full as input tokens; they must decode in their charset (UTF-8 unless declared). Names, not ${expressions}: Connect strips the filename and mime type off a file value before the connector sees it. Every declared document must exist; a missing one fails the activity. Supported: application/pdf, image/jpeg (also as image/jpg, image/pjpeg), image/png (also as image/x-png), image/gif, image/webp, text/*, application/json, application/xml, application/yaml, application/x-yaml, and any */*+json or */*+xml type. Limits: 5 MB per document, 20 MB total, 10 documents. With chat memory, documents count for this turn only: memory keeps the message text, not the attachments (nor RAG content retrieved for that turn), so a later turn must declare them again. Access: read as process data without a permission check, like Context variables; list only files the model may see.",
+          "description": "File or bytes process variables sent with the Message, by name, separated by commas, e.g. 'invoicePdf, signatureScan'. Images and PDFs go as attachments; text, JSON, XML and YAML into the prompt. Not every provider takes a PDF: OpenAI and OpenRouter do, Anthropic's OpenAI-compatible API does not. Each must exist; at most 10, 5 MB each, 20 MB in all. Chat memory keeps the Message, not the documents.",
           "placeholder": "invoicePdf,signatureScan",
           "binding": {
             "type": "camunda:inputParameter",
@@ -121,7 +122,7 @@
           "label": "Document mime types",
           "type": "Text",
           "group": "documents",
-          "description": "JSON object of variable name → mime type, e.g. {\"scan\": \"image/png\"}. Required for every bytes variable, since raw bytes carry no mime type. Also overrides the mime type of a file variable when it is missing or wrong. For a text document the mime type can carry its charset, e.g. {\"notes\": \"text/plain; charset=ISO-8859-1\"}.",
+          "description": "JSON object of variable name to mime type, e.g. {\"scan\": \"image/png\"}. Needed for every bytes variable; also corrects a file's missing or wrong type. A text type may name its charset: \"text/plain; charset=ISO-8859-1\".",
           "placeholder": "{\"scan\": \"image/png\"}",
           "binding": {
             "type": "camunda:inputParameter",
@@ -133,7 +134,7 @@
           "type": "Dropdown",
           "group": "documents",
           "value": "",
-          "description": "Detail requested for image attachments. Higher levels cost more input tokens. Ignored for non-image documents.",
+          "description": "Detail asked for images: higher costs more input tokens. Ignored for other documents.",
           "choices": [
             { "name": "Auto (default)", "value": ""           },
             { "name": "Low",            "value": "LOW"        },
@@ -148,7 +149,7 @@
           "label": "Base URL",
           "type": "String",
           "group": "agent",
-          "description": "API base URL. Examples: https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama), etc. Other endpoints than OPENAI_BASE_URL need the API key field.",
+          "description": "API base URL, e.g. https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama). An endpoint other than OPENAI_BASE_URL needs the API key field.",
           "placeholder": "https://api.openai.com/v1",
           "binding": {
             "type": "camunda:inputParameter",
@@ -159,7 +160,7 @@
           "label": "Model",
           "type": "String",
           "group": "agent",
-          "description": "LLM model identifier, e.g. gpt-6-luna, claude-haiku-5-5, gemma-4-26b. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). On OpenRouter prefix with provider: openai/gpt-6-luna.",
+          "description": "The model's name, e.g. gpt-6-luna, claude-haiku-5-5, gemma-4-26b. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). On OpenRouter prefix with provider: openai/gpt-6-luna.",
           "placeholder": "gpt-6-luna",
           "binding": {
             "type": "camunda:inputParameter",
@@ -170,7 +171,7 @@
           "label": "API key",
           "type": "String",
           "group": "agent",
-          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY). Do not pass a key in a process variable: it is stored in the database and, at history level audit or full, in the history tables. Do not write it here either: the text is stored in the BPMN XML of the deployment. The server's key is only sent to the endpoint configured in OPENAI_BASE_URL.",
+          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY), which is sent only to OPENAI_BASE_URL. A key in a process variable is stored in the database and, at history level audit or full, in the history tables; a key written here, in the BPMN XML of the deployment.",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "apiKey"
@@ -180,7 +181,7 @@
           "label": "HTTP headers",
           "type": "Text",
           "group": "agent",
-          "description": "Additional request headers as a JSON object, e.g. {\"X-Request-Source\": \"cibseven\"}. A key or token written here is stored in the BPMN XML of the deployment, and one read from a process variable is stored with the variable: there is no server-side place for it yet.",
+          "description": "Extra request headers as a JSON object, e.g. {\"X-Request-Source\": \"cibseven\"}. A token written here is stored in the BPMN XML of the deployment, one read from a process variable is stored with the variable: there is no server-side place for it yet.",
           "placeholder": "{\"X-Request-Source\": \"cibseven\"}",
           "binding": {
             "type": "camunda:inputParameter",
@@ -191,7 +192,7 @@
           "label": "Reasoning effort",
           "type": "String",
           "group": "agent",
-          "description": "For reasoning models: none, low, medium, or high. Empty: 'none' for gpt-6-luna on OpenAI when tools are used and Reasoning summary is empty; otherwise the server default (cibseven.connect.ai-agent.defaultReasoningEffort or CIBSEVEN_CONNECT_AI_AGENT_DEFAULT_REASONING_EFFORT), else nothing is sent.",
+          "description": "For reasoning models: none, low, medium or high. Empty: none for OpenAI's gpt-6-luna with tools and no Reasoning summary; otherwise the server's default, if one is set.",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "reasoningEffort"
@@ -201,7 +202,7 @@
           "label": "Reasoning summary",
           "type": "String",
           "group": "agent",
-          "description": "For o-series models: auto, concise, or detailed.",
+          "description": "For OpenAI reasoning models: auto, concise or detailed. Set, the agent uses the Responses API, which not every provider offers, and sends no HTTP headers.",
           "placeholder": "auto",
           "binding": {
             "type": "camunda:inputParameter",
@@ -210,6 +211,7 @@
         },
         {
           "label": "Agent description",
+          "description": "Optional. Put at the start of the system prompt, before the instruction, e.g. 'Support agent for orders.'",
           "type": "Text",
           "group": "agent",
           "binding": {
@@ -221,7 +223,7 @@
           "label": "MCP servers",
           "type": "Text",
           "group": "tools",
-          "description": "JSON array of MCP server configs: [{\"name\": \"...\", \"url\": \"...\", \"headers\": {...}}]. The optional 'name' (1-32 chars of [a-zA-Z0-9_-]) is used as a prefix to disambiguate tool names across servers — the agent sees '<name>__<toolName>' instead of just '<toolName>', so two MCP servers exposing the same tool name no longer collide. When 'name' is omitted, the connector derives a slug from the URL host/port (e.g. localhost:8081 → 'localhost-8081'). Each entry's headers is a JSON object of header name → value. Use http://localhost:8080/mcp if the mcp-process-executor plugin is enabled on this instance. A key or token in headers is stored in the BPMN XML of the deployment, and one read from a process variable is stored with the variable: there is no server-side place for it yet.",
+          "description": "MCP servers as a JSON array, e.g. [{\"name\": \"engine\", \"url\": \"http://localhost:8081/mcp\"}]. The name (1-32 of a-z, A-Z, 0-9, _ and -) prefixes the server's tools, '<name>__<tool>'; without it, the host and port do. A token in headers is stored in the BPMN XML of the deployment, one read from a process variable is stored with the variable: there is no server-side place for it yet.",
           "placeholder": "[{\"name\": \"engine\", \"url\": \"http://localhost:8081/mcp\"}, {\"name\": \"krank\", \"url\": \"http://localhost:8082/mcp\", \"headers\": {\"X-Tenant\": \"sales\"}}]",
           "binding": {
             "type": "camunda:inputParameter",
@@ -232,7 +234,7 @@
           "label": "Tool classes",
           "type": "Text",
           "group": "tools",
-          "description": "Comma-separated fully-qualified class names of @Tool-annotated beans to register with the agent. Built-in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool — starts a CIB seven process by definition key, polls until it ends (or the retry budget is exhausted) and returns its output variables, so the LLM can launch a process and react to its result without orchestrating its own polling loop. Naming org.cibseven.connect.ai.agent.impl.AdHocSubProcessTool here has no effect: an agent configured with this connector on an adHocSubProcess element instead of a service task (template \"CIB seven AI Agent (ad hoc sub process)\") is given one tool per activity of that scope, plus completeScope, automatically.",
+          "description": "Class names of @Tool beans the agent may call, separated by commas. Built in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool starts a process by its key and returns its output variables when it ends. On an ad hoc sub process use the template \"CIB seven AI Agent (ad hoc sub process)\": its activities become the agent's tools.",
           "placeholder": "org.cibseven.connect.ai.agent.impl.ProcessStarterTool,com.example.MyTool,com.example.AnotherTool",
           "binding": {
             "type": "camunda:inputParameter",
@@ -258,7 +260,7 @@
           "label": "Memory ID",
           "type": "String",
           "group": "memory",
-          "description": "Conversation id, scoped to THIS process instance. Leave empty to start a new conversation (ID returned in output). Set ${memoryId} to reuse a known ID. In a loop use ${execution.getVariable('memoryId')}: creates memory on first iteration, reuses it on subsequent ones. Reusing the same ID in a different process instance does NOT continue the conversation. As a tool of an agentic ad hoc sub process, an empty ID is derived from the sub process instead: one conversation per entry (and per multi-instance instance), or one across entries when the sub process continues its conversation; it stays in the database until the process instance ends, and in the history after that. Max 222 ASCII characters; fewer where it has other characters, as the database counts the name in bytes.",
+          "description": "The conversation, within this process instance. Empty: a new one, whose id goes to the output Memory ID; to continue it, e.g. in a loop, ${execution.getVariable('memoryId')}. An id does not continue a conversation in another process instance. At most 222 ASCII characters.",
           "placeholder": "${execution.getVariable('memoryId')}",
           "condition": {
             "property": "useChatMemory",
@@ -273,7 +275,7 @@
           "label": "Chat memory max messages",
           "type": "String",
           "group": "memory",
-          "description": "Sliding window size: how many messages to retain. Older messages are dropped. Default: 20.",
+          "description": "How many messages the memory keeps; older ones are dropped. Default 20.",
           "value": "20",
           "condition": {
             "property": "useChatMemory",
@@ -289,7 +291,7 @@
           "type": "Dropdown",
           "group": "agent",
           "value": "",
-          "description": "Override the chat-log variable for this activity. 'No' skips the DB write (pair with an external audit sink for EU AI Act Art. 12 / 26(6) compliance).",
+          "description": "Whether this task keeps its chat log, the record of every model call, in a process variable. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
           "choices": [
             { "name": "Use global default", "value": ""         },
             { "name": "Yes",                "value": "${true}"  },
@@ -399,7 +401,7 @@
           "label": "Embedding model name",
           "type": "String",
           "group": "rag",
-          "description": "Name of the embedding model used to encode documents and queries. Default: AllMiniLmL6V2 (local, 384-dim). Use text-embedding-ada-002 for OpenAI: remote embeddings always call api.openai.com, not the Base URL, and get the API key only if the chat endpoint (Base URL, else OPENAI_BASE_URL) is OpenAI too, else OPENAI_API_KEY only if OPENAI_BASE_URL is OpenAI.",
+          "description": "Embedding model for documents and queries. Default: AllMiniLmL6V2 (local, 384 dimensions). text-embedding-ada-002 always calls api.openai.com, whatever the Base URL, and gets a key only when the chat endpoint is OpenAI too.",
           "placeholder": "AllMiniLmL6V2",
           "binding": {
             "type": "camunda:inputParameter",
@@ -421,7 +423,7 @@
         },
         {
           "label": "Output variable for AI-output marker (EU AI Act Art. 50(2))",
-          "description": "Process variable that will receive a machine-readable marker for AI-generated output (${outputAiMeta}): a Map with aiGenerated=true, runId, provider, model, responseId, generatedAt. Map it as a sibling of the agent response (e.g. agentOutput_aiMeta) so downstream tasks and history consumers can distinguish AI-generated values from human-authored ones. Leave the field unset to skip this output.",
+          "description": "Process variable for the marker of AI-generated output (${outputAiMeta}): aiGenerated, runId, provider, model, responseId, generatedAt. Leave the field unset to skip this output.",
           "type": "String",
           "value": "agentOutput_aiMeta",
           "binding": {
