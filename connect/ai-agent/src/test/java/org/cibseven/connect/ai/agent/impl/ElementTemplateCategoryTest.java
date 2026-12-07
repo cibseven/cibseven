@@ -76,7 +76,7 @@ public class ElementTemplateCategoryTest {
   }
 
   @Test
-  public void everyDescriptionSaysWhatTheTemplateDoes() throws IOException {
+  public void noDescriptionOnlyNamesTheConnector() throws IOException {
     for (String file : templates()) {
       assertThat(read(file).path("description").asText()).as(file)
           .isNotBlank()

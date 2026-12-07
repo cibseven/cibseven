@@ -84,6 +84,13 @@ public class ElementTemplateFieldOrderTest {
         .containsExactlyElementsOf(tail);
   }
 
+  /** Moving fields must not leave one twice: the modeler would write the parameter twice. */
+  @ParameterizedTest
+  @ValueSource(strings = {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"})
+  public void noFieldAppearsTwice(String file) throws IOException {
+    assertThat(connectorFields(file)).as(file).doesNotHaveDuplicates();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"})
   public void theInputAndTheAgentGroupsComeFirst(String file) throws IOException {
