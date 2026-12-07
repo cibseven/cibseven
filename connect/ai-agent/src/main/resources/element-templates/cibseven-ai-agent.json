@@ -89,7 +89,7 @@
           "label": "Context variables",
           "type": "Text",
           "group": "context",
-          "description": "Process variables the agent sees as data, separated by commas, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each, about 20000 in all with formatting; a file goes as its file name and mime type, bytes as their length, never the content. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
+          "description": "Process variables the agent sees as data, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each, about 20000 in all with formatting; a file goes as its file name and mime type, bytes as their length, never the content. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
           "placeholder": "orderId,totalAmount,escalationReason",
           "binding": {
             "type": "camunda:inputParameter",
@@ -192,7 +192,7 @@
           "label": "Reasoning effort",
           "type": "String",
           "group": "agent",
-          "description": "For reasoning models: none, low, medium or high. Empty: none for OpenAI's gpt-6-luna with tools and no Reasoning summary; otherwise the server's default, if one is set.",
+          "description": "For reasoning models: none, low, medium or high. Empty: none for OpenAI's gpt-6-luna with tools and no Reasoning summary; otherwise the server's default (cibseven.connect.ai-agent.defaultReasoningEffort), if one is set.",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "reasoningEffort"
@@ -202,7 +202,7 @@
           "label": "Reasoning summary",
           "type": "String",
           "group": "agent",
-          "description": "For OpenAI reasoning models: auto, concise or detailed. Set, the agent uses the Responses API, which not every provider offers, and the HTTP headers field is ignored.",
+          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers, and the HTTP headers field is ignored.",
           "placeholder": "auto",
           "binding": {
             "type": "camunda:inputParameter",
@@ -223,7 +223,7 @@
           "label": "MCP servers",
           "type": "Text",
           "group": "tools",
-          "description": "MCP servers as a JSON array, e.g. [{\"name\": \"engine\", \"url\": \"http://localhost:8081/mcp\"}]. The name (1-32 of a-z, A-Z, 0-9, _ and -) prefixes the server's tools, '<name>__<tool>'; without it, the host and port do. A token in headers is stored in the BPMN XML of the deployment, one read from a process variable is stored with the variable: there is no server-side place for it yet.",
+          "description": "MCP servers as a JSON array, e.g. [{\"name\": \"engine\", \"url\": \"http://localhost:8080/mcp\"}]. The name (1-32 of a-z, A-Z, 0-9, _ and -) prefixes the server's tools, '<name>__<tool>'; without it, the host and port do. A token in headers is stored in the BPMN XML of the deployment, one read from a process variable is stored with the variable: there is no server-side place for it yet.",
           "placeholder": "[{\"name\": \"engine\", \"url\": \"http://localhost:8081/mcp\"}, {\"name\": \"krank\", \"url\": \"http://localhost:8082/mcp\", \"headers\": {\"X-Tenant\": \"sales\"}}]",
           "binding": {
             "type": "camunda:inputParameter",
@@ -291,7 +291,7 @@
           "type": "Dropdown",
           "group": "agent",
           "value": "",
-          "description": "Whether this task keeps its chat log, the record of every model call, in a process variable. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
+          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, one per event. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
           "choices": [
             { "name": "Use global default", "value": ""         },
             { "name": "Yes",                "value": "${true}"  },
@@ -401,8 +401,8 @@
           "label": "Embedding model name",
           "type": "String",
           "group": "rag",
-          "description": "Embedding model for documents and queries. Default: AllMiniLmL6V2 (local, 384 dimensions). text-embedding-ada-002 always calls api.openai.com, whatever the Base URL; it gets the API key field when the chat endpoint is OpenAI, else the server's OPENAI_API_KEY when OPENAI_BASE_URL is OpenAI or unset.",
-          "placeholder": "AllMiniLmL6V2",
+          "description": "Empty: the local AllMiniLmL6V2 (384 dimensions). Any name set here, e.g. text-embedding-ada-002, is called at api.openai.com, whatever the Base URL; it gets the API key field when the chat endpoint is OpenAI, else the server's OPENAI_API_KEY when OPENAI_BASE_URL is OpenAI or unset.",
+          "placeholder": "text-embedding-ada-002",
           "binding": {
             "type": "camunda:inputParameter",
             "name": "embeddingModelName"
