@@ -291,7 +291,7 @@
           "type": "Dropdown",
           "group": "agent",
           "value": "",
-          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, one per event. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
+          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, one chunk of events per model call. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
           "choices": [
             { "name": "Use global default", "value": ""         },
             { "name": "Yes",                "value": "${true}"  },
