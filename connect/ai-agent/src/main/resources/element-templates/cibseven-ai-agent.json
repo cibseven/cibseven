@@ -17,9 +17,9 @@
   ],
   "groups": [
     { "id": "input",   "label": "Input"           },
-    { "id": "agent",  "label": "Agent"  },
     { "id": "context", "label": "Process context" },
     { "id": "documents", "label": "Documents"      },
+    { "id": "agent",  "label": "Agent"  },
     { "id": "tools",  "label": "Tools"  },
     { "id": "memory", "label": "Memory" },
     { "id": "rag",    "label": "RAG"    }
@@ -71,38 +71,6 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "instruction"
-          }
-        },
-        {
-          "label": "Model",
-          "type": "String",
-          "group": "agent",
-          "description": "The model's name, e.g. gpt-6-luna, claude-haiku-5-5, gemma-4-26b. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). On OpenRouter prefix with provider: openai/gpt-6-luna.",
-          "placeholder": "gpt-6-luna",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "model"
-          }
-        },
-        {
-          "label": "Base URL",
-          "type": "String",
-          "group": "agent",
-          "description": "API base URL, e.g. https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama). An endpoint other than OPENAI_BASE_URL needs the API key field.",
-          "placeholder": "https://api.openai.com/v1",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "baseUrl"
-          }
-        },
-        {
-          "label": "API key",
-          "type": "String",
-          "group": "agent",
-          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY), which is sent only to OPENAI_BASE_URL. A key in a process variable is stored in the database and, at history level audit or full, in the history tables; a key written here, in the BPMN XML of the deployment.",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "apiKey"
           }
         },
         {
@@ -179,6 +147,38 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "documentDetailLevel"
+          }
+        },
+        {
+          "label": "Base URL",
+          "type": "String",
+          "group": "agent",
+          "description": "API base URL, e.g. https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama). An endpoint other than OPENAI_BASE_URL needs the API key field.",
+          "placeholder": "https://api.openai.com/v1",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "baseUrl"
+          }
+        },
+        {
+          "label": "Model",
+          "type": "String",
+          "group": "agent",
+          "description": "The model's name, e.g. gpt-6-luna, claude-haiku-5-5, gemma-4-26b. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). On OpenRouter prefix with provider: openai/gpt-6-luna.",
+          "placeholder": "gpt-6-luna",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "model"
+          }
+        },
+        {
+          "label": "API key",
+          "type": "String",
+          "group": "agent",
+          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY), which is sent only to OPENAI_BASE_URL. A key in a process variable is stored in the database and, at history level audit or full, in the history tables; a key written here, in the BPMN XML of the deployment.",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "apiKey"
           }
         },
         {
@@ -291,26 +291,19 @@
           }
         },
         {
-          "label": "Output variable for agent response",
-          "description": "Process variable that will receive the agent's text response (${output}).",
-          "type": "String",
-          "value": "agentOutput",
+          "label": "Persist chat-log audit variable",
+          "type": "Dropdown",
+          "group": "agent",
+          "value": "",
+          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, usually one chunk of events per model call. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
+          "choices": [
+            { "name": "Use global default", "value": ""         },
+            { "name": "Yes",                "value": "${true}"  },
+            { "name": "No",                 "value": "${false}" }
+          ],
           "binding": {
-            "type": "camunda:outputParameter",
-            "source": "${output}"
-          },
-          "constraints": {
-            "notEmpty": true
-          }
-        },
-        {
-          "label": "Output variable for memory ID",
-          "description": "Process variable that will receive the chat memory id (${memoryId}). Leave the field unset to skip this output.",
-          "type": "String",
-          "value": "memoryId",
-          "binding": {
-            "type": "camunda:outputParameter",
-            "source": "${memoryId}"
+            "type": "camunda:inputParameter",
+            "name": "persistChatLog"
           }
         },
         {
@@ -420,19 +413,16 @@
           }
         },
         {
-          "label": "Persist chat-log audit variable",
-          "type": "Dropdown",
-          "group": "agent",
-          "value": "",
-          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, usually one chunk of events per model call. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
-          "choices": [
-            { "name": "Use global default", "value": ""         },
-            { "name": "Yes",                "value": "${true}"  },
-            { "name": "No",                 "value": "${false}" }
-          ],
+          "label": "Output variable for agent response",
+          "description": "Process variable that will receive the agent's text response (${output}).",
+          "type": "String",
+          "value": "agentOutput",
           "binding": {
-            "type": "camunda:inputParameter",
-            "name": "persistChatLog"
+            "type": "camunda:outputParameter",
+            "source": "${output}"
+          },
+          "constraints": {
+            "notEmpty": true
           }
         },
         {
@@ -443,6 +433,16 @@
           "binding": {
             "type": "camunda:outputParameter",
             "source": "${outputAiMeta}"
+          }
+        },
+        {
+          "label": "Output variable for memory ID",
+          "description": "Process variable that will receive the chat memory id (${memoryId}). Leave the field unset to skip this output.",
+          "type": "String",
+          "value": "memoryId",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${memoryId}"
           }
         }
       ]

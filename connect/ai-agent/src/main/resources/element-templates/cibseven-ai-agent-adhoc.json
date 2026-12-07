@@ -176,6 +176,38 @@
           "description": "The agent's task, e.g. 'Handle order ${orderNumber}.' Evaluated again for every model call, so it shows the current process data. To give the agent a value as data, apart from the task, list the variable under Context variables."
         },
         {
+          "label": "Context variables",
+          "type": "String",
+          "group": "input",
+          "description": "Process variables the agent sees as data, by name, separated by commas, e.g. 'customer, priority': the name of a variable, not a path into it, read as ${name} is read. Use it instead of ${name} in Message to give the agent a value as data, apart from your instructions. Before every model call the current values go to the agent with the state of this sub process, up to 4000 characters each and about 20000 in all. Each one is required unless Optional context variables names it: if it is not set or null, the step fails and, after the job's retries, the sub process gets an incident naming it. A file, bytes or a Java object reaches the agent by its name and type only, never its content. The chat log keeps a marker in place of each value; the value is in the variable's history. Never list tokens or passwords: the values go to the model's and the embedding's provider. Empty: none.",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "contextVariables"
+          },
+          "constraints": {
+            "pattern": {
+              "value": "^\\s*$|^\\s*[^,\\s${}]+\\s*(,\\s*[^,\\s${}]+\\s*)*$",
+              "message": "Names separated by single commas, none of them empty; no space inside a name, no $ or braces."
+            }
+          }
+        },
+        {
+          "label": "Optional context variables",
+          "type": "String",
+          "group": "input",
+          "description": "Those of the context variables above that may be missing, e.g. 'discount'. One that is not set is reported to the agent as such, a long one is cut, and one past the limit of all is left out and named. Empty: every one is required.",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "optionalContextVariables"
+          },
+          "constraints": {
+            "pattern": {
+              "value": "^\\s*$|^\\s*[^,\\s${}]+\\s*(,\\s*[^,\\s${}]+\\s*)*$",
+              "message": "Names separated by single commas, none of them empty; no space inside a name, no $ or braces."
+            }
+          }
+        },
+        {
           "label": "Instruction",
           "type": "Text",
           "group": "input",
@@ -183,38 +215,6 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "instruction"
-          }
-        },
-        {
-          "label": "Model",
-          "type": "String",
-          "group": "agent",
-          "description": "LLM model identifier. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). Prefer a model built for agentic tool calling, gpt-6-luna or stronger. On OpenRouter prefix with provider: openai/gpt-6-luna.",
-          "placeholder": "gpt-6-luna",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "model"
-          }
-        },
-        {
-          "label": "Base URL",
-          "type": "String",
-          "group": "agent",
-          "description": "API base URL. Examples: https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama), etc.",
-          "placeholder": "https://api.openai.com/v1",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "baseUrl"
-          }
-        },
-        {
-          "label": "API key",
-          "type": "String",
-          "group": "agent",
-          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY). Do not pass a key in a process variable: it is stored in the database and, at history level audit or full, in the history tables. Do not write it here either: the text is stored in the BPMN XML of the deployment.",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "apiKey"
           }
         },
         {
@@ -253,35 +253,35 @@
           }
         },
         {
-          "label": "Context variables",
+          "label": "Base URL",
           "type": "String",
-          "group": "input",
-          "description": "Process variables the agent sees as data, by name, separated by commas, e.g. 'customer, priority': the name of a variable, not a path into it, read as ${name} is read. Use it instead of ${name} in Message to give the agent a value as data, apart from your instructions. Before every model call the current values go to the agent with the state of this sub process, up to 4000 characters each and about 20000 in all. Each one is required unless Optional context variables names it: if it is not set or null, the step fails and, after the job's retries, the sub process gets an incident naming it. A file, bytes or a Java object reaches the agent by its name and type only, never its content. The chat log keeps a marker in place of each value; the value is in the variable's history. Never list tokens or passwords: the values go to the model's and the embedding's provider. Empty: none.",
+          "group": "agent",
+          "description": "API base URL. Examples: https://api.openai.com/v1 (OpenAI, default), https://openrouter.ai/api/v1 (OpenRouter), http://localhost:11434/v1 (Ollama), etc.",
+          "placeholder": "https://api.openai.com/v1",
           "binding": {
             "type": "camunda:inputParameter",
-            "name": "contextVariables"
-          },
-          "constraints": {
-            "pattern": {
-              "value": "^\\s*$|^\\s*[^,\\s${}]+\\s*(,\\s*[^,\\s${}]+\\s*)*$",
-              "message": "Names separated by single commas, none of them empty; no space inside a name, no $ or braces."
-            }
+            "name": "baseUrl"
           }
         },
         {
-          "label": "Optional context variables",
+          "label": "Model",
           "type": "String",
-          "group": "input",
-          "description": "Those of the context variables above that may be missing, e.g. 'discount'. One that is not set is reported to the agent as such, a long one is cut, and one past the limit of all is left out and named. Empty: every one is required.",
+          "group": "agent",
+          "description": "LLM model identifier. Empty: the server's default model, gpt-6-luna (the default can be configured on the server). Prefer a model built for agentic tool calling, gpt-6-luna or stronger. On OpenRouter prefix with provider: openai/gpt-6-luna.",
+          "placeholder": "gpt-6-luna",
           "binding": {
             "type": "camunda:inputParameter",
-            "name": "optionalContextVariables"
-          },
-          "constraints": {
-            "pattern": {
-              "value": "^\\s*$|^\\s*[^,\\s${}]+\\s*(,\\s*[^,\\s${}]+\\s*)*$",
-              "message": "Names separated by single commas, none of them empty; no space inside a name, no $ or braces."
-            }
+            "name": "model"
+          }
+        },
+        {
+          "label": "API key",
+          "type": "String",
+          "group": "agent",
+          "description": "Leave empty to use the server's key (environment variable OPENAI_API_KEY). Do not pass a key in a process variable: it is stored in the database and, at history level audit or full, in the history tables. Do not write it here either: the text is stored in the BPMN XML of the deployment.",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "apiKey"
           }
         },
         {
@@ -336,26 +336,28 @@
           }
         },
         {
-          "label": "Output variable for agent response",
-          "description": "Process variable that will receive the agent's text response (${output}). Applied after every turn, so it holds the last turn's answer.",
-          "type": "String",
-          "value": "agentOutput",
+          "label": "Persist chat-log audit variable",
+          "type": "Dropdown",
+          "group": "agent",
+          "value": "",
+          "description": "Override the chat-log variable for this activity. 'No' skips the DB write (pair with an external audit sink for EU AI Act Art. 12 / 26(6) compliance).",
+          "choices": [
+            {
+              "name": "Use global default",
+              "value": ""
+            },
+            {
+              "name": "Yes",
+              "value": "${true}"
+            },
+            {
+              "name": "No",
+              "value": "${false}"
+            }
+          ],
           "binding": {
-            "type": "camunda:outputParameter",
-            "source": "${output}"
-          },
-          "constraints": {
-            "notEmpty": true
-          }
-        },
-        {
-          "label": "Output variable for the turn's outcome",
-          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit or callLimit. While the sub process runs it may read waiting. Leave the field unset to skip this output.",
-          "type": "String",
-          "value": "agentOutput_outcome",
-          "binding": {
-            "type": "camunda:outputParameter",
-            "source": "${outcome}"
+            "type": "camunda:inputParameter",
+            "name": "persistChatLog"
           }
         },
         {
@@ -465,28 +467,16 @@
           }
         },
         {
-          "label": "Persist chat-log audit variable",
-          "type": "Dropdown",
-          "group": "agent",
-          "value": "",
-          "description": "Override the chat-log variable for this activity. 'No' skips the DB write (pair with an external audit sink for EU AI Act Art. 12 / 26(6) compliance).",
-          "choices": [
-            {
-              "name": "Use global default",
-              "value": ""
-            },
-            {
-              "name": "Yes",
-              "value": "${true}"
-            },
-            {
-              "name": "No",
-              "value": "${false}"
-            }
-          ],
+          "label": "Output variable for agent response",
+          "description": "Process variable that will receive the agent's text response (${output}). Applied after every turn, so it holds the last turn's answer.",
+          "type": "String",
+          "value": "agentOutput",
           "binding": {
-            "type": "camunda:inputParameter",
-            "name": "persistChatLog"
+            "type": "camunda:outputParameter",
+            "source": "${output}"
+          },
+          "constraints": {
+            "notEmpty": true
           }
         },
         {
@@ -497,6 +487,16 @@
           "binding": {
             "type": "camunda:outputParameter",
             "source": "${outputAiMeta}"
+          }
+        },
+        {
+          "label": "Output variable for the turn's outcome",
+          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit or callLimit. While the sub process runs it may read waiting. Leave the field unset to skip this output.",
+          "type": "String",
+          "value": "agentOutput_outcome",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outcome}"
           }
         }
       ]
