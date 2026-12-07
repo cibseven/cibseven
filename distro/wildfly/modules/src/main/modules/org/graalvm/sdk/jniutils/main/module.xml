@@ -6,5 +6,9 @@
   <dependencies>
     <module name="java.base" />
     <module name="jdk.unsupported" />
+    <module name="org.graalvm.sdk.collections" />
+    <module name="org.graalvm.sdk.nativeimage" />
+    <!-- JNI.java and JNIUtil.java use PointerBase and WordFactory directly; nativeimage does not re-export word -->
+    <module name="org.graalvm.sdk.word" />
   </dependencies>
 </module>
