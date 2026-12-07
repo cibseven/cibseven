@@ -38,6 +38,19 @@
           }
         },
         {
+          "label": "Agent name",
+          "type": "String",
+          "group": "input",
+          "value": "CIB seven AI Agent",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "agentName"
+          },
+          "constraints": {
+            "notEmpty": true
+          }
+        },
+        {
           "label": "Message",
           "description": "Required. What the agent is asked, e.g. 'Summarize complaint ${complaintId}.' To give it a process value as data, apart from the request, list the variable under Context variables.",
           "type": "Text",
@@ -106,19 +119,6 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "instructionMode"
-          }
-        },
-        {
-          "label": "Agent name",
-          "type": "String",
-          "group": "input",
-          "value": "CIB seven AI Agent",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "agentName"
-          },
-          "constraints": {
-            "notEmpty": true
           }
         },
         {
