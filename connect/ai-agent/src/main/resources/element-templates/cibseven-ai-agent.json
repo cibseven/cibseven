@@ -89,7 +89,7 @@
           "label": "Context variables",
           "type": "Text",
           "group": "context",
-          "description": "Process variables the agent sees as data, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each, about 20000 in all with formatting; a file goes as its file name and mime type, bytes as their length, never the content. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
+          "description": "Process variables the agent sees as data, e.g. 'orderId, totalAmount' (names, not ${expressions}). Up to 4000 characters each, about 20000 in all with formatting; a file goes as its file name and mime type, bytes as their length, content only via Documents. Each is required unless Optional context variables names it: one that is not set, null, unreadable, too long or past the total fails the task. Never list tokens or passwords: the values go to the model's provider. Empty: none.",
           "placeholder": "orderId,totalAmount,escalationReason",
           "binding": {
             "type": "camunda:inputParameter",
@@ -202,7 +202,7 @@
           "label": "Reasoning summary",
           "type": "String",
           "group": "agent",
-          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers, and the HTTP headers field is ignored.",
+          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers, and sends no custom HTTP headers.",
           "placeholder": "auto",
           "binding": {
             "type": "camunda:inputParameter",
@@ -234,7 +234,7 @@
           "label": "Tool classes",
           "type": "Text",
           "group": "tools",
-          "description": "Class names of @Tool beans the agent may call, separated by commas. Built in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool starts a process by its key, polls until it ends or its retries run out (about 10 seconds by default) and returns its variables, saying whether it ended. On an ad hoc sub process use the template \"CIB seven AI Agent (ad hoc sub process)\": its activities become the agent's tools.",
+          "description": "Class names of @Tool beans the agent may call, separated by commas. Built in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool starts a process by its key, polls until it ends or its retries run out (about 10 seconds by default) and returns its variables and whether it ended; without read access to that process it reports ended too early. On an ad hoc sub process use the template \"CIB seven AI Agent (ad hoc sub process)\": its activities become the agent's tools.",
           "placeholder": "org.cibseven.connect.ai.agent.impl.ProcessStarterTool,com.example.MyTool,com.example.AnotherTool",
           "binding": {
             "type": "camunda:inputParameter",
@@ -260,7 +260,7 @@
           "label": "Memory ID",
           "type": "String",
           "group": "memory",
-          "description": "The conversation, within this process instance. Empty: a new one, whose id goes to the output Memory ID; to continue it, e.g. in a loop, ${execution.getVariable('memoryId')}. As a tool of an agentic ad hoc sub process, empty means one conversation per entry of it, or across entries when it continues its conversation. An id does not continue a conversation in another process instance. At most 222 ASCII characters.",
+          "description": "The conversation, within this process instance. Empty: a new one, whose id goes to the output Memory ID; to continue it, e.g. in a loop, ${execution.getVariable('memoryId')}. As a tool of an agentic ad hoc sub process, empty means one conversation per tool, entry and multi-instance instance, or across entries with 'Continue across entries'. An id does not continue a conversation in another process instance. At most 222 ASCII characters.",
           "placeholder": "${execution.getVariable('memoryId')}",
           "condition": {
             "property": "useChatMemory",
@@ -291,7 +291,7 @@
           "type": "Dropdown",
           "group": "agent",
           "value": "",
-          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, one chunk of events per model call. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
+          "description": "Whether this task keeps its chat log, the record of its model calls, as process variables, usually one chunk of events per model call. 'Use global default': the server's setting, on unless changed. 'No': not in the database; pair it with an external audit sink (EU AI Act Art. 12, 26(6)).",
           "choices": [
             { "name": "Use global default", "value": ""         },
             { "name": "Yes",                "value": "${true}"  },
@@ -401,7 +401,7 @@
           "label": "Embedding model name",
           "type": "String",
           "group": "rag",
-          "description": "Empty: the local AllMiniLmL6V2 (384 dimensions). Any name set here, e.g. text-embedding-ada-002, is called at api.openai.com, whatever the Base URL; it gets the API key field when the chat endpoint is OpenAI, else the server's OPENAI_API_KEY when OPENAI_BASE_URL is OpenAI or unset.",
+          "description": "Empty: the local AllMiniLmL6V2 (384 dimensions). Any name set here, e.g. text-embedding-ada-002, is called at api.openai.com, whatever the Base URL; it gets a key set in API key only when the chat endpoint is OpenAI, else the server's OPENAI_API_KEY when OPENAI_BASE_URL is OpenAI or unset.",
           "placeholder": "text-embedding-ada-002",
           "binding": {
             "type": "camunda:inputParameter",
