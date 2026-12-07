@@ -32,9 +32,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * The order of the connector's fields in the two agent templates. A modeler that does not split the
  * connector's fields by their group shows them as one list in the order of the template, so the
- * fields a process developer fills in first come first: Message, Instruction and Model; the RAG
- * database and the audit come last. A modeler that does split them shows the groups in the order of
- * the template's groups, Input and Agent first.
+ * fields a process developer fills in first come first: Agent name, Message, Instruction and
+ * Model; the RAG database and the audit come last. A modeler that does split them shows the
+ * groups in the order of the template's groups, Input and Agent first.
  */
 public class ElementTemplateFieldOrderTest {
 
@@ -68,9 +68,9 @@ public class ElementTemplateFieldOrderTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"})
-  public void theTaskTheInstructionAndTheModelComeFirst(String file) throws IOException {
+  public void theAgentNameTheTaskTheInstructionAndTheModelComeFirst(String file) throws IOException {
     assertThat(connectorFields(file)).as(file)
-        .startsWith("message", "instruction", "model");
+        .startsWith("agentName", "message", "instruction", "model");
   }
 
   @ParameterizedTest

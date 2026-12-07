@@ -150,6 +150,19 @@
           }
         },
         {
+          "label": "Agent name",
+          "type": "String",
+          "group": "input",
+          "value": "Ad-hoc Agent",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "agentName"
+          },
+          "constraints": {
+            "notEmpty": true
+          }
+        },
+        {
           "label": "Message",
           "type": "Text",
           "group": "input",
@@ -237,19 +250,6 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "followUp"
-          }
-        },
-        {
-          "label": "Agent name",
-          "type": "String",
-          "group": "input",
-          "value": "Ad-hoc Agent",
-          "binding": {
-            "type": "camunda:inputParameter",
-            "name": "agentName"
-          },
-          "constraints": {
-            "notEmpty": true
           }
         },
         {
