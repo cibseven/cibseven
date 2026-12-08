@@ -215,9 +215,37 @@ public class ModelRequestHttpTest {
     assertThat(body.path("temperature").asDouble()).isEqualTo(0.2);
   }
 
+  /** An expression such as ${1600 / 2} gives a Double; a script or a JSON value may give a BigDecimal. */
+  @Test
+  public void aWholeNumberGivenAsADecimalIsAccepted() throws IOException {
+    for (Object whole : List.of(800.0d, new java.math.BigDecimal("800.00"), "8E+2", "800.0")) {
+      chat(withSettings(connector.createRequest().model("gpt-6-luna"), whole, null), Map.of());
+    }
+
+    for (int i = 0; i < 4; i++) {
+      assertThat(body(i).path("max_completion_tokens").asInt()).as("request %d", i).isEqualTo(800);
+    }
+  }
+
+  @Test
+  public void aBlankOfAnyKindIsNotSent() throws IOException {
+    chat(withSettings(connector.createRequest().model("gpt-6-luna"), " ", "\t "), Map.of());
+
+    assertThat(body(0).has("max_completion_tokens")).isFalse();
+    assertThat(body(0).has("temperature")).isFalse();
+  }
+
+  @Test
+  public void aTemperatureOfZeroIsSent() throws IOException {
+    chat(withSettings(connector.createRequest().model("gpt-6-luna"), null, "0"), Map.of());
+
+    assertThat(body(0).has("temperature")).isTrue();
+    assertThat(body(0).path("temperature").asDouble()).isEqualTo(0.0);
+  }
+
   @Test
   public void aWrongModelSettingNamesTheFieldAndSendsNothing() {
-    for (String wrong : List.of("abc", "0", "-5", "1.5")) {
+    for (String wrong : List.of("abc", "0", "-5", "1.5", "0.0", "2147483648")) {
       AgentRequest request = withSettings(connector.createRequest().model("gpt-6-luna"), wrong, null);
       assertThatThrownBy(() -> connector.createChatModel(request, "test-key", baseUrl, Map.of()))
           .as("maxOutputTokens '%s'", wrong)
