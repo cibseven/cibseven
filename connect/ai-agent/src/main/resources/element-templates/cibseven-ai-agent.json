@@ -206,7 +206,7 @@
           "label": "Reasoning summary",
           "type": "String",
           "group": "agent",
-          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers, and sends no custom HTTP headers.",
+          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers.",
           "placeholder": "auto",
           "binding": {
             "type": "camunda:inputParameter",

@@ -2559,7 +2559,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * <p>Selects the OpenAI Responses API ({@link OpenAiResponsesChatModel}) when
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
-   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used.
+   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used, and
+   * so are the custom headers: the Responses API builder takes none, so its HTTP client
+   * adds them ({@link HeaderAddingHttpClientBuilder}).
    * By the time {@link #execute} calls this, the request already carries the effective
    * value from {@link #effectiveReasoningEffort} (request value, server default or the
    * built-in {@code none} fallback), so this method only reads it.
@@ -2576,16 +2578,16 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     ProcessStarterToolContext.setActiveListener(listener);
 
     if (reasoningSummary != null && !reasoningSummary.isEmpty()) {
-      if (customHeaders != null && !customHeaders.isEmpty()) {
-        LOG.warn("'customHeaders' is ignored when 'reasoningSummary' is set: "
-            + "the OpenAI Responses API builder does not yet expose customHeaders.");
-      }
       OpenAiResponsesChatModel.Builder rb = OpenAiResponsesChatModel.builder()
           .apiKey(apiKey)
           .baseUrl(baseUrl)
           .modelName(modelName)
           .listeners(List.of(listener))
           .reasoningSummary(reasoningSummary);
+      if (customHeaders != null && !customHeaders.isEmpty()) {
+        // This builder has no customHeaders: its HTTP client adds them.
+        rb.httpClientBuilder(new HeaderAddingHttpClientBuilder(customHeaders));
+      }
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
       }
