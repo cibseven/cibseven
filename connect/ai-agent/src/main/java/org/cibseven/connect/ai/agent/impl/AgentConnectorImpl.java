@@ -2571,6 +2571,10 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     String modelName = request.getModel();
     String reasoningEffort = request.getReasoningEffort();
     String reasoningSummary = request.getReasoningSummary();
+    // Read first: a wrong value refuses the call before anything is set up. Empty is null and
+    // is not sent at all, so the provider's default applies (newer models refuse a temperature).
+    Integer maxOutputTokens = request.getMaxOutputTokens();
+    Double temperature = request.getTemperature();
     AgentChatListener listener =
         new AgentChatListener(modelName, baseUrl, request.getPersistChatLog());
     // Make the listener reachable to @Tool classes so they can publish
@@ -2591,6 +2595,12 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
       }
+      if (maxOutputTokens != null) {
+        rb.maxOutputTokens(maxOutputTokens);
+      }
+      if (temperature != null) {
+        rb.temperature(temperature);
+      }
       return rb.build();
     }
 
@@ -2609,6 +2619,13 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     }
     if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
       builder.reasoningEffort(reasoningEffort);
+    }
+    if (maxOutputTokens != null) {
+      // max_completion_tokens: the older max_tokens is deprecated, and reasoning models refuse it.
+      builder.maxCompletionTokens(maxOutputTokens);
+    }
+    if (temperature != null) {
+      builder.temperature(temperature);
     }
     return builder.build();
   }

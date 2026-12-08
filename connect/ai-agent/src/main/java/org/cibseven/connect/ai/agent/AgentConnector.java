@@ -56,6 +56,10 @@ import org.cibseven.connect.spi.Connector;
  *       <camunda:inputParameter name="reasoningEffort">medium</camunda:inputParameter>
  *       <camunda:inputParameter name="reasoningSummary">auto</camunda:inputParameter>
  *
+ *       <!-- Model settings: an empty one is not sent -->
+ *       <camunda:inputParameter name="maxOutputTokens">800</camunda:inputParameter>
+ *       <camunda:inputParameter name="temperature">0.2</camunda:inputParameter>
+ *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
  *
@@ -405,6 +409,22 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * Allowed values are model-dependent and forwarded as-is to the OpenAI builder.
    */
   String PARAM_NAME_REASONING_SUMMARY = "reasoningSummary";
+
+  // ── Model settings input parameter names ──────────────────────────────────
+
+  /**
+   * Optional. The most tokens the model may write in one answer, a whole number of at least 1;
+   * for a reasoning model it includes the reasoning. Sent as {@code max_completion_tokens} on the
+   * Chat Completions API and as {@code max_output_tokens} on the Responses API. Empty or blank,
+   * nothing is sent and the provider's default applies.
+   */
+  String PARAM_NAME_MAX_OUTPUT_TOKENS = "maxOutputTokens";
+
+  /**
+   * Optional. The sampling temperature, a number of at least 0. Empty or blank, nothing is sent:
+   * many reasoning models refuse any value but their default.
+   */
+  String PARAM_NAME_TEMPERATURE = "temperature";
 
   // ── Chat memory input parameter names ─────────────────────────────────────
 
