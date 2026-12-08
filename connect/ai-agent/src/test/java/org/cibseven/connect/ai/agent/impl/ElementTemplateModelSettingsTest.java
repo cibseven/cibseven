@@ -32,7 +32,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * Both AI templates offer the model settings in a group of their own, last, so the fields a
  * process developer fills most stay where they were. Each setting is a connector input with no
- * default value: an empty field is not written into the BPMN and nothing is sent to the model.
+ * default value: a modeler writes an empty field as an input without a value, and nothing is sent.
  */
 public class ElementTemplateModelSettingsTest {
 
