@@ -144,14 +144,21 @@ public class AgenticModelSettingsHttpTest {
   @Test
   public void aTimeoutCutsTheModelCallOfAStep() {
     delayMs = 10_000;
+    ProcessInstance instance = deployAndStart(
+        "<camunda:inputParameter name='timeout'>PT1S</camunda:inputParameter>");
+    Job step = engine.getManagementService().createJobQuery()
+        .processInstanceId(instance.getId()).singleResult();
     long start = System.nanoTime();
-    Throwable failure = firstStepFailure("<camunda:inputParameter name='timeout'>PT1S</camunda:inputParameter>");
+    Throwable failure = catchThrowable(() -> engine.getManagementService().executeJob(step.getId()));
     long ms = (System.nanoTime() - start) / 1_000_000L;
 
     assertThat(failure).as("the step job failed").isNotNull();
     assertThat(causes(failure)).anyMatch(c -> c instanceof dev.langchain4j.exception.TimeoutException);
     assertThat(bodies).as("Chat Completions tries a call up to three times").hasSize(3);
-    assertThat(ms).as("ms until the step failed").isLessThan(9_500L);
+    assertThat(ms).as("ms until the step failed, three cut attempts").isLessThan(9_500L);
+    Job afterFailure = engine.getManagementService().createJobQuery().jobId(step.getId()).singleResult();
+    assertThat(afterFailure.getRetries()).as("the step is retried, two attempts left").isEqualTo(2);
+    assertThat(afterFailure.getDuedate()).as("the retry waits").isAfter(new java.util.Date());
   }
 
   /** A wrong value fails the step before any request, and its message names the input. */
