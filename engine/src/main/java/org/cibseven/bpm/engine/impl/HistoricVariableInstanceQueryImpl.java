@@ -326,6 +326,15 @@ public class HistoricVariableInstanceQueryImpl extends AbstractQuery<HistoricVar
         () -> { orderByVariableId(); asc(); });
   }
 
+  @Override
+  public Stream<HistoricVariableInstance> streamStable(int pageSize) {
+    return streamByKeyset(
+        pageSize,
+        HistoricVariableInstance::getId,
+        this::idAfter,
+        () -> { orderByVariableId(); asc(); });
+  }
+
   // getters and setters //////////////////////////////////////////////////////
 
   public String getProcessInstanceId() {

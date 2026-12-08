@@ -19,6 +19,8 @@ package org.cibseven.bpm.engine.history;
 import java.util.Date;
 import java.util.stream.Stream;
 
+import org.cibseven.bpm.engine.BadUserRequestException;
+import org.cibseven.bpm.engine.exception.NotValidException;
 import org.cibseven.bpm.engine.query.Query;
 
 
@@ -141,7 +143,25 @@ public interface HistoricVariableInstanceQuery extends Query<HistoricVariableIns
   /**
    * Streams all matching results using stable keyset (seek) pagination ordered by variable id,
    * so the stream contains no duplicates and skips no entries under concurrent inserts/deletes.
+   * Any ordering set on the query is replaced. Each page holds 100 results; use
+   * {@link #streamStable(int)} to choose the page size.
+   *
+   * @throws BadUserRequestException
+   *   when the page size exceeds the maximum results limit, see {@link #listPage(int, int)}
    */
   Stream<HistoricVariableInstance> streamStable();
+
+  /**
+   * Works like {@link #streamStable()}, but fetches <code>pageSize</code> results per database
+   * query. A larger page size means fewer database queries but more results held in memory at
+   * once.
+   *
+   * @param pageSize the number of results fetched per page, at least 1
+   * @throws NotValidException
+   *   when <code>pageSize</code> is less than 1
+   * @throws BadUserRequestException
+   *   when <code>pageSize</code> exceeds the maximum results limit, see {@link #listPage(int, int)}
+   */
+  Stream<HistoricVariableInstance> streamStable(int pageSize);
 
 }
