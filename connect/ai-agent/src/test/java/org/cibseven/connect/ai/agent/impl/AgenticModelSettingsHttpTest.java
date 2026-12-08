@@ -107,6 +107,18 @@ public class AgenticModelSettingsHttpTest {
     assertThat(body.has("temperature")).isFalse();
   }
 
+  /** A modeler writes an empty field of the template as an input without a value. */
+  @Test
+  public void theEmptyInputsAModelerWritesSendNone() throws IOException {
+    runFirstStep("<camunda:inputParameter name='maxOutputTokens' />"
+        + "<camunda:inputParameter name='timeout' />"
+        + "<camunda:inputParameter name='temperature' />");
+
+    JsonNode body = new ObjectMapper().readTree(bodies.get(0));
+    assertThat(body.has("max_completion_tokens")).isFalse();
+    assertThat(body.has("temperature")).isFalse();
+  }
+
   private void runFirstStep(String moreInputs) {
     StandaloneInMemProcessEngineConfiguration configuration =
         new StandaloneInMemProcessEngineConfiguration();
