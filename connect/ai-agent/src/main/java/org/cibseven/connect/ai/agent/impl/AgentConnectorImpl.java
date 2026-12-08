@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -85,6 +86,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
@@ -2575,6 +2577,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     // is not sent at all, so the provider's default applies (newer models refuse a temperature).
     Integer maxOutputTokens = request.getMaxOutputTokens();
     Double temperature = request.getTemperature();
+    Duration timeout = request.getTimeout();
     AgentChatListener listener =
         new AgentChatListener(modelName, baseUrl, request.getPersistChatLog());
     // Make the listener reachable to @Tool classes so they can publish
@@ -2587,11 +2590,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           .baseUrl(baseUrl)
           .modelName(modelName)
           .listeners(List.of(listener))
-          .reasoningSummary(reasoningSummary);
-      if (customHeaders != null && !customHeaders.isEmpty()) {
-        // This builder has no customHeaders: its HTTP client adds them.
-        rb.httpClientBuilder(new HeaderAddingHttpClientBuilder(customHeaders));
-      }
+          .reasoningSummary(reasoningSummary)
+          // This builder has neither customHeaders nor a timeout: its HTTP client has both.
+          .httpClientBuilder(responsesApiHttpClient(customHeaders, timeout));
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
       }
@@ -2627,7 +2628,27 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     if (temperature != null) {
       builder.temperature(temperature);
     }
+    if (timeout != null) {
+      // Per attempt, connecting and reading; empty keeps LangChain4j's 60 seconds.
+      builder.timeout(timeout);
+    }
     return builder.build();
+  }
+
+  /**
+   * The HTTP client of the Responses API model: the custom headers, and the request's timeout for
+   * connecting and reading, or, when it is empty,
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_CONNECT_TIMEOUT} and
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT}: LangChain4j sets no timeout
+   * there, and a stuck call would hold its job past the job's lock.
+   */
+  static HttpClientBuilder responsesApiHttpClient(Map<String, String> customHeaders,
+      Duration timeout) {
+    HttpClientBuilder http = new HeaderAddingHttpClientBuilder(customHeaders);
+    http.connectTimeout(timeout != null
+        ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_CONNECT_TIMEOUT);
+    http.readTimeout(timeout != null ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_TIMEOUT);
+    return http;
   }
 
   /** Internal value object describing one MCP server entry. */

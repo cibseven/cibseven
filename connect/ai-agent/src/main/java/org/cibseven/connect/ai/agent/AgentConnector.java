@@ -59,6 +59,7 @@ import org.cibseven.connect.spi.Connector;
  *       <!-- Model settings: an empty one is not sent -->
  *       <camunda:inputParameter name="maxOutputTokens">800</camunda:inputParameter>
  *       <camunda:inputParameter name="temperature">0.2</camunda:inputParameter>
+ *       <camunda:inputParameter name="timeout">PT90S</camunda:inputParameter>
  *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
@@ -425,6 +426,15 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * many reasoning models refuse any value but their default.
    */
   String PARAM_NAME_TEMPERATURE = "temperature";
+
+  /**
+   * Optional. How long one attempt of a model call may take, as an ISO 8601 duration of more than
+   * zero, e.g. {@code PT90S}. Empty or blank: 60 seconds per attempt on the Chat Completions API,
+   * which tries a call up to three times, and
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT} on the Responses API, which tries
+   * it once. When the call runs in a job, keep the attempts under the job executor's lock time.
+   */
+  String PARAM_NAME_TIMEOUT = "timeout";
 
   // ── Chat memory input parameter names ─────────────────────────────────────
 

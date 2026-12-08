@@ -159,6 +159,12 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     return this;
   }
 
+  @Override
+  public AgentRequest timeout(String timeout) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT, timeout);
+    return this;
+  }
+
   // ── Chat memory setters ────────────────────────────────────────────────────
 
   @Override
@@ -411,6 +417,24 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     }
     throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TEMPERATURE
         + "' must be a number of at least 0, e.g. 0.2, but is '" + text + "'.");
+  }
+
+  @Override
+  public java.time.Duration getTimeout() {
+    String text = settingText(AgentConnector.PARAM_NAME_TIMEOUT);
+    if (text == null) {
+      return null;
+    }
+    try {
+      java.time.Duration value = java.time.Duration.parse(text);
+      if (!value.isNegative() && !value.isZero()) {
+        return value;
+      }
+    } catch (java.time.format.DateTimeParseException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TIMEOUT
+        + "' must be an ISO 8601 duration of more than zero, e.g. PT90S, but is '" + text + "'.");
   }
 
   /**
