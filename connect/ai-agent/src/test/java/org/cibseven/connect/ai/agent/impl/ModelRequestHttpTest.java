@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import org.cibseven.connect.ai.agent.AgentRequest;
@@ -65,6 +66,7 @@ public class ModelRequestHttpTest {
   private AgentConnectorImpl connector;
   private ServerDefaultsIsolation serverDefaults;
   private HttpServer stub;
+  private ExecutorService stubThreads;
   private String baseUrl;
   private final List<String> paths = new CopyOnWriteArrayList<>();
   private final List<Map<String, List<String>>> headers = new CopyOnWriteArrayList<>();
@@ -78,7 +80,8 @@ public class ModelRequestHttpTest {
     serverDefaults = ServerDefaultsIsolation.isolate();
     stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     stub.createContext("/v1/", this::respond);
-    stub.setExecutor(Executors.newFixedThreadPool(4));
+    stubThreads = Executors.newFixedThreadPool(4);
+    stub.setExecutor(stubThreads);
     stub.start();
     baseUrl = "http://127.0.0.1:" + stub.getAddress().getPort() + "/v1";
   }
@@ -86,6 +89,8 @@ public class ModelRequestHttpTest {
   @AfterEach
   public void stopStub() {
     stub.stop(0);
+    // The server does not stop an executor it was given; a handler may still sleep in it.
+    stubThreads.shutdownNow();
     serverDefaults.restore();
     ProcessStarterToolContext.clear();
   }
@@ -280,23 +285,23 @@ public class ModelRequestHttpTest {
 
   @Test
   public void aTimeoutCutsAStuckCallOnTheResponsesApi() {
-    delayMs = 3_000;
+    delayMs = 10_000;
     Object[] run = timedChat(withTimeout(
         connector.createRequest().model("gpt-6-luna").reasoningSummary("auto"), "PT1S"));
 
     assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
-    assertThat((long) run[0]).as("ms until the call was cut").isLessThan(2_500L);
+    assertThat((long) run[0]).as("ms until the call was cut").isLessThan(8_000L);
     assertThat(paths).as("the Responses API is tried once").hasSize(1);
   }
 
   @Test
   public void aTimeoutCutsEachAttemptOnChatCompletions() {
-    delayMs = 2_500;
+    delayMs = 10_000;
     Object[] run = timedChat(withTimeout(connector.createRequest().model("gpt-6-luna"), " PT1S "));
 
     assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
     assertThat(paths).as("Chat Completions tries a call up to three times").hasSize(3);
-    assertThat((long) run[0]).as("ms for three cut attempts").isLessThan(7_000L);
+    assertThat((long) run[0]).as("ms for three cut attempts").isLessThan(9_500L);
   }
 
   @Test

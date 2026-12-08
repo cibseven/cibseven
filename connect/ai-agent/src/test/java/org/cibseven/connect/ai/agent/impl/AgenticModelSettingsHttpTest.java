@@ -17,6 +17,7 @@
 package org.cibseven.connect.ai.agent.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -25,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.ProcessEngineConfiguration;
@@ -53,12 +56,17 @@ public class AgenticModelSettingsHttpTest {
   private final List<String> bodies = new CopyOnWriteArrayList<>();
   private ProcessEngine engine;
   private ServerDefaultsIsolation serverDefaults;
+  private ExecutorService stubThreads;
+  /** How long the stub waits before it answers: a stuck model. */
+  private volatile long delayMs;
 
   @BeforeEach
   public void startStub() throws IOException {
     serverDefaults = ServerDefaultsIsolation.isolate();
     stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     stub.createContext("/v1/", this::respond);
+    stubThreads = Executors.newFixedThreadPool(4);
+    stub.setExecutor(stubThreads);
     stub.start();
     port = stub.getAddress().getPort();
   }
@@ -69,21 +77,34 @@ public class AgenticModelSettingsHttpTest {
       engine.close();
     }
     stub.stop(0);
+    stubThreads.shutdownNow();
     serverDefaults.restore();
   }
 
   /** An answer without tool calls: the turn ends after this one step. */
   private void respond(HttpExchange exchange) throws IOException {
     bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+    if (delayMs > 0) {
+      try {
+        Thread.sleep(delayMs);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
     byte[] payload = ("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"stub\","
         + "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"},"
         + "\"finish_reason\":\"stop\"}],"
         + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}")
         .getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
-    exchange.sendResponseHeaders(200, payload.length);
-    try (OutputStream out = exchange.getResponseBody()) {
-      out.write(payload);
+    try {
+      exchange.sendResponseHeaders(200, payload.length);
+      try (OutputStream out = exchange.getResponseBody()) {
+        out.write(payload);
+      }
+    } catch (IOException clientGaveUp) {
+      // the step timed out and closed the connection
     }
   }
 
@@ -119,7 +140,49 @@ public class AgenticModelSettingsHttpTest {
     assertThat(body.has("temperature")).isFalse();
   }
 
-  private void runFirstStep(String moreInputs) {
+  /** A stuck model: the step's attempts are cut, the step job fails, and its retry comes later. */
+  @Test
+  public void aTimeoutCutsTheModelCallOfAStep() {
+    delayMs = 10_000;
+    long start = System.nanoTime();
+    Throwable failure = firstStepFailure("<camunda:inputParameter name='timeout'>PT1S</camunda:inputParameter>");
+    long ms = (System.nanoTime() - start) / 1_000_000L;
+
+    assertThat(failure).as("the step job failed").isNotNull();
+    assertThat(causes(failure)).anyMatch(c -> c instanceof dev.langchain4j.exception.TimeoutException);
+    assertThat(bodies).as("Chat Completions tries a call up to three times").hasSize(3);
+    assertThat(ms).as("ms until the step failed").isLessThan(9_500L);
+  }
+
+  /** A wrong value fails the step before any request, and its message names the input. */
+  @Test
+  public void aWrongModelSettingFailsTheStepBeforeAnyRequest() {
+    Throwable failure = firstStepFailure("<camunda:inputParameter name='temperature'>warm</camunda:inputParameter>");
+
+    assertThat(failure).as("the step job failed").isNotNull();
+    assertThat(causes(failure)).anyMatch(c -> c instanceof AgentConnectorException
+        && c.getMessage().contains("temperature") && c.getMessage().contains("warm"));
+    assertThat(bodies).as("no request reached the model").isEmpty();
+  }
+
+  private static List<Throwable> causes(Throwable failure) {
+    List<Throwable> chain = new java.util.ArrayList<>();
+    for (Throwable t = failure; t != null && !chain.contains(t); t = t.getCause()) {
+      chain.add(t);
+    }
+    return chain;
+  }
+
+  /** Deploys, starts, and runs the first job, which is the first step; returns what it threw. */
+  private Throwable firstStepFailure(String moreInputs) {
+    ProcessInstance instance = deployAndStart(moreInputs);
+    List<Job> jobs = engine.getManagementService().createJobQuery()
+        .processInstanceId(instance.getId()).list();
+    assertThat(jobs).as("the first step's job").hasSize(1);
+    return catchThrowable(() -> engine.getManagementService().executeJob(jobs.get(0).getId()));
+  }
+
+  private ProcessInstance deployAndStart(String moreInputs) {
     StandaloneInMemProcessEngineConfiguration configuration =
         new StandaloneInMemProcessEngineConfiguration();
     configuration.setProcessEngineName("agentic-model-settings-http");
@@ -132,7 +195,11 @@ public class AgenticModelSettingsHttpTest {
     engine = configuration.buildProcessEngine();
     engine.getRepositoryService().createDeployment()
         .addString("agentic-model-settings.bpmn20.xml", model(moreInputs)).deploy();
-    ProcessInstance instance = engine.getRuntimeService().startProcessInstanceByKey("complaint");
+    return engine.getRuntimeService().startProcessInstanceByKey("complaint");
+  }
+
+  private void runFirstStep(String moreInputs) {
+    ProcessInstance instance = deployAndStart(moreInputs);
     for (int steps = 0; steps < 10 && bodies.isEmpty(); steps++) {
       List<Job> jobs = engine.getManagementService().createJobQuery()
           .processInstanceId(instance.getId()).list();
