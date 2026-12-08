@@ -433,6 +433,8 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * which tries a call up to three times, and
    * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT} on the Responses API, which tries
    * it once. When the call runs in a job, keep the attempts under the job executor's lock time.
+   * It bounds the wait until the answer starts (connecting, then the response): an answer that
+   * stops after it has started is not cut.
    */
   String PARAM_NAME_TIMEOUT = "timeout";
 
