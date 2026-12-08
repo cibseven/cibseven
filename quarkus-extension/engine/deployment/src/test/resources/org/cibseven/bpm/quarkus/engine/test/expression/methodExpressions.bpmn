@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_methodExpressions" targetNamespace="http://bpmn.io/schema/bpmn">
+
+  <!-- a method call on a process variable object in a sequence-flow condition -->
+  <bpmn:process id="conditionProcess" isExecutable="true">
+    <bpmn:startEvent id="ConditionStart">
+      <bpmn:outgoing>ConditionFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="ConditionFlow_1" sourceRef="ConditionStart" targetRef="AmountGateway" />
+    <bpmn:exclusiveGateway id="AmountGateway">
+      <bpmn:incoming>ConditionFlow_1</bpmn:incoming>
+      <bpmn:outgoing>HighAmountFlow</bpmn:outgoing>
+      <bpmn:outgoing>LowAmountFlow</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sequenceFlow id="HighAmountFlow" sourceRef="AmountGateway" targetRef="HighAmountTask">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${execution.getVariable('amount') &gt; 100}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="LowAmountFlow" sourceRef="AmountGateway" targetRef="LowAmountTask">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${execution.getVariable('amount') &lt;= 100}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:userTask id="HighAmountTask" name="High amount">
+      <bpmn:incoming>HighAmountFlow</bpmn:incoming>
+      <bpmn:outgoing>HighAmountEndFlow</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="LowAmountTask" name="Low amount">
+      <bpmn:incoming>LowAmountFlow</bpmn:incoming>
+      <bpmn:outgoing>LowAmountEndFlow</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="HighAmountEndFlow" sourceRef="HighAmountTask" targetRef="HighAmountEnd" />
+    <bpmn:sequenceFlow id="LowAmountEndFlow" sourceRef="LowAmountTask" targetRef="LowAmountEnd" />
+    <bpmn:endEvent id="HighAmountEnd">
+      <bpmn:incoming>HighAmountEndFlow</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="LowAmountEnd">
+      <bpmn:incoming>LowAmountEndFlow</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+  <!-- a method call on the execution in a service task expression -->
+  <bpmn:process id="serviceTaskExpressionProcess" isExecutable="true">
+    <bpmn:startEvent id="ServiceTaskExpressionStart">
+      <bpmn:outgoing>ServiceTaskExpressionFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="ServiceTaskExpressionFlow_1" sourceRef="ServiceTaskExpressionStart" targetRef="SetVariableTask" />
+    <bpmn:serviceTask id="SetVariableTask" name="Set variable" camunda:expression="${execution.setVariable('x', 1)}">
+      <bpmn:incoming>ServiceTaskExpressionFlow_1</bpmn:incoming>
+      <bpmn:outgoing>ServiceTaskExpressionFlow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="ServiceTaskExpressionFlow_2" sourceRef="SetVariableTask" targetRef="ServiceTaskExpressionWait" />
+    <bpmn:userTask id="ServiceTaskExpressionWait" name="Wait">
+      <bpmn:incoming>ServiceTaskExpressionFlow_2</bpmn:incoming>
+      <bpmn:outgoing>ServiceTaskExpressionFlow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="ServiceTaskExpressionFlow_3" sourceRef="ServiceTaskExpressionWait" targetRef="ServiceTaskExpressionEnd" />
+    <bpmn:endEvent id="ServiceTaskExpressionEnd">
+      <bpmn:incoming>ServiceTaskExpressionFlow_3</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+  <!-- a method call on the task in a task listener expression -->
+  <bpmn:process id="taskListenerProcess" isExecutable="true">
+    <bpmn:startEvent id="TaskListenerStart">
+      <bpmn:outgoing>TaskListenerFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="TaskListenerFlow_1" sourceRef="TaskListenerStart" targetRef="TaskWithListener" />
+    <bpmn:userTask id="TaskWithListener" name="Task with listener">
+      <bpmn:extensionElements>
+        <camunda:taskListener event="create" expression="${task.setVariable('y', 2)}" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>TaskListenerFlow_1</bpmn:incoming>
+      <bpmn:outgoing>TaskListenerFlow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="TaskListenerFlow_2" sourceRef="TaskWithListener" targetRef="TaskListenerEnd" />
+    <bpmn:endEvent id="TaskListenerEnd">
+      <bpmn:incoming>TaskListenerFlow_2</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+  <!-- a method call on a named CDI bean, with a result variable -->
+  <bpmn:process id="beanMethodProcess" isExecutable="true">
+    <bpmn:startEvent id="BeanMethodStart">
+      <bpmn:outgoing>BeanMethodFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="BeanMethodFlow_1" sourceRef="BeanMethodStart" targetRef="CreditCheckTask" />
+    <bpmn:serviceTask id="CreditCheckTask" name="Check credit" camunda:expression="${creditCheck.check(execution)}" camunda:resultVariable="approved">
+      <bpmn:incoming>BeanMethodFlow_1</bpmn:incoming>
+      <bpmn:outgoing>BeanMethodFlow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="BeanMethodFlow_2" sourceRef="CreditCheckTask" targetRef="BeanMethodWait" />
+    <bpmn:userTask id="BeanMethodWait" name="Wait">
+      <bpmn:incoming>BeanMethodFlow_2</bpmn:incoming>
+      <bpmn:outgoing>BeanMethodFlow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="BeanMethodFlow_3" sourceRef="BeanMethodWait" targetRef="BeanMethodEnd" />
+    <bpmn:endEvent id="BeanMethodEnd">
+      <bpmn:incoming>BeanMethodFlow_3</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+  <!-- a delegate that a method of a named CDI bean returns -->
+  <bpmn:process id="delegateFromMethodProcess" isExecutable="true">
+    <bpmn:startEvent id="DelegateFromMethodStart">
+      <bpmn:outgoing>DelegateFromMethodFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="DelegateFromMethodFlow_1" sourceRef="DelegateFromMethodStart" targetRef="DelegateFromMethodTask" />
+    <bpmn:serviceTask id="DelegateFromMethodTask" name="Provided delegate" camunda:delegateExpression="${delegateProvider.getDelegate()}">
+      <bpmn:incoming>DelegateFromMethodFlow_1</bpmn:incoming>
+      <bpmn:outgoing>DelegateFromMethodFlow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="DelegateFromMethodFlow_2" sourceRef="DelegateFromMethodTask" targetRef="DelegateFromMethodWait" />
+    <bpmn:userTask id="DelegateFromMethodWait" name="Wait">
+      <bpmn:incoming>DelegateFromMethodFlow_2</bpmn:incoming>
+      <bpmn:outgoing>DelegateFromMethodFlow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="DelegateFromMethodFlow_3" sourceRef="DelegateFromMethodWait" targetRef="DelegateFromMethodEnd" />
+    <bpmn:endEvent id="DelegateFromMethodEnd">
+      <bpmn:incoming>DelegateFromMethodFlow_3</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+  <!-- a plain reference to a named CDI bean, without a method call -->
+  <bpmn:process id="namedDelegateProcess" isExecutable="true">
+    <bpmn:startEvent id="NamedDelegateStart">
+      <bpmn:outgoing>NamedDelegateFlow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="NamedDelegateFlow_1" sourceRef="NamedDelegateStart" targetRef="NamedDelegateTask" />
+    <bpmn:serviceTask id="NamedDelegateTask" name="Named delegate" camunda:delegateExpression="${namedDelegate}">
+      <bpmn:incoming>NamedDelegateFlow_1</bpmn:incoming>
+      <bpmn:outgoing>NamedDelegateFlow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="NamedDelegateFlow_2" sourceRef="NamedDelegateTask" targetRef="NamedDelegateWait" />
+    <bpmn:userTask id="NamedDelegateWait" name="Wait">
+      <bpmn:incoming>NamedDelegateFlow_2</bpmn:incoming>
+      <bpmn:outgoing>NamedDelegateFlow_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="NamedDelegateFlow_3" sourceRef="NamedDelegateWait" targetRef="NamedDelegateEnd" />
+    <bpmn:endEvent id="NamedDelegateEnd">
+      <bpmn:incoming>NamedDelegateFlow_3</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+
+</bpmn:definitions>
