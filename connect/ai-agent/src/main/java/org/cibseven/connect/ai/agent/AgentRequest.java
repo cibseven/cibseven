@@ -123,6 +123,18 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest reasoningSummary(String reasoningSummary);
 
+  /**
+   * Optional. The most tokens the model may write in one answer, e.g. {@code "800"}; empty, nothing
+   * is sent. See {@link AgentConnector#PARAM_NAME_MAX_OUTPUT_TOKENS}.
+   */
+  AgentRequest maxOutputTokens(String maxOutputTokens);
+
+  /**
+   * Optional. The sampling temperature, e.g. {@code "0.2"}; empty, nothing is sent. See
+   * {@link AgentConnector#PARAM_NAME_TEMPERATURE}.
+   */
+  AgentRequest temperature(String temperature);
+
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
   /**
@@ -208,6 +220,20 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   String getReasoningEffort();
 
   String getReasoningSummary();
+
+  /**
+   * The max output tokens, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a whole number of at least 1, naming the parameter
+   */
+  Integer getMaxOutputTokens();
+
+  /**
+   * The temperature, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a number of at least 0, naming the parameter
+   */
+  Double getTemperature();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 
