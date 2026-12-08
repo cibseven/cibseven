@@ -18,11 +18,13 @@ package org.cibseven.connect.ai.agent.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -38,6 +40,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.langchain4j.exception.TimeoutException;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.chat.ChatModel;
 
 /**
@@ -65,6 +69,8 @@ public class ModelRequestHttpTest {
   private final List<String> paths = new CopyOnWriteArrayList<>();
   private final List<Map<String, List<String>>> headers = new CopyOnWriteArrayList<>();
   private final List<String> bodies = new CopyOnWriteArrayList<>();
+  /** How long the stub waits before it answers: a slow or stuck model. */
+  private volatile long delayMs;
 
   @BeforeEach
   public void startStub() throws IOException {
@@ -89,12 +95,23 @@ public class ModelRequestHttpTest {
     paths.add(path);
     headers.add(Map.copyOf(exchange.getRequestHeaders()));
     bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+    if (delayMs > 0) {
+      try {
+        Thread.sleep(delayMs);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
     byte[] payload = (path.endsWith("/responses") ? RESPONSES_ANSWER : CHAT_ANSWER)
         .getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
-    exchange.sendResponseHeaders(200, payload.length);
-    try (OutputStream out = exchange.getResponseBody()) {
-      out.write(payload);
+    try {
+      exchange.sendResponseHeaders(200, payload.length);
+      try (OutputStream out = exchange.getResponseBody()) {
+        out.write(payload);
+      }
+    } catch (IOException clientGaveUp) {
+      // the client timed out and closed the connection
     }
   }
 
@@ -214,6 +231,75 @@ public class ModelRequestHttpTest {
           .as("temperature '%s'", wrong)
           .isInstanceOf(AgentConnectorException.class)
           .hasMessageContaining("temperature")
+          .hasMessageContaining(wrong);
+    }
+    assertThat(paths).isEmpty();
+  }
+
+  // -- timeout ------------------------------------------------------------------------------------
+
+  private static AgentRequest withTimeout(AgentRequest request, Object timeout) {
+    request.setRequestParameter("timeout", timeout);
+    return request;
+  }
+
+  /** Runs the call and returns how long it took, in milliseconds, with what it threw. */
+  private Object[] timedChat(AgentRequest request) {
+    long start = System.nanoTime();
+    Throwable thrown = catchThrowable(() -> chat(request, Map.of()));
+    return new Object[] {(System.nanoTime() - start) / 1_000_000L, thrown};
+  }
+
+  @Test
+  public void aTimeoutCutsAStuckCallOnTheResponsesApi() {
+    delayMs = 3_000;
+    Object[] run = timedChat(withTimeout(
+        connector.createRequest().model("gpt-6-luna").reasoningSummary("auto"), "PT1S"));
+
+    assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
+    assertThat((long) run[0]).as("ms until the call was cut").isLessThan(2_500L);
+    assertThat(paths).as("the Responses API is tried once").hasSize(1);
+  }
+
+  @Test
+  public void aTimeoutCutsEachAttemptOnChatCompletions() {
+    delayMs = 2_500;
+    Object[] run = timedChat(withTimeout(connector.createRequest().model("gpt-6-luna"), " PT1S "));
+
+    assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
+    assertThat(paths).as("Chat Completions tries a call up to three times").hasSize(3);
+    assertThat((long) run[0]).as("ms for three cut attempts").isLessThan(7_000L);
+  }
+
+  @Test
+  public void anEmptyTimeoutLeavesAQuickCallAlone() {
+    delayMs = 300;
+    Object[] run = timedChat(withTimeout(
+        connector.createRequest().model("gpt-6-luna").reasoningSummary("auto"), ""));
+
+    assertThat((Throwable) run[1]).isNull();
+    assertThat(paths).hasSize(1);
+  }
+
+  @Test
+  public void theResponsesApiWaitsFourMinutesAtMostWhenTheTimeoutIsEmpty() {
+    HttpClientBuilder byDefault = AgentConnectorImpl.responsesApiHttpClient(Map.of(), null);
+    assertThat(byDefault.readTimeout()).isEqualTo(Duration.ofMinutes(4));
+    assertThat(byDefault.connectTimeout()).isEqualTo(Duration.ofSeconds(15));
+
+    HttpClientBuilder set = AgentConnectorImpl.responsesApiHttpClient(Map.of(), Duration.ofSeconds(90));
+    assertThat(set.readTimeout()).isEqualTo(Duration.ofSeconds(90));
+    assertThat(set.connectTimeout()).isEqualTo(Duration.ofSeconds(90));
+  }
+
+  @Test
+  public void aWrongTimeoutNamesTheFieldAndSendsNothing() {
+    for (String wrong : List.of("90", "abc", "PT0S", "-PT5S", "2 minutes")) {
+      AgentRequest request = withTimeout(connector.createRequest().model("gpt-6-luna"), wrong);
+      assertThatThrownBy(() -> connector.createChatModel(request, "test-key", baseUrl, Map.of()))
+          .as("timeout '%s'", wrong)
+          .isInstanceOf(AgentConnectorException.class)
+          .hasMessageContaining("timeout")
           .hasMessageContaining(wrong);
     }
     assertThat(paths).isEmpty();

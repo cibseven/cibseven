@@ -135,6 +135,12 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest temperature(String temperature);
 
+  /**
+   * Optional. How long one attempt of a model call may take, as an ISO 8601 duration, e.g.
+   * {@code "PT90S"}. See {@link AgentConnector#PARAM_NAME_TIMEOUT}.
+   */
+  AgentRequest timeout(String timeout);
+
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
   /**
@@ -234,6 +240,15 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    * @throws RuntimeException when it is not a number of at least 0, naming the parameter
    */
   Double getTemperature();
+
+  /**
+   * The timeout of one attempt of a model call, or {@code null} when the parameter is not set or
+   * blank.
+   *
+   * @throws RuntimeException when it is not an ISO 8601 duration of more than zero, naming the
+   *     parameter
+   */
+  java.time.Duration getTimeout();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 

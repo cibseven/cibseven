@@ -255,6 +255,20 @@ public final class AgentConnectorConstants {
    */
   public static final int DEFAULT_CHAT_MEMORY_MAX_MESSAGES = 20;
 
+  // ── Model call timeout ────────────────────────────────────────────────────
+
+  /**
+   * How long one model call on the Responses API (a filled {@code reasoningSummary}) may take
+   * when {@code timeout} is empty. LangChain4j sets no timeout of its own there, so a stuck call
+   * would wait for ever; four minutes stay under the job executor's default lock time of five,
+   * so that a step of an agentic ad hoc scope is not started a second time while it waits. The
+   * Chat Completions API keeps LangChain4j's default, 60 seconds per attempt.
+   */
+  public static final java.time.Duration DEFAULT_RESPONSES_API_TIMEOUT = java.time.Duration.ofMinutes(4);
+
+  /** How long connecting to the Responses API may take when {@code timeout} is empty. */
+  public static final java.time.Duration DEFAULT_RESPONSES_API_CONNECT_TIMEOUT = java.time.Duration.ofSeconds(15);
+
   // ── Process context (declared process-variable block) ─────────────────────
 
   /**

@@ -35,7 +35,9 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
  * builder does), so a filled {@code reasoningSummary}, which selects the Responses API, would drop
  * the headers a gateway needs: accounting tags, its own authorization. This builder wraps the one
  * LangChain4j would load by itself and adds the headers to every request it sends, after the
- * model's own, so a header of the same name replaces the model's, as on Chat Completions.
+ * model's own, so a header of the same name replaces the model's, as on Chat Completions. The
+ * timeouts set on it are those of the builder it wraps: that model's builder has no timeout either
+ * ({@link AgentConnectorImpl#responsesApiHttpClient}).
  */
 final class HeaderAddingHttpClientBuilder implements HttpClientBuilder {
 
