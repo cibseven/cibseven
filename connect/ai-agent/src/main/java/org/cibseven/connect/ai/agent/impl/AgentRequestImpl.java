@@ -390,11 +390,13 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
       return null;
     }
     try {
-      long value = Long.parseLong(text);
-      if (value >= 1 && value <= Integer.MAX_VALUE) {
-        return (int) value;
+      // A decimal of a whole value counts: an expression such as ${1600 / 2} gives 800.0.
+      java.math.BigDecimal value = new java.math.BigDecimal(text);
+      if (value.signum() > 0 && value.stripTrailingZeros().scale() <= 0
+          && value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
+        return value.intValueExact();
       }
-    } catch (NumberFormatException e) {
+    } catch (NumberFormatException | ArithmeticException e) {
       // reported below
     }
     throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS
@@ -446,7 +448,7 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     if (value == null) {
       return null;
     }
-    String text = value.toString().trim();
+    String text = value.toString().strip();
     return text.isEmpty() ? null : text;
   }
 
