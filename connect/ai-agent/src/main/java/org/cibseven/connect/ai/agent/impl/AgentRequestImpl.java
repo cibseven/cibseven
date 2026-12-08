@@ -441,7 +441,8 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
 
   /**
    * A model setting as text, trimmed, or {@code null} when it is not set or blank: the template
-   * writes an empty field as an empty text, and an expression may give a number.
+   * writes an empty field as an empty text, and an expression may give a number. Blank is any
+   * mix of white space and space characters, a no-break space pasted into the field too.
    */
   private String settingText(String name) {
     Object value = getRequestParameter(name);
@@ -449,7 +450,8 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
       return null;
     }
     String text = value.toString().strip();
-    return text.isEmpty() ? null : text;
+    boolean blank = text.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c));
+    return blank ? null : text;
   }
 
   // ── Chat memory getters ────────────────────────────────────────────────────

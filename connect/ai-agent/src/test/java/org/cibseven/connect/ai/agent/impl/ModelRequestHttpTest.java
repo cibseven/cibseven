@@ -234,10 +234,13 @@ public class ModelRequestHttpTest {
 
   @Test
   public void aBlankOfAnyKindIsNotSent() throws IOException {
-    chat(withSettings(connector.createRequest().model("gpt-6-luna"), " ", "\t "), Map.of());
+    chat(withSettings(connector.createRequest().model("gpt-6-luna"), "\u2003", "\t\u2003"), Map.of());
+    chat(withSettings(connector.createRequest().model("gpt-6-luna"), "\u00A0", " \u00A0 "), Map.of());
 
     assertThat(body(0).has("max_completion_tokens")).isFalse();
     assertThat(body(0).has("temperature")).isFalse();
+    assertThat(body(1).has("max_completion_tokens")).as("a no-break space").isFalse();
+    assertThat(body(1).has("temperature")).as("a no-break space").isFalse();
   }
 
   @Test

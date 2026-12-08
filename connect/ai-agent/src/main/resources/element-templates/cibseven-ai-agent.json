@@ -428,7 +428,7 @@
           "label": "Timeout",
           "type": "String",
           "group": "model",
-          "description": "How long one attempt of a model call may take, as an ISO 8601 duration, e.g. PT90S. Empty: 60 seconds, or 4 minutes with Reasoning summary. Without Reasoning summary a call is tried up to three times. As a job, the whole task, every model and tool call of it, must finish within the job lock time, 5 minutes by default.",
+          "description": "How long one attempt of a model call may wait for the answer to start, as an ISO 8601 duration, e.g. PT90S. Empty: 60 seconds, or 4 minutes with Reasoning summary. Without Reasoning summary a call is tried up to three times. As a job, the whole task, every model and tool call of it, must finish within the job lock time, 5 minutes by default.",
           "placeholder": "PT90S",
           "binding": {
             "type": "camunda:inputParameter",
