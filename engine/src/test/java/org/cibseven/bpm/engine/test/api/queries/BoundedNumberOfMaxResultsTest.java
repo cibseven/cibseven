@@ -936,7 +936,7 @@ public class BoundedNumberOfMaxResultsTest {
       .hasMessageContaining("Max results limit of 10 exceeded!");
   }
 
-  @RequiredHistoryLevel(ProcessEngineConfiguration.HISTORY_ACTIVITY)
+  @RequiredHistoryLevel(ProcessEngineConfiguration.HISTORY_AUDIT)
   @Test
   public void shouldStreamHistoricVariablesWithPageSizeWithinLimit() {
     // given
