@@ -951,7 +951,8 @@ class AgentChatListener implements ChatModelListener {
 
   /**
    * Records the model invocation parameters needed for Art. 15 (robustness,
-   * reproducibility): {@code temperature}, {@code topP}, {@code maxOutputTokens},
+   * reproducibility): {@code temperature}, {@code topP}, {@code maxOutputTokens} (or, on Chat
+   * Completions, {@code maxCompletionTokens}, both as {@code maxTokens}),
    * plus the OpenAI-specific {@code seed} and {@code reasoningEffort} when the
    * provider exposes them. Fields are omitted when the LangChain4j builder did
    * not set them, keeping events compact.
@@ -967,7 +968,13 @@ class AgentChatListener implements ChatModelListener {
     Map<String, Object> modelParams = new LinkedHashMap<>();
     if (params.temperature() != null) modelParams.put("temperature", params.temperature());
     if (params.topP() != null) modelParams.put("topP", params.topP());
-    if (params.maxOutputTokens() != null) modelParams.put("maxTokens", params.maxOutputTokens());
+    // Chat Completions carries the connector's limit as max_completion_tokens, apart from the
+    // generic field; the Responses API as the generic one.
+    Integer maxTokens = params.maxOutputTokens();
+    if (maxTokens == null && params instanceof OpenAiChatRequestParameters) {
+      maxTokens = ((OpenAiChatRequestParameters) params).maxCompletionTokens();
+    }
+    if (maxTokens != null) modelParams.put("maxTokens", maxTokens);
     if (params instanceof OpenAiChatRequestParameters) {
       OpenAiChatRequestParameters openAi = (OpenAiChatRequestParameters) params;
       if (openAi.seed() != null) modelParams.put("seed", openAi.seed());
