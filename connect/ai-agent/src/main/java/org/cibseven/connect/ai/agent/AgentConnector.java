@@ -62,6 +62,9 @@ import org.cibseven.connect.spi.Connector;
  *       <camunda:inputParameter name="timeout">PT90S</camunda:inputParameter>
  *       <!-- Structured answer: JSON, checked against this schema; without it the answer is text -->
  *       <camunda:inputParameter name="responseSchema">{"type": "object", "properties": {"decision": {"enum": ["approve", "reject"]}}, "required": ["decision"]}</camunda:inputParameter>
+ *       <!-- A refused model call: an incident, or the BPMN error responseBlocked or
+ *            contextWindowExceeded -->
+ *       <camunda:inputParameter name="onModelRefusal">error</camunda:inputParameter>
  *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
@@ -533,19 +536,54 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * The code of a model call the provider refused for what it holds: the provider's content
    * filter, a gateway's guardrail, or the model's own refusal. It is recognised whether the
    * provider answers with an error (HTTP 400, or 403 for a moderation that flagged the input) or
-   * with an answer that the filter stopped or that is a refusal. In this version the call fails
-   * like any failed model call, with a message that names this code: the job is retried and ends
-   * in an incident. See {@code ModelRejections} in the implementation for what is recognised.
+   * with an answer that the filter stopped or that is a refusal. With
+   * {@link #PARAM_NAME_ON_MODEL_REFUSAL} set to {@value #ON_MODEL_REFUSAL_ERROR}, a service task
+   * throws a BPMN error with this code, the reason in its message. Otherwise the call fails like
+   * any failed model call, with a message that names this code: the job is retried and ends in an
+   * incident. See {@code ModelRejections} in the implementation for what is recognised.
    */
   String ERROR_CODE_RESPONSE_BLOCKED = "responseBlocked";
 
   /**
    * The code of a model call whose request does not fit the model's context window: the
-   * provider answers HTTP 400 and says so. In this version the call fails like any failed model
-   * call, with a message that names this code: the job is retried and ends in an incident. See
+   * provider answers HTTP 400 and says so. With {@link #PARAM_NAME_ON_MODEL_REFUSAL} set to
+   * {@value #ON_MODEL_REFUSAL_ERROR}, a service task throws a BPMN error with this code, the
+   * reason in its message. Otherwise the call fails like any failed model call, with a message
+   * that names this code: the job is retried and ends in an incident. See
    * {@code ModelRejections} in the implementation for what is recognised.
    */
   String ERROR_CODE_CONTEXT_WINDOW_EXCEEDED = "contextWindowExceeded";
+
+  /**
+   * Optional. What a service task does when the provider refuses a model call
+   * ({@value #ERROR_CODE_RESPONSE_BLOCKED}, {@value #ERROR_CODE_CONTEXT_WINDOW_EXCEEDED}):
+   * {@value #ON_MODEL_REFUSAL_INCIDENT}, the default when it is empty, or
+   * {@value #ON_MODEL_REFUSAL_ERROR}. Any other value fails the task before the model is asked;
+   * written as text, it refuses the deployment. Every other failure of a model call, such as a
+   * wrong key, a rate limit, a server error or a setting the model refuses, stays an incident.
+   *
+   * <p>With {@value #ON_MODEL_REFUSAL_ERROR} the deployment needs an error handler that catches
+   * both codes: a boundary error event on the task that catches every error, or one for each
+   * code, or one on an enclosing sub process, or an error event sub process around the task.
+   * The engine would end the path silently for an error nothing catches, so a model without one
+   * is refused. With chat memory, the conversation stays as it was before the refused call.
+   *
+   * <p>Not read on the agent of an agentic ad hoc sub process yet: there a refusal fails the turn.
+   */
+  String PARAM_NAME_ON_MODEL_REFUSAL = "onModelRefusal";
+
+  /**
+   * {@link #PARAM_NAME_ON_MODEL_REFUSAL}: a refused model call fails like any failed model call;
+   * in a job it is retried and ends in an incident. The default.
+   */
+  String ON_MODEL_REFUSAL_INCIDENT = "incident";
+
+  /**
+   * {@link #PARAM_NAME_ON_MODEL_REFUSAL}: a refused model call throws a BPMN error whose code is
+   * {@value #ERROR_CODE_RESPONSE_BLOCKED} or {@value #ERROR_CODE_CONTEXT_WINDOW_EXCEEDED} and whose
+   * message gives the reason, for an error boundary event to catch.
+   */
+  String ON_MODEL_REFUSAL_ERROR = "error";
 
   // ── Chat memory input parameter names ─────────────────────────────────────
 

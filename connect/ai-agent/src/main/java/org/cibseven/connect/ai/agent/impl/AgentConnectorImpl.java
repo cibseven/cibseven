@@ -108,6 +108,7 @@ import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.pgvector.PgVectorEmbeddingStore;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
@@ -241,6 +242,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     checkEndpoints(request);
     // Before anything is built or connected: a format or schema that cannot be used fails here.
     final StructuredAnswer requestedFormat = StructuredAnswer.of(request);
+    // The same for what a refused model call does: a value that is none of the two fails here.
+    final boolean refusalIsABpmnError =
+        AgentConnector.ON_MODEL_REFUSAL_ERROR.equals(request.getOnModelRefusal());
 
     List<Object> tools = resolveToolInstances(request);
     String baseUrl = resolveBaseUrl(request);
@@ -541,6 +545,14 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         });
       }
 
+      // A refusal a service task throws as a BPMN error: the transaction then commits, and with it
+      // what LangChain4j added to the conversation before the model refused, the message nobody
+      // answered. The stored conversation is taken here and put back then. An agentic turn keeps
+      // failing on a refusal for now.
+      final boolean refusalThrown = refusalIsABpmnError && agenticScope == null;
+      final List<ChatMessage> conversationBefore = (refusalThrown && memoryId != null)
+          ? AgentChatMemoryStore.getStore().getMessages(memoryId) : null;
+
       Result<String> result;
       try {
         if (asText) {
@@ -573,6 +585,19 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
             availableTools(agenticScope, mcpClients, mcpClientPrefixes));
         Map<String, Object> aiMeta = buildOutputAiMeta();
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
+      } catch (ModelRejectedException e) {
+        if (!refusalThrown) {
+          // An incident, as any failed model call.
+          throw e;
+        }
+        if (memoryId != null) {
+          restoreConversation(memoryId, conversationBefore);
+        }
+        // One line with the code and the provider's reason, as for an answer that is not the JSON
+        // asked for: nothing else in the log says why the process took the error path.
+        LOG.warn("The task throws the BPMN error '{}'{}: {}", e.code(), whereInTheProcess(),
+            e.getMessage());
+        throw new BpmnError(e.code(), e.getMessage());
       }
       String output = result.content();
 
@@ -649,6 +674,23 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
       }
       throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
+    }
+  }
+
+  /**
+   * Puts the stored conversation of {@code memoryId} back as it was before a model call the
+   * provider refused and the task throws as a BPMN error. LangChain4j stores the task's message
+   * before it asks the model, and with the error caught the transaction commits; the message would
+   * stay, unanswered, and go to the model again with the next call of the conversation. Done on
+   * the store itself, so the conversation is what the store held, whatever the memory window or
+   * the context block make of it. A conversation that was empty is removed, as there was none.
+   */
+  private static void restoreConversation(String memoryId, List<ChatMessage> before) {
+    ChatMemoryStore store = AgentChatMemoryStore.getStore();
+    if (before == null || before.isEmpty()) {
+      store.deleteMessages(memoryId);
+    } else {
+      store.updateMessages(memoryId, before);
     }
   }
 

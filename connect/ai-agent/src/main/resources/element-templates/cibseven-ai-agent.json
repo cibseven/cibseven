@@ -226,6 +226,21 @@
           }
         },
         {
+          "label": "On a model refusal",
+          "type": "Dropdown",
+          "group": "agent",
+          "value": "incident",
+          "description": "Refusal: the provider's content filter or a gateway's guardrail blocked the call or the answer, or the model refused (responseBlocked); or the request exceeds the context window (contextWindowExceeded). Incident: as any failed call, retried, then an incident. Throw a BPMN error: the task throws that code, the reason in its message; deploying needs a boundary event catching both codes or all errors. Other failures (wrong key, rate limit, server error, a setting the model refuses) stay incidents.",
+          "choices": [
+            { "name": "Incident",           "value": "incident" },
+            { "name": "Throw a BPMN error", "value": "error"    }
+          ],
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "onModelRefusal"
+          }
+        },
+        {
           "label": "Agent description",
           "description": "Optional. Put at the start of the system prompt, before the instruction, e.g. 'Support agent for orders.'",
           "type": "Text",

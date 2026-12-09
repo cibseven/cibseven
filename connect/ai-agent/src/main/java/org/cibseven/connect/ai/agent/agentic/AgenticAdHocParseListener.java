@@ -53,6 +53,7 @@ import org.cibseven.bpm.engine.impl.pvm.process.ProcessDefinitionImpl;
 import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
 import org.cibseven.bpm.engine.impl.util.xml.Element;
 import org.cibseven.bpm.impl.juel.TreeBuilderException;
+import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,8 +78,10 @@ import org.slf4j.LoggerFactory;
  * {@code toolParameter} that no agentic scope reads (CIB7-2136): the function resolves on every
  * engine, and such a call would deploy and fail when it runs.
  *
- * <p>Of an AI agent service task it only records the names of the connector's output parameters,
- * for the agent's response to find the AI-output marker among them (CIB7-2819).
+ * <p>Of an AI agent service task it records the names of the connector's output parameters, for
+ * the agent's response to find the AI-output marker among them (CIB7-2819), and checks what a
+ * refused model call does there ({@code onModelRefusal}): a value it does not take, and a BPMN
+ * error nothing in the process catches, refuse the deployment.
  *
  * <p>Each of these refuses a new deployment only. A definition parsed again from a deployment
  * made while the agent was off, after a restart, a cache eviction or on another node, is not
@@ -177,6 +180,18 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   public static final PropertyKey<List<String>> AGENT_TASK_OUTPUTS =
       new PropertyKey<List<String>>("agentTaskOutputs");
 
+  /**
+   * Set on an AI agent service task whose {@code onModelRefusal} is {@code error} as text, for the
+   * check, once the whole process is parsed, that something catches the codes it throws.
+   */
+  public static final PropertyKey<Boolean> THROWS_ON_MODEL_REFUSAL =
+      new PropertyKey<Boolean>("agentThrowsOnModelRefusal");
+
+  /** The codes an AI agent service task throws with {@code onModelRefusal = error}. */
+  protected static final List<String> MODEL_REFUSAL_CODES =
+      Arrays.asList(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED,
+          AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED);
+
   /** Stateless, so one serves every tool of every scope. */
   protected static final AgenticToolResultCarrier RESULT_CARRIER = new AgenticToolResultCarrier();
 
@@ -188,7 +203,8 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
 
   /**
    * An AI agent service task: records the names of its connector's output parameters
-   * ({@link #AGENT_TASK_OUTPUTS}). Nothing else of the task changes.
+   * ({@link #AGENT_TASK_OUTPUTS}), and reads its {@code onModelRefusal} ({@link
+   * #checkOnModelRefusal}). Nothing else of the task changes.
    */
   @Override
   public void parseServiceTask(Element serviceTaskElement, ScopeImpl scope, ActivityImpl activity) {
@@ -206,6 +222,45 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       names.add(parameter.attribute("name"));
     }
     activity.getProperties().set(AGENT_TASK_OUTPUTS, names);
+    checkOnModelRefusal(serviceTaskElement, inputOutput, activity);
+  }
+
+  /**
+   * The task's {@code onModelRefusal}, when it is text: {@code incident}, {@code error} or empty,
+   * in any case, as the connector reads it. Another value refuses the deployment, so a typo does
+   * not wait for the first refused call to show; {@code error} marks the task
+   * ({@link #THROWS_ON_MODEL_REFUSAL}) for {@link #refuseUncaughtModelRefusals}. An expression, a
+   * list, a map or a script is read only when the task runs, and checked then.
+   */
+  protected void checkOnModelRefusal(Element taskElement, Element inputOutput,
+      ActivityImpl activity) {
+    Element last = null;
+    for (Element input : inputOutput.elementsNS(BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS,
+        "inputParameter")) {
+      if (AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL.equals(input.attribute("name"))) {
+        last = input;
+      }
+    }
+    if (last == null || !last.elements().isEmpty()) {
+      return;
+    }
+    String value = last.getText().trim();
+    if (value.isEmpty() || value.contains("${") || value.contains("#{")
+        || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(value)) {
+      return;
+    }
+    if (AgentConnector.ON_MODEL_REFUSAL_ERROR.equalsIgnoreCase(value)) {
+      activity.getProperties().set(THROWS_ON_MODEL_REFUSAL, Boolean.TRUE);
+      return;
+    }
+    parsing(activity.getProcessDefinition()).refuse(new BpmnParseException("Service task '"
+        + activity.getId() + "': '" + value + "' is not a value of "
+        + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + " (On a model refusal). Use '"
+        + AgentConnector.ON_MODEL_REFUSAL_INCIDENT + "', where a refused model call fails the task"
+        + " like any failed model call and ends in an incident, or '"
+        + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', where the task throws the BPMN error "
+        + String.join(" or ", MODEL_REFUSAL_CODES) + " for an error boundary event.", taskElement),
+        "'" + activity.getId() + "' loads as it is, and fails when it runs");
   }
 
   @Override
@@ -993,6 +1048,8 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     parsing.check(() -> AgenticToolCatalogParser.refuseCallsOutsideAgents(processElement));
     refuseUncaughtLimits(processElement, processDefinition, processDefinition.getActivities(),
         parsing);
+    refuseUncaughtModelRefusals(processElement, processDefinition,
+        processDefinition.getActivities(), parsing);
   }
 
   protected void refuseUncaughtLimits(Element processElement, ProcessDefinitionEntity definition,
@@ -1057,6 +1114,79 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     }
   }
 
+  /**
+   * An AI agent service task with {@code onModelRefusal = error} throws a BPMN error for a refused
+   * model call, and needs something in the process that catches each code it throws
+   * ({@link #MODEL_REFUSAL_CODES}): the engine would end the path silently for an error nothing
+   * catches ({@code enableExceptionsAfterUnhandledBpmnError} is off by default). The engine offers
+   * the error to the task's boundary events, then to each enclosing scope's: a sub process's
+   * boundary events and the error event sub processes in it, up to those of the process
+   * ({@link #caughtInTheProcess}). Checked here, once the whole process is parsed and its boundary
+   * events are known. A call activity in a calling process is not looked at: which process calls
+   * this one is not known when it is deployed.
+   */
+  protected void refuseUncaughtModelRefusals(Element processElement,
+      ProcessDefinitionEntity definition, List<ActivityImpl> activities,
+      AgenticToolCatalogParser.Parsing parsing) {
+    for (ActivityImpl activity : activities) {
+      refuseUncaughtModelRefusals(processElement, definition, activity.getActivities(), parsing);
+      if (!Boolean.TRUE.equals(activity.getProperties().get(THROWS_ON_MODEL_REFUSAL))) {
+        continue;
+      }
+      List<String> uncaught = new ArrayList<String>();
+      for (String code : MODEL_REFUSAL_CODES) {
+        if (!caughtInTheProcess(definition, activity, code)) {
+          uncaught.add(code);
+        }
+      }
+      if (!uncaught.isEmpty()) {
+        Element taskElement = elementWithId(processElement, activity.getId());
+        parsing.refuse(new BpmnParseException("Service task '" + activity.getId() + "': "
+            + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + " is '"
+            + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', but nothing catches "
+            + String.join(", ", uncaught) + ". Attach a boundary error event that catches every"
+            + " error, or one for each code; an error nothing catches would end the path"
+            + " silently.", taskElement == null ? processElement : taskElement),
+            "'" + activity.getId() + "' loads as it is, and a refused model call there throws a"
+            + " BPMN error nothing catches");
+      }
+    }
+  }
+
+  /**
+   * Whether an error with {@code code} that {@code activity} throws finds a handler in this
+   * process, as the engine looks for one ({@code ErrorDeclarationForProcessInstanceFinder}): the
+   * error handlers of the activity, then of each scope around it up to the process, the boundary
+   * error events on it and the error start events of the event sub processes in it. An event sub
+   * process the activity runs in is passed over, as the engine passes it over.
+   */
+  protected static boolean caughtInTheProcess(ProcessDefinitionEntity definition,
+      ActivityImpl activity, String code) {
+    for (ScopeImpl scope = activity; scope != null; scope = scope.getFlowScope()) {
+      for (ErrorEventDefinition errorDefinition :
+          scope.getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+        ActivityImpl handler = definition.findActivity(errorDefinition.getHandlerActivityId());
+        if (handler != null && handler.isAncestorFlowScopeOf(activity)) {
+          continue;
+        }
+        if (catches(errorDefinition, code)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether {@code errorDefinition} catches {@code code}. An {@link AgenticCaughtError} is asked
+   * through {@link AgenticCaughtError#matches}, so the check notes no caught code.
+   */
+  protected static boolean catches(ErrorEventDefinition errorDefinition, String code) {
+    return errorDefinition instanceof AgenticCaughtError
+        ? ((AgenticCaughtError) errorDefinition).matches(code)
+        : errorDefinition.catchesError(code);
+  }
+
   /** What a scope loads with on a parse again when its {@link #ON_LIMIT} is left out. */
   protected static String withoutOnLimit(ActivityImpl activity) {
     return ON_LIMIT + " is left out of '" + activity.getId() + "', and a limit ends it as any"
@@ -1096,9 +1226,7 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     List<ErrorEventDefinition> definitions =
         scope.getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS);
     for (ErrorEventDefinition errorDefinition : definitions) {
-      if (errorDefinition instanceof AgenticCaughtError
-          ? ((AgenticCaughtError) errorDefinition).matches(code)
-          : errorDefinition.catchesError(code)) {
+      if (catches(errorDefinition, code)) {
         return definition.findActivity(errorDefinition.getHandlerActivityId());
       }
     }

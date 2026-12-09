@@ -144,6 +144,12 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   /** Optional. JSON Schema of the answer. See {@link AgentConnector#PARAM_NAME_RESPONSE_SCHEMA}. */
   AgentRequest responseSchema(String responseSchema);
 
+  /**
+   * Optional. What a refused model call does: {@code "incident"}, the default, or {@code "error"}.
+   * See {@link AgentConnector#PARAM_NAME_ON_MODEL_REFUSAL}.
+   */
+  AgentRequest onModelRefusal(String onModelRefusal);
+
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
   /**
@@ -259,6 +265,15 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    * {@code "additionalProperties": false} or {@code "minimum": 0}: give the schema as JSON text.
    */
   String getResponseSchema();
+
+  /**
+   * What a refused model call does: {@link AgentConnector#ON_MODEL_REFUSAL_INCIDENT} when the
+   * parameter is not set or blank, else {@link AgentConnector#ON_MODEL_REFUSAL_INCIDENT} or
+   * {@link AgentConnector#ON_MODEL_REFUSAL_ERROR} as it says, in any case.
+   *
+   * @throws RuntimeException when it is another value, naming the parameter and the values it takes
+   */
+  String getOnModelRefusal();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 
