@@ -96,8 +96,10 @@ final class ContextExcludingChatMemory implements ChatMemory {
     }
     for (int i = 0; i < messages.size(); i++) {
       if (messages.get(i) instanceof SystemMessage) {
-        messages.set(i, currentSystemMessage);
-        return messages;
+        // First, wherever the store holds it: a chat template such as Llama's
+        // refuses a system message after other messages.
+        messages.remove(i);
+        break;
       }
     }
     messages.add(0, currentSystemMessage);

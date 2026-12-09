@@ -56,6 +56,16 @@ public class AgentResponseImpl extends AbstractConnectorResponse
   private final String memoryId;
   private final Map<String, Object> outputAiMeta;
 
+  /** The answer parsed as JSON (CIB7-2170), or null. */
+  private final Object outputJson;
+
+  /**
+   * Why the answer of an agentic turn is not the JSON asked for (CIB7-2170), for the turn runner,
+   * which ends the turn with the outcome {@code invalidResponse}. Never set for a service task:
+   * there the connector throws a BPMN error instead.
+   */
+  private final String invalidResponseReason;
+
   /**
    * Set in a step of an agentic turn whose model called tools instead of answering (CIB7-2148):
    * the tools ran, and the turn goes on in a further step. Never set for a service task.
@@ -76,6 +86,17 @@ public class AgentResponseImpl extends AbstractConnectorResponse
 
   public AgentResponseImpl(String output, String memoryId, Map<String, Object> outputAiMeta,
       boolean stepCalledTools) {
+    this(output, memoryId, outputAiMeta, stepCalledTools, null, null);
+  }
+
+  /**
+   * An answer in the JSON format (CIB7-2170): {@code outputJson} the parsed answer, or
+   * {@code invalidResponseReason} the reason it could not be parsed or checked, in an agentic turn.
+   */
+  public AgentResponseImpl(String output, String memoryId, Map<String, Object> outputAiMeta,
+      boolean stepCalledTools, Object outputJson, String invalidResponseReason) {
+    this.outputJson = outputJson;
+    this.invalidResponseReason = invalidResponseReason;
     this.stepCalledTools = stepCalledTools;
     this.output = output;
     this.memoryId = memoryId;
@@ -99,6 +120,12 @@ public class AgentResponseImpl extends AbstractConnectorResponse
     // so BPMN output mappings such as <camunda:outputParameter name="memoryId">${memoryId}</camunda:outputParameter>
     // resolve cleanly to null instead of failing with PropertyNotFoundException.
     responseParameters.put(AgentConnector.PARAM_NAME_MEMORY_ID, memoryId);
+
+    // Always present, null with the text format, so ${outputJson} resolves either way (CIB7-2170).
+    responseParameters.put(AgentConnector.PARAM_NAME_OUTPUT_JSON, outputJson);
+    // Always present too, null when the answer is valid or text, so an output parameter
+    // ${invalidResponseReason} resolves in every turn.
+    responseParameters.put(AgenticTurnRunner.INVALID_RESPONSE_REASON, invalidResponseReason);
 
     // Only in a step of an agentic turn, for the turn runner: there is no answer yet.
     if (stepCalledTools) {
@@ -126,6 +153,10 @@ public class AgentResponseImpl extends AbstractConnectorResponse
    * type detector names the marker's type after its first value, a Boolean: the variable could not
    * be read back, nor could any read of all of the instance's variables.
    *
+   * <p>The same holds for the answer parsed as JSON ({@code outputJson}, CIB7-2170) when it is a
+   * map or a list: its values are of any type, and a map read back under the type Spin named after
+   * its first value fails the same way.
+   *
    * <p>The connect plugin calls this right after it applied the output parameters, before the task
    * is left, also after an output parameter failed; it logs an exception of this method and goes
    * on. The marker is found by identity among the connector's output parameters, whatever their
@@ -142,8 +173,24 @@ public class AgentResponseImpl extends AbstractConnectorResponse
    */
   @Override
   public void close() {
-    Object marker = (responseParameters == null) ? null
-        : responseParameters.get(AgentConnector.PARAM_NAME_OUTPUT_AI_META);
+    if (responseParameters == null) {
+      return;
+    }
+    javaSerializeOutputsHolding(responseParameters.get(AgentConnector.PARAM_NAME_OUTPUT_AI_META));
+    // The answer parsed as JSON, for the same reason (CIB7-2170): a map whose first value is a
+    // Boolean or a number would not read back from JSON either.
+    javaSerializeOutputsHolding(responseParameters.get(AgentConnector.PARAM_NAME_OUTPUT_JSON));
+  }
+
+  /**
+   * Stores each of the task's output variables that holds {@code marker} itself, or a map or list
+   * within it, and holds it as JSON, Java-serialized instead. Only a map or list: anything else the
+   * engine stores as a primitive value.
+   */
+  private static void javaSerializeOutputsHolding(Object marker) {
+    if (!(marker instanceof Map) && !(marker instanceof List)) {
+      return;
+    }
     BpmnExecutionContext context = Context.getBpmnExecutionContext();
     ExecutionEntity execution = (context == null) ? null : context.getExecution();
     // An output parameter that starts a non-interrupting event sub process of the instance makes
@@ -160,20 +207,23 @@ public class AgentResponseImpl extends AbstractConnectorResponse
       return;
     }
     for (String name : outputs) {
-      if (storedAsJson(execution.getVariableTyped(name, false), marker)
-          && javaSerializable(marker)) {
-        execution.setVariable(name, AdHocAgentState.javaSerialized(marker));
+      TypedValue stored = execution.getVariableTyped(name, false);
+      if (storedAsJson(stored, marker)) {
+        Object value = ((ObjectValue) stored).getValue();
+        if (javaSerializable(value)) {
+          execution.setVariable(name, AdHocAgentState.javaSerialized(value));
+        }
       }
     }
   }
 
-  /** Whether the engine stored this value, the marker itself, as JSON. */
+  /** Whether the engine stored this value, the marker itself or a map or list within it, as JSON. */
   private static boolean storedAsJson(TypedValue stored, Object marker) {
     if (!(stored instanceof ObjectValue)) {
       return false;
     }
     ObjectValue value = (ObjectValue) stored;
-    return value.isDeserialized() && value.getValue() == marker
+    return value.isDeserialized() && AdHocAgentState.isMapOrListOf(marker, value.getValue())
         && Variables.SerializationDataFormats.JSON.getName()
             .equals(value.getSerializationDataFormat());
   }
@@ -201,6 +251,16 @@ public class AgentResponseImpl extends AbstractConnectorResponse
   @Override
   public String getOutput() {
     return output;
+  }
+
+  @Override
+  public Object getOutputJson() {
+    return outputJson;
+  }
+
+  /** Why the answer of an agentic turn is not the JSON asked for, or null. */
+  public String getInvalidResponseReason() {
+    return invalidResponseReason;
   }
 
   @Override

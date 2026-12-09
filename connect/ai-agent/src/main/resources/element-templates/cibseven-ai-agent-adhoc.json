@@ -103,7 +103,7 @@
       "type": "Dropdown",
       "group": "limits",
       "value": "continue",
-      "description": "'Continue' (default): when a limit is reached and nothing runs in the sub process any more, it ends, and the outcome names the limit. 'Throw a BPMN error': at that moment it throws a BPMN error instead, whose code is the limit: turnLimit, callLimit or totalTurnLimit; deployment requires a boundary error event for each limit it can reach, or one for every error. Max model calls per turn only ends the turn while an activity still runs: the agent is asked again when that activity ends.",
+      "description": "'Continue' (default): when a limit is reached and nothing runs in the sub process any more, it ends, and the outcome names the limit. 'Throw a BPMN error': at that moment it throws a BPMN error instead, whose code is the limit: turnLimit, callLimit or totalTurnLimit; deployment requires a boundary error event for each limit it can reach, or one for every error. Max model calls per turn only ends the turn while an activity still runs: the agent is asked again when that activity ends. An answer that does not match the answer JSON Schema is no limit: the turn ends with the outcome invalidResponse, and the sub process ends once nothing runs in it any more, as after any final answer.",
       "choices": [
         {
           "name": "Continue",
@@ -321,6 +321,17 @@
           }
         },
         {
+          "label": "Answer JSON Schema",
+          "type": "Text",
+          "group": "agent",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match ends the turn with the outcome invalidResponse. Only the answer that ends the agent's work is JSON: while work it started still runs, it answers in text, and outputJson is null. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object. The text is an expression: write \\#{ or \\${ where the schema itself holds #{ or ${ (such as in a pattern).",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
+          }
+        },
+        {
           "label": "Agent description",
           "type": "Text",
           "group": "agent",
@@ -517,6 +528,24 @@
           }
         },
         {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the answer parsed as JSON (${outputJson}), with an answer JSON Schema: a map for an object, so a gateway reads e.g. ${agentResult.decision}. A map or list is stored Java-serialized, a string, number or Boolean as a plain value (a whole number beyond a Long as an object). Null without a schema, while work the agent started still runs (outcome waiting), after a limit and for an answer that does not match the schema. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
+          }
+        },
+        {
+          "label": "Output variable for why the answer is invalid",
+          "description": "Process variable for why the agent's final answer is not the JSON asked for (${invalidResponseReason}), with an answer JSON Schema and the outcome invalidResponse: no JSON, or where and why the answer does not match the schema, and the start of the answer as the agent wrote it. Null in every other turn. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${invalidResponseReason}"
+          }
+        },
+        {
           "label": "Output variable for AI-output marker (EU AI Act Art. 50(2))",
           "description": "Process variable for the marker of AI-generated output (${outputAiMeta}): aiGenerated, runId, provider, model, responseId, generatedAt. After a limit it holds only aiGenerated=false and generatedAt. Leave the field unset to skip this output.",
           "type": "String",
@@ -528,7 +557,7 @@
         },
         {
           "label": "Output variable for the turn's outcome",
-          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit or callLimit. While the sub process runs it may read waiting. Leave the field unset to skip this output.",
+          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, or invalidResponse (with an answer JSON Schema, a final answer that is no JSON or does not match the schema). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
           "type": "String",
           "value": "agentOutput_outcome",
           "binding": {

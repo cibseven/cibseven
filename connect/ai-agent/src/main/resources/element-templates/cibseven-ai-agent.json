@@ -215,6 +215,17 @@
           }
         },
         {
+          "label": "Answer JSON Schema",
+          "type": "Text",
+          "group": "agent",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, and the answer is parsed into a value whose fields an expression reads (${outputJson}). An answer that is no JSON or does not match throws the BPMN error invalidResponse, for an error boundary event; without one, the path ends there. OpenAI asks for \"type\": \"object\" at the root; Anthropic and Bedrock also for \"additionalProperties\": false on every object. The text is an expression: write \\#{ or \\${ where the schema itself holds #{ or ${ (such as in a pattern).",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
+          }
+        },
+        {
           "label": "Agent description",
           "description": "Optional. Put at the start of the system prompt, before the instruction, e.g. 'Support agent for orders.'",
           "type": "Text",
@@ -457,6 +468,15 @@
           },
           "constraints": {
             "notEmpty": true
+          }
+        },
+        {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the answer parsed as JSON (${outputJson}), with an answer JSON Schema: a map for an object, so a gateway reads e.g. ${agentResult.decision}. A map or list is stored Java-serialized, a string, number or Boolean as a plain value (a whole number beyond a Long as an object). Null without a schema. Not written when the answer is invalid (the BPMN error invalidResponse): in a loop back to the task it still holds the earlier answer. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
           }
         },
         {

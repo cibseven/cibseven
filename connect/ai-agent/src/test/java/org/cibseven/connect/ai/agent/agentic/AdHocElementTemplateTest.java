@@ -62,6 +62,8 @@ public class AdHocElementTemplateTest {
    */
   protected static final List<String> AD_HOC_ONLY = Arrays.asList(
       "camunda:inputParameter:followUp", "camunda:outputParameter:${outcome}",
+      // a service task throws a BPMN error whose message is the reason instead (CIB7-2170)
+      "camunda:outputParameter:${invalidResponseReason}",
       // the AI agent task gets the same two inputs with CIB7-1843; until then only this template has them
       "camunda:inputParameter:" + AgenticAdHocParseListener.CONTEXT_VARIABLES,
       "camunda:inputParameter:" + AgenticAdHocParseListener.OPTIONAL_CONTEXT_VARIABLES);
