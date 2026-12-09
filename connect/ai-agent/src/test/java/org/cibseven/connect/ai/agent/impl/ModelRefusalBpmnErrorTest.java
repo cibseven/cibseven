@@ -76,11 +76,6 @@ public class ModelRefusalBpmnErrorTest {
       + "\"type\":\"invalid_request_error\",\"param\":\"messages\","
       + "\"code\":\"context_length_exceeded\"}}";
 
-  private static final String ANSWER = "{\"id\":\"c\",\"object\":\"chat.completion\","
-      + "\"created\":1,\"model\":\"stub\",\"choices\":[{\"index\":0,\"message\":{\"role\":"
-      + "\"assistant\",\"content\":\"Summary.\"},\"finish_reason\":\"stop\"}],"
-      + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
-
   private static final String MEMORY_VARIABLE =
       AgentConnectorConstants.AGENT_CONNECTOR_MEMORY_PREFIX + "case-7";
 
@@ -308,21 +303,44 @@ public class ModelRefusalBpmnErrorTest {
             + " onModelRefusal (On a model refusal).");
   }
 
-  /** An expression is read when the task runs, and a value it does not take fails it then. */
+  /**
+   * The value is fixed, as the scope's onLimit is. The deployment cannot tell what an expression
+   * gives, and one that gives 'error' where nothing catches it would end the path silently.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"${mode}", "#{mode}"})
+  public void anExpressionIsRefused(String expression) {
+    String model = process(task(onModelRefusal(expression)));
+
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize': 'On a model refusal' takes a fixed value,"
+            + " Incident or Throw a BPMN error, not an expression, but onModelRefusal is '"
+            + expression + "'.");
+  }
+
+  /** A script is no fixed value either, nor is a list or a map. */
   @Test
-  public void anExpressionsValueIsCheckedWhenTheTaskRuns() {
-    status = 200;
-    body = ANSWER;
-    deploy(process(task(onModelRefusal("${mode}"))));
+  public void aScriptIsRefused() {
+    String model = process(task("<camunda:inputParameter name='onModelRefusal'>"
+        + "<camunda:script scriptFormat='groovy'>'error'</camunda:script>"
+        + "</camunda:inputParameter>"));
 
-    Throwable failure = catchThrowable(() -> engine.getRuntimeService()
-        .startProcessInstanceByKey("complaint", Variables.createVariables()
-            .putValue("mode", "sometimes")));
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize': 'On a model refusal' takes a fixed value,"
+            + " Incident or Throw a BPMN error, not a script. Write 'incident' or 'error'.");
+  }
 
-    assertThat(causes(failure)).anyMatch(c -> c instanceof AgentConnectorException
-        && c.getMessage().contains("'On a model refusal' (onModelRefusal) must be 'incident' or"
-            + " 'error', but is 'sometimes'."));
-    assertThat(requests).as("the model was not asked").hasValue(0);
+  /** Read as the connector reads it: a no-break space pasted around the value is no part of it. */
+  @Test
+  public void aNoBreakSpaceAroundTheValueIsNoPartOfIt() {
+    String model = process(task(onModelRefusal("&#160;error&#160;")));
+
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize': onModelRefusal is 'error', but nothing"
+            + " catches responseBlocked, contextWindowExceeded.");
   }
 
   private static List<Throwable> causes(Throwable failure) {

@@ -82,8 +82,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Of an AI agent service task it records the names of the connector's output parameters, for
  * the agent's response to find the AI-output marker among them (CIB7-2819), and checks what a
- * refused model call does there ({@code onModelRefusal}): a value it does not take, and a BPMN
- * error nothing in the process catches, refuse the deployment.
+ * refused model call does there ({@code onModelRefusal}): a value it does not take, one that is
+ * no fixed text (an expression, a script, a list or a map), and a BPMN error nothing in the
+ * process catches, refuse the deployment.
  *
  * <p>Each of these refuses a new deployment only. A definition parsed again from a deployment
  * made while the agent was off, after a restart, a cache eviction or on another node, is not
@@ -308,10 +309,12 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
 
   /**
    * The task's {@code onModelRefusal}, when it is text: {@code incident}, {@code error} or empty,
-   * in any case, as the connector reads it. Another value refuses the deployment, so a typo does
-   * not wait for the first refused call to show; {@code error} marks the task
-   * ({@link #THROWS_ON_MODEL_REFUSAL}) for {@link #refuseUncaughtModelRefusals}. An expression, a
-   * list, a map or a script is read only when the task runs, and checked then.
+   * in any case, read as the connector reads it ({@link AgentRequestImpl#settingText}). Another
+   * value refuses the deployment, so a typo does not wait for the first refused call to show;
+   * {@code error} marks the task ({@link #THROWS_ON_MODEL_REFUSAL}) for
+   * {@link #refuseUncaughtModelRefusals}. An expression, a script, a list or a map refuses it as
+   * well ({@link #refuseAValueThatIsNotFixed}): the value is fixed, as {@code onLimit} is, since
+   * one that gives {@code error} with nothing to catch it would end the path silently.
    */
   protected void checkOnModelRefusal(Element taskElement, Element inputOutput,
       ActivityImpl activity) {
@@ -322,12 +325,20 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
         last = input;
       }
     }
-    if (last == null || !last.elements().isEmpty()) {
+    if (last == null) {
       return;
     }
-    String value = last.getText().trim();
-    if (value.isEmpty() || value.contains("${") || value.contains("#{")
-        || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(value)) {
+    if (!last.elements().isEmpty()) {
+      refuseAValueThatIsNotFixed(taskElement, activity, "a " + last.elements().get(0).getTagName());
+      return;
+    }
+    String value = AgentRequestImpl.settingText(last.getText());
+    if (value == null || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(value)) {
+      return;
+    }
+    if (value.contains("${") || value.contains("#{")) {
+      refuseAValueThatIsNotFixed(taskElement, activity, "an expression, but "
+          + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + " is '" + value + "'");
       return;
     }
     if (AgentConnector.ON_MODEL_REFUSAL_ERROR.equalsIgnoreCase(value)) {
@@ -342,6 +353,20 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
         + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', where the task throws the BPMN error "
         + String.join(" or ", MODEL_REFUSAL_CODES) + " for an error boundary event.", taskElement),
         "'" + activity.getId() + "' loads as it is, and fails when it runs");
+  }
+
+  /**
+   * Refuses an {@code onModelRefusal} that is no fixed value, which the deployment cannot read.
+   *
+   * @param what what it is instead: an expression and its text, a script, a list or a map
+   */
+  protected void refuseAValueThatIsNotFixed(Element taskElement, ActivityImpl activity,
+      String what) {
+    parsing(activity.getProcessDefinition()).refuse(new BpmnParseException("Service task '"
+        + activity.getId() + "': 'On a model refusal' takes a fixed value, Incident or Throw a"
+        + " BPMN error, not " + what + ". Write '" + AgentConnector.ON_MODEL_REFUSAL_INCIDENT
+        + "' or '" + AgentConnector.ON_MODEL_REFUSAL_ERROR + "'.", taskElement),
+        "'" + activity.getId() + "' loads as it is, and its value is read when it runs");
   }
 
   @Override

@@ -562,9 +562,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * Optional. What a service task does when the provider refuses a model call
    * ({@value #ERROR_CODE_RESPONSE_BLOCKED}, {@value #ERROR_CODE_CONTEXT_WINDOW_EXCEEDED}):
    * {@value #ON_MODEL_REFUSAL_INCIDENT}, the default when it is empty, or
-   * {@value #ON_MODEL_REFUSAL_ERROR}. Any other value fails the task before the model is asked;
-   * written as text, it refuses the deployment. Every other failure of a model call, such as a
-   * wrong key, a rate limit, a server error or a setting the model refuses, stays an incident.
+   * {@value #ON_MODEL_REFUSAL_ERROR}, written as text. Any other text refuses the deployment, and
+   * so does an expression, a script, a list or a map. A value read when the task runs, which a
+   * definition deployed earlier may still hold, fails the task before the model is asked unless it
+   * is one of the two. Every other failure of a model call, such as a wrong key, a rate limit, a
+   * server error or a setting the model refuses, stays an incident.
    *
    * <p>With {@value #ON_MODEL_REFUSAL_ERROR} the deployment needs an error handler that catches
    * both codes: a boundary error event on the task that catches every error, or one for each
