@@ -447,6 +447,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * is loaded from the network, the class path or a file. The model gets the schema without
    * {@code $schema}, which some providers refuse.
    *
+   * <p>{@code pattern} and {@code patternProperties} are matched by Java's regex engine, in the
+   * job's thread and without a time limit. A pattern that backtracks on some strings, such as
+   * {@code ^(a+)+$} with nested quantifiers, can keep that thread busy for a very long time on an
+   * answer the model is led to write; write patterns without nested quantifiers.
+   *
    * <p>Written into the input parameter, the schema text is an expression: where the schema itself
    * holds <code>#&#123;</code> or <code>$&#123;</code>, such as in a {@code pattern}, write
    * <code>\#&#123;</code> or <code>\$&#123;</code>. Backslashes not followed by one of these,
