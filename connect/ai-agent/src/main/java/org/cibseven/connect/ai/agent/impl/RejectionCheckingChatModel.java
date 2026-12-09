@@ -45,6 +45,11 @@ import dev.langchain4j.model.chat.response.ChatResponse;
  *
  * <p>The model it wraps does the call: its own {@code chat} fires its listeners, which write the
  * chat log, so the call is in the log as the provider answered it, also when it ends here.
+ *
+ * <p>One per invocation of the connector, and the refusal it throws is marked with it
+ * ({@link ModelRejectedException#thrownBy(Object)}). An AI agent task that runs as a tool of an
+ * agent throws its refusal through the agent's call; the agent's invocation knows by the mark
+ * that the refusal is not its own.
  */
 final class RejectionCheckingChatModel implements ChatModel {
 
@@ -89,14 +94,14 @@ final class RejectionCheckingChatModel implements ChatModel {
     return delegate.listeners();
   }
 
-  private static ChatResponse checked(Supplier<ChatResponse> call) {
+  private ChatResponse checked(Supplier<ChatResponse> call) {
     ChatResponse response;
     try {
       response = call.get();
     } catch (RuntimeException failure) {
       ModelRejectedException rejected = ModelRejections.of(failure);
       if (rejected != null) {
-        throw rejected;
+        throw rejected.markThrownBy(this);
       }
       AgentConnectorException refusedSetting = ModelRejections.refusedSetting(failure);
       if (refusedSetting != null) {
@@ -106,7 +111,7 @@ final class RejectionCheckingChatModel implements ChatModel {
     }
     ModelRejectedException rejected = ModelRejections.of(response);
     if (rejected != null) {
-      throw rejected;
+      throw rejected.markThrownBy(this);
     }
     return response;
   }

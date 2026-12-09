@@ -241,6 +241,52 @@ public class AgenticModelRefusalTest {
         .getRetries()).as("the step is retried").isEqualTo(2);
   }
 
+  /**
+   * The refused call is a tool's: an AI agent task the agent started, whose own model refused.
+   * That is no refusal of the agent, and the turn does not end with it. Taken for the agent's own,
+   * the step committed the outcome {@code responseBlocked} with the tool's execution left half
+   * started, and the scope never ended. The step fails as for any failed tool instead: it is
+   * retried, and then it is an incident.
+   */
+  @Test
+  public void aToolsRefusalFailsTheStepAndDoesNotEndTheTurn() {
+    for (int attempt = 0; attempt < 3; attempt++) {
+      replies.add(toolCall("advisor"));
+      replies.add(GUARDRAIL);
+    }
+    deploy(model(onModelRefusal("outcome"), true, advisor()));
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("complaint");
+    Job step = singleJob(pi);
+
+    Throwable failure = catchThrowable(
+        () -> engine.getManagementService().executeJob(step.getId()));
+
+    assertThat(requestBodies).as("the agent's call, then the advisor's").hasSize(2);
+    assertThat(requestBodies.get(1)).as("the refused call is the advisor's")
+        .contains("Advise on the complaint.");
+    assertThat(variable(pi, "turnOutcome")).as("the turn did not end with the tool's refusal")
+        .isNull();
+    assertThat(engine.getRuntimeService().createExecutionQuery().processInstanceId(pi.getId())
+        .activityId("advisor").count()).as("nothing of the tool is left").isZero();
+    assertThat(failure).as("the step failed").isNotNull();
+    assertThat(causes(failure))
+        .anyMatch(c -> c instanceof AgentConnectorException
+            && !(c instanceof ModelRejectedException)
+            && c.getMessage().startsWith("A tool failed: the model provider refused the tool's"
+                + " own model call.")
+            && c.getCause() instanceof ModelRejectedException);
+    assertThat(engine.getManagementService().createJobQuery().jobId(step.getId()).singleResult()
+        .getRetries()).as("the step is retried").isEqualTo(2);
+
+    for (int attempt = 2; attempt <= 3; attempt++) {
+      assertThat(catchThrowable(() -> engine.getManagementService().executeJob(step.getId())))
+          .as("attempt " + attempt).isNotNull();
+    }
+    assertThat(engine.getRuntimeService().createIncidentQuery().processInstanceId(pi.getId())
+        .count()).as("an incident after the last attempt").isEqualTo(1);
+    assertThat(variable(pi, "turnOutcome")).isNull();
+  }
+
   /** A typo would leave a modeller who asked for the outcome with incidents. */
   @Test
   public void aValueTheScopeDoesNotTakeIsRefused() {
@@ -313,6 +359,11 @@ public class AgenticModelRefusalTest {
    * 'turnOutcome' and 'refusalReason'.
    */
   private String model(String properties, boolean withOutputs) {
+    return model(properties, withOutputs, "<userTask id='worker' name='Worker' />");
+  }
+
+  /** The agentic scope 'agent' as above, with {@code tools} as its tools. */
+  private String model(String properties, boolean withOutputs, String tools) {
     return "<?xml version='1.0' encoding='UTF-8'?>"
         + "<definitions xmlns='http://www.omg.org/spec/BPMN/20100524/MODEL'"
         + " xmlns:camunda='http://camunda.org/schema/1.0/bpmn'"
@@ -340,12 +391,33 @@ public class AgenticModelRefusalTest {
         + "</camunda:inputOutput>"
         + "</camunda:connector>"
         + "</extensionElements>"
-        + "<userTask id='worker' name='Worker' />"
+        + tools
         + "</adHocSubProcess>"
         + "<sequenceFlow id='f2' sourceRef='agent' targetRef='done' />"
         + "<userTask id='done' />"
         + "</process>"
         + "</definitions>";
+  }
+
+  /**
+   * The tool 'advisor': an AI agent task that asks its own model, synchronously, within the
+   * agent's step. A refusal fails it, the default.
+   */
+  private String advisor() {
+    return "<serviceTask id='advisor' name='Advisor'>"
+        + "<extensionElements><camunda:connector>"
+        + "<camunda:connectorId>cibseven-ai-agent</camunda:connectorId>"
+        + "<camunda:inputOutput>"
+        + "<camunda:inputParameter name='agentName'>advisor</camunda:inputParameter>"
+        + "<camunda:inputParameter name='message'>Advise on the complaint.</camunda:inputParameter>"
+        + "<camunda:inputParameter name='model'>stub-model</camunda:inputParameter>"
+        + "<camunda:inputParameter name='apiKey'>stub-key</camunda:inputParameter>"
+        + "<camunda:inputParameter name='baseUrl'>http://127.0.0.1:" + port
+        + "/v1</camunda:inputParameter>"
+        + "<camunda:outputParameter name='advice'>${output}</camunda:outputParameter>"
+        + "</camunda:inputOutput>"
+        + "</camunda:connector></extensionElements>"
+        + "</serviceTask>";
   }
 
   private static Reply answer(String text) {

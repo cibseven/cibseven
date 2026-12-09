@@ -232,6 +232,8 @@ public final class AgenticTurnRunner {
     } catch (ModelRejectedException refusal) {
       // A call the provider refused: by default the step fails as any failed model call does, and
       // is retried. Where the scope asks for it, the turn ends with the refusal as its outcome.
+      // Only the agent's own call: a tool's refusal reaches here as a failed tool
+      // (AgentConnectorImpl).
       if (!endsTheTurnOnModelRefusal(scopeExecution)) {
         throw refusal;
       }
