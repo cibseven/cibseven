@@ -53,8 +53,9 @@ import dev.langchain4j.model.output.FinishReason;
  * The provider refusing a model call, as the connector's model sees it over HTTP: blocked for what
  * the call holds, or too long for the model's context window, on the Chat Completions API and on
  * the Responses API (a filled {@code reasoningSummary}). A local stub answers each case with the
- * status and body a provider or gateway sends. Every other failure, and an answer cut by the output
- * token limit, stays what it was.
+ * status and body a provider or gateway sends. A setting the model does not take is no refusal, but
+ * its message names the field of the element template that sets it. Every other failure, and an
+ * answer cut by the output token limit, stays what it was.
  */
 public class ModelRejectionHttpTest {
 
@@ -384,6 +385,100 @@ public class ModelRejectionHttpTest {
     assertThat(rejected.reason()).isEqualTo("the provider's content filter stopped the answer");
   }
 
+  // -- a setting the model does not take: no refusal, but named -----------------------------------
+
+  /**
+   * A setting the model does not take, as the call fails: an {@link AgentConnectorException} and no
+   * refusal, the provider's exception its cause, tried once.
+   */
+  private AgentConnectorException refusedSettingOf(AgentRequest request) {
+    Throwable failure = failureOf(request);
+    assertThat(failure).isExactlyInstanceOf(AgentConnectorException.class);
+    assertThat(failure.getCause()).isInstanceOf(InvalidRequestException.class);
+    assertThat(failure.getMessage()).as("the provider's message, not the body")
+        .doesNotContain("{\"error\"");
+    assertThat(attempts).hasValue(1);
+    return (AgentConnectorException) failure;
+  }
+
+  @Test
+  public void aTemperatureTheModelDoesNotTakeNamesItsField() {
+    answer(400, openAiError("Unsupported parameter: 'temperature' is not supported with this"
+        + " model.", "invalid_request_error", "temperature", "unsupported_parameter"));
+
+    AgentConnectorException failure = refusedSettingOf(chatCompletions());
+
+    assertThat(failure.getMessage()).isEqualTo("The model does not take the setting 'temperature'"
+        + " (Temperature): Unsupported parameter: 'temperature' is not supported with this model."
+        + " Leave Temperature empty, or use a model that takes it.");
+  }
+
+  @Test
+  public void aTemperatureValueTheModelDoesNotTakeNamesItsField() {
+    answer(400, openAiError("Unsupported value: 'temperature' does not support 0.2 with this model."
+        + " Only the default (1) value is supported.", "invalid_request_error", "temperature",
+        "unsupported_value"));
+
+    AgentConnectorException failure = refusedSettingOf(chatCompletions());
+
+    assertThat(failure.getMessage())
+        .startsWith("The model does not take the setting 'temperature' (Temperature): ")
+        .contains("Unsupported value: 'temperature' does not support 0.2 with this model.")
+        .endsWith("Leave Temperature empty, or use a model that takes it.");
+  }
+
+  @Test
+  public void anOutputLimitTheModelDoesNotTakeOnTheResponsesApiNamesItsField() {
+    answer(400, openAiError("Unsupported parameter: 'max_output_tokens' is not supported with this"
+        + " model.", "invalid_request_error", "max_output_tokens", "unsupported_parameter"));
+
+    AgentConnectorException failure = refusedSettingOf(responsesApi());
+
+    assertThat(failure.getMessage())
+        .startsWith("The model does not take the setting 'max_output_tokens' (Max output tokens): ")
+        .contains("'max_output_tokens' is not supported with this model.")
+        .endsWith("Leave Max output tokens empty, or use a model that takes it.");
+  }
+
+  /** The Responses API names a part of a setting by its path. */
+  @Test
+  public void aReasoningEffortTheModelDoesNotTakeNamesItsField() {
+    answer(400, openAiError("Unsupported parameter: 'reasoning.effort' is not supported with this"
+        + " model.", "invalid_request_error", "reasoning.effort", "unsupported_parameter"));
+
+    AgentConnectorException failure = refusedSettingOf(responsesApi());
+
+    assertThat(failure.getMessage())
+        .startsWith("The model does not take the setting 'reasoning.effort' (Reasoning effort): ")
+        .endsWith("Leave Reasoning effort empty, or use a model that takes it.");
+  }
+
+  /** The gateway lists the parameters in its message; no field sets this one. */
+  @Test
+  public void aParameterTheGatewaySaysTheModelDoesNotTakeIsNamed() {
+    answer(400, openAiError("litellm.UnsupportedParamsError: anthropic does not support parameters:"
+        + " ['seed'], for model=claude.", null, null, "400"));
+
+    AgentConnectorException failure = refusedSettingOf(chatCompletions());
+
+    assertThat(failure.getMessage()).isEqualTo("The model does not take the parameter 'seed':"
+        + " litellm.UnsupportedParamsError: anthropic does not support parameters: ['seed'], for"
+        + " model=claude. Remove it, or use a model that takes it.");
+  }
+
+  /** Of the gateway's list, the one a field sets is named: the modeler can change that one. */
+  @Test
+  public void ofTheGatewaysListTheParameterAFieldSetsIsNamed() {
+    answer(400, openAiError("litellm.UnsupportedParamsError: anthropic does not support parameters:"
+        + " ['seed', 'temperature'], for model=claude.", null, null, "400"));
+
+    AgentConnectorException failure = refusedSettingOf(chatCompletions());
+
+    assertThat(failure.getMessage())
+        .startsWith("The model does not take the setting 'temperature' (Temperature): ")
+        .contains("['seed', 'temperature']");
+  }
+
   // -- no refusal: left as it was -----------------------------------------------------------------
 
   @Test
@@ -420,15 +515,6 @@ public class ModelRejectionHttpTest {
   public void aWrongContentFilterPolicyIsNoBlock() {
     answer(400, "{\"error\":{\"code\":\"InvalidContentFilterPolicy\",\"message\":\"Your request"
         + " contains invalid content filter policy. Please check your content filter settings.\"}}");
-
-    assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(InvalidRequestException.class);
-  }
-
-  /** A setting the model does not support is named by a later step; here it stays as it was. */
-  @Test
-  public void anUnsupportedParameterStaysWhatItWas() {
-    answer(400, openAiError("Unsupported parameter: 'temperature' is not supported with this model.",
-        "invalid_request_error", "temperature", "unsupported_parameter"));
 
     assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(InvalidRequestException.class);
   }

@@ -92,6 +92,7 @@ import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.service.AiServices;
@@ -625,8 +626,19 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         // not answered, and does so in the next step of the turn.
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
+      // The answer ends where the output token limit cut it. LENGTH is that limit only: an answer
+      // the content filter left incomplete, which the Responses API reports the same way, ended
+      // the call already (RejectionCheckingChatModel).
+      String cutAt = result.finishReason() == FinishReason.LENGTH
+          ? outputTokenLimit(request.getMaxOutputTokens()) : null;
       if (answerFormat.isJson()) {
-        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null);
+        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null, cutAt);
+      }
+      if (cutAt != null) {
+        // The text goes on as it is: whether half an answer will do is the process's to say. The
+        // log says why it ends in the middle.
+        LOG.warn("The model's answer was cut at {}: the task gets it as it is{}", cutAt,
+            whereInTheProcess());
       }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
@@ -668,25 +680,44 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@code invalidResponse}; the conversation, with the answer in it, is kept as after any turn. On
    * a service task it is a BPMN error, {@link AgentConnector#ERROR_CODE_INVALID_RESPONSE}, which an
    * error boundary event catches. The answer is in the chat log either way.
+   *
+   * <p>An answer the output token limit cut is seldom whole JSON. Its reason then says so first,
+   * so the modeler sees that the limit is what to change, not the instruction or the schema.
+   *
+   * @param cutAt the limit that cut the answer, as {@link #outputTokenLimit} says it, or
+   *     {@code null} when the answer is whole
    */
   static AgentResponse structured(String output, String memoryId, Map<String, Object> aiMeta,
-      StructuredAnswer answerFormat, boolean agenticTurn) {
+      StructuredAnswer answerFormat, boolean agenticTurn, String cutAt) {
     try {
       return new AgentResponseImpl(output, memoryId, aiMeta, false,
           answerFormat.parse(output), null);
     } catch (StructuredAnswer.InvalidAnswer e) {
+      String cutNote = (cutAt == null) ? "" : "The answer was cut at " + cutAt + ". ";
       // The reason only, without values of the answer: it may hold process data, which the log
       // does not get by default.
-      LOG.warn("{} The {}{}.", e.reason(), agenticTurn
+      LOG.warn("{}{} The {}{}.", cutNote, e.reason(), agenticTurn
           ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
           : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'",
           whereInTheProcess());
       LOG.debug("The invalid answer: {}", e.getMessage());
+      // Within the length the parser keeps a message to, as a String variable holds it.
+      String reason =
+          StructuredAnswer.cut(cutNote + e.getMessage(), StructuredAnswer.MESSAGE_CHARS);
       if (agenticTurn) {
-        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
+        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, reason);
       }
-      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
+      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, reason);
     }
+  }
+
+  /**
+   * The output token limit that cut an answer, for a message: the field of the element template
+   * that sets it, and its value when it is set. Without one, the model's own limit cut it.
+   */
+  static String outputTokenLimit(Integer maxOutputTokens) {
+    return "the output token limit (Max output tokens"
+        + ((maxOutputTokens == null) ? "" : ": " + maxOutputTokens) + ")";
   }
 
   /**

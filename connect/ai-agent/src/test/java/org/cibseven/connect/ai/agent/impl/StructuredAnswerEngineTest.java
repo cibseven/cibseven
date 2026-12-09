@@ -63,10 +63,11 @@ import dev.langchain4j.agent.tool.Tool;
  * A structured answer (CIB7-2170): the agent asked for JSON, with a schema, hands the process a
  * value whose fields a gateway reads; an answer that is not that JSON ends in a BPMN error on a
  * service task and in the outcome {@code invalidResponse} for the agent of an agentic ad hoc sub
- * process, never in an incident. Without the parameter the answer is text, as before.
+ * process, never in an incident. Without the parameter the answer is text, as before. An answer
+ * the output token limit cut says so.
  *
- * <p>The model is an HTTP stub of the chat completions endpoint, so the request the connector
- * sends is what OpenAI would get.
+ * <p>The model is an HTTP stub of the chat completions endpoint, and of the Responses API's, so the
+ * request the connector sends is what OpenAI would get.
  */
 public class StructuredAnswerEngineTest {
 
@@ -87,6 +88,13 @@ public class StructuredAnswerEngineTest {
   private final Deque<String> replies = new ArrayDeque<String>();
   /** The request bodies the stub received. */
   private final List<JsonNode> requests = Collections.synchronizedList(new ArrayList<JsonNode>());
+  /** The paths the stub received them on. */
+  private final List<String> paths = Collections.synchronizedList(new ArrayList<String>());
+  /**
+   * Why the stub model's answer ends: {@code stop}, or {@code length} for an answer the output
+   * token limit cut. A call of a tool ends with {@code tool_calls}, whatever this says.
+   */
+  private String finishReason = "stop";
 
   @AfterEach
   public void stopEverything() {
@@ -687,6 +695,113 @@ public class StructuredAnswerEngineTest {
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
+  // ── an answer cut at the output token limit ────────────────────────────────
+
+  /** The start of a JSON answer, where the output token limit cut it. */
+  private static final String CUT_ANSWER = "{\"decision\": \"appr";
+
+  /** What the reason of an answer the limit cut starts with, with the limit set to 5. */
+  private static final String CUT_AT_FIVE =
+      "The answer was cut at the output token limit (Max output tokens: 5). ";
+
+  private static final String MAX_OUTPUT_TOKENS_5 =
+      "<camunda:inputParameter name='maxOutputTokens'>5</camunda:inputParameter>";
+
+  /** Asks the Responses API. */
+  private static final String RESPONSES_API =
+      "<camunda:inputParameter name='reasoningSummary'>auto</camunda:inputParameter>";
+
+  /**
+   * A JSON answer the output token limit cut is no JSON. The BPMN error says first that the limit
+   * cut it, with the field and its value, so the modeler sees what to change; then the parser's
+   * reason.
+   */
+  @Test
+  public void aJsonAnswerCutAtTheTokenLimitSaysSoInTheBpmnError() throws IOException {
+    answer = CUT_ANSWER;
+    finishReason = "length";
+    start("java", () -> serviceTask(jsonInputs(SCHEMA) + MAX_OUTPUT_TOKENS_5));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .startsWith(CUT_AT_FIVE + "The agent's answer is not valid JSON");
+    assertThat(requests.get(0).get("max_completion_tokens").asInt()).isEqualTo(5);
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /**
+   * On the Responses API the answer is incomplete for its output limit. Without a limit set, the
+   * model's own cut it, and the field alone is named.
+   */
+  @Test
+  public void aJsonAnswerCutAtTheTokenLimitOnTheResponsesApiSaysSo() throws IOException {
+    answer = CUT_ANSWER;
+    finishReason = "length";
+    start("java", () -> serviceTask(jsonInputs(SCHEMA) + RESPONSES_API));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .startsWith("The answer was cut at the output token limit (Max output tokens). "
+            + "The agent's answer is not valid JSON");
+    assertThat(paths).containsExactly("/v1/responses");
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /** The agent of an agentic ad hoc sub process: the reason of its outcome says so. */
+  @Test
+  public void anAgentsJsonAnswerCutAtTheTokenLimitSaysSoInItsReason() throws IOException {
+    answer = CUT_ANSWER;
+    finishReason = "length";
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + MAX_OUTPUT_TOKENS_5 + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("invalidResponse");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .startsWith(CUT_AT_FIVE + "The agent's answer is not valid JSON");
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /** A text answer the limit cut goes on as it is; the log says it was cut, and where. */
+  @Test
+  public void aTextAnswerCutAtTheTokenLimitGoesOnAndTheLogSaysSo() throws IOException {
+    answer = "Appro";
+    finishReason = "length";
+    start("java", () -> serviceTask(MAX_OUTPUT_TOKENS_5));
+    Logger logger = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+    ListAppender<ILoggingEvent> appender = new ListAppender<ILoggingEvent>();
+    appender.start();
+    logger.addAppender(appender);
+    ProcessInstance pi;
+    try {
+      pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    } finally {
+      logger.detachAppender(appender);
+    }
+
+    assertWaitsIn(pi, "rejected");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
+        .isEqualTo("Appro");
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+    List<String> warnings = new ArrayList<String>();
+    for (ILoggingEvent event : appender.list) {
+      if (event.getLevel() == Level.WARN) {
+        warnings.add(event.getFormattedMessage());
+      }
+    }
+    assertThat(warnings).anySatisfy(line -> assertThat(line)
+        .startsWith("The model's answer was cut at the output token limit (Max output tokens: 5):"
+            + " the task gets it as it is")
+        .contains("activity 'agent'").contains("process instance '" + pi.getId() + "'"));
+  }
+
   // ── helpers ────────────────────────────────────────────────────────────────
 
   /** Maps why the answer is invalid, null when it is not. */
@@ -815,6 +930,7 @@ public class StructuredAnswerEngineTest {
       throws IOException {
     stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     stub.createContext("/v1/chat/completions", this::answer);
+    stub.createContext("/v1/responses", this::answerOnTheResponsesApi);
     stub.start();
     // Built now, with the stub's port in it.
     String model = modelOf.get();
@@ -839,6 +955,7 @@ public class StructuredAnswerEngineTest {
 
   private void answer(HttpExchange exchange) throws IOException {
     requests.add(JSON.readTree(exchange.getRequestBody()));
+    paths.add(exchange.getRequestURI().getPath());
     String reply;
     synchronized (replies) {
       reply = replies.isEmpty() ? answer : replies.poll();
@@ -860,7 +977,7 @@ public class StructuredAnswerEngineTest {
       choice.put("finish_reason", "tool_calls");
     } else {
       message.put("content", reply);
-      choice.put("finish_reason", "stop");
+      choice.put("finish_reason", finishReason);
     }
     choice.put("message", message);
     Map<String, Object> usage = new LinkedHashMap<String, Object>();
@@ -873,6 +990,48 @@ public class StructuredAnswerEngineTest {
     body.put("created", 1);
     body.put("model", "stub");
     body.put("choices", Collections.singletonList(choice));
+    body.put("usage", usage);
+    byte[] payload = JSON.writeValueAsBytes(body);
+    exchange.getResponseHeaders().add("Content-Type", "application/json");
+    exchange.sendResponseHeaders(200, payload.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(payload);
+    }
+  }
+
+  /**
+   * The answer on the Responses API: text only. An answer the limit cut is {@code incomplete}, for
+   * {@code max_output_tokens}.
+   */
+  private void answerOnTheResponsesApi(HttpExchange exchange) throws IOException {
+    requests.add(JSON.readTree(exchange.getRequestBody()));
+    paths.add(exchange.getRequestURI().getPath());
+    boolean cut = "length".equals(finishReason);
+    String status = cut ? "incomplete" : "completed";
+    Map<String, Object> text = new LinkedHashMap<String, Object>();
+    text.put("type", "output_text");
+    text.put("text", answer);
+    text.put("annotations", Collections.emptyList());
+    Map<String, Object> message = new LinkedHashMap<String, Object>();
+    message.put("type", "message");
+    message.put("id", "m1");
+    message.put("status", status);
+    message.put("role", "assistant");
+    message.put("content", Collections.singletonList(text));
+    Map<String, Object> usage = new LinkedHashMap<String, Object>();
+    usage.put("input_tokens", 1);
+    usage.put("output_tokens", 1);
+    usage.put("total_tokens", 2);
+    Map<String, Object> body = new LinkedHashMap<String, Object>();
+    body.put("id", "resp_1");
+    body.put("object", "response");
+    body.put("created_at", 1);
+    body.put("status", status);
+    if (cut) {
+      body.put("incomplete_details", Collections.singletonMap("reason", "max_output_tokens"));
+    }
+    body.put("model", "stub");
+    body.put("output", Collections.singletonList(message));
     body.put("usage", usage);
     byte[] payload = JSON.writeValueAsBytes(body);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
