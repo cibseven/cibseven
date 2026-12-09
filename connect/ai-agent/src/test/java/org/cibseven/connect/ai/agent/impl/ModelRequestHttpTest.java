@@ -243,6 +243,15 @@ public class ModelRequestHttpTest {
     assertThat(body(1).has("temperature")).as("a no-break space").isFalse();
   }
 
+  /** A value copied from a page may carry a no-break space at either end. */
+  @Test
+  public void aValueBorderedBySpacesOfAnyKindIsRead() throws IOException {
+    chat(withSettings(connector.createRequest().model("gpt-6-luna"), "\u00A0800\u00A0", "0.2\u202F"), Map.of());
+
+    assertThat(body(0).path("max_completion_tokens").asInt()).isEqualTo(800);
+    assertThat(body(0).path("temperature").asDouble()).isEqualTo(0.2);
+  }
+
   @Test
   public void aTemperatureOfZeroIsSent() throws IOException {
     chat(withSettings(connector.createRequest().model("gpt-6-luna"), null, "0"), Map.of());
