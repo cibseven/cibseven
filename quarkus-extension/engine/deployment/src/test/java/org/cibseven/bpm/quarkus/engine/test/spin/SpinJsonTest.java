@@ -170,9 +170,12 @@ public class SpinJsonTest {
       ProcessInstance processInstance = runtimeService.startProcessInstanceByKey("spinJsonProcess",
           Map.of("payload", "{\"name\":\"order\",\"amount\":3}"));
 
-      // then the service task stored what the function returned
+      // then the first service task stored what the function returned
       JsonValue document = runtimeService.getVariableTyped(processInstance.getId(), "document");
       assertThat(document.getValue().prop("name").stringValue()).isEqualTo("order");
+
+      // and the second one called methods on it: ${JSON(payload).prop('name').stringValue()}
+      assertThat(runtimeService.getVariable(processInstance.getId(), "name")).isEqualTo("order");
     } finally {
       repositoryService.deleteDeployment(deploymentId, true);
     }
