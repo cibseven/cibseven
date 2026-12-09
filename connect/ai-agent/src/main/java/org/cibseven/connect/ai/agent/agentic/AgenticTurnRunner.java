@@ -42,6 +42,7 @@ import org.cibseven.bpm.engine.variable.Variables;
 import org.cibseven.bpm.engine.variable.value.ObjectValue;
 import org.cibseven.connect.Connectors;
 import org.cibseven.connect.ai.agent.AgentConnector;
+import org.cibseven.connect.ai.agent.impl.ModelRejectedException;
 import org.cibseven.connect.spi.Connector;
 import org.cibseven.connect.spi.ConnectorRequest;
 import org.cibseven.connect.spi.ConnectorResponse;
@@ -88,6 +89,21 @@ public final class AgenticTurnRunner {
    * {@link AgenticOutcome#INVALID_RESPONSE}.
    */
   public static final String INVALID_RESPONSE_REASON = "invalidResponseReason";
+
+  /**
+   * Where the reason the provider refused a model call goes when the agent's connector has no
+   * output parameters: written after every turn, null unless the outcome is
+   * {@link AgenticOutcome#RESPONSE_BLOCKED} or {@link AgenticOutcome#CONTEXT_WINDOW_EXCEEDED}, so
+   * it never outlives the turn it explains.
+   */
+  public static final String DEFAULT_MODEL_REFUSAL_REASON_VARIABLE = "agentModelRefusalReason";
+
+  /**
+   * The response parameter with the reason the provider gave for refusing a model call of the
+   * turn, where the scope's {@link AgenticOutcome#ON_MODEL_REFUSAL_PROPERTY} is
+   * {@link AgenticOutcome#ON_MODEL_REFUSAL_OUTCOME}; null in every other turn.
+   */
+  public static final String MODEL_REFUSAL_REASON = "modelRefusalReason";
 
   private AgenticTurnRunner() {
   }
@@ -210,7 +226,18 @@ public final class AgenticTurnRunner {
       return;
     }
 
-    Map<String, Object> response = askTheAgent(scopeExecution);
+    Map<String, Object> response;
+    try {
+      response = askTheAgent(scopeExecution);
+    } catch (ModelRejectedException refusal) {
+      // A call the provider refused: by default the step fails as any failed model call does, and
+      // is retried. Where the scope asks for it, the turn ends with the refusal as its outcome.
+      if (!endsTheTurnOnModelRefusal(scopeExecution)) {
+        throw refusal;
+      }
+      endTheTurnOnARefusal(scopeExecution, refusal);
+      return;
+    }
     if (Boolean.TRUE.equals(response.get(STEP_CALLED_TOOLS))) {
       // Nothing to write: the model has not answered. It does so in the next step, which sees
       // the tools' results in the conversation and what has finished in the state block.
@@ -232,6 +259,31 @@ public final class AgenticTurnRunner {
   }
 
   /**
+   * Ends the turn on a model call the provider refused, where the scope's
+   * {@link AgenticOutcome#ON_MODEL_REFUSAL_PROPERTY} asks for it: the outcome is the refusal's
+   * code, the answer says so, and the reason the provider gave goes under
+   * {@link #MODEL_REFUSAL_REASON}. The agent is not asked again in this entry of the scope, as at
+   * the turn limit: what it started still finishes, and the next wake-up ends the scope once
+   * nothing runs. The connector has put the conversation back as it was before the refused call.
+   */
+  protected static void endTheTurnOnARefusal(ExecutionEntity scopeExecution,
+      ModelRejectedException refusal) {
+    // One line with the code and the reason, as for an answer that is not the JSON asked for:
+    // nothing else in the log says why the turn ended without an answer.
+    LOG.warn("The turn ends with the outcome '{}' (activity '{}', process instance '{}'): {}",
+        refusal.code(), scopeExecution.getActivityId(), scopeExecution.getProcessInstanceId(),
+        refusal.getMessage());
+    Map<String, Object> answer = answerOnly(scopeExecution, refusal.getMessage()
+        + " The turn ended without an answer from the agent, and the agent is not asked again in"
+        + " this entry of the ad hoc sub process.");
+    answer.put(MODEL_REFUSAL_REASON, refusal.reason());
+    writeAnswer(scopeExecution, answer, refusal.code());
+    AdHocAgentState.requestCompletion(scopeExecution);
+    AdHocAgentState.endTurn(scopeExecution);
+    endOfTurn(scopeExecution);
+  }
+
+  /**
    * Where the answer goes: the output parameters of the agent's connector decide, as on a service
    * task, applied after every turn -- when the model answers, not after a step in which it only
    * called tools; without any, the answer goes to {@code agentOutput}.
@@ -239,7 +291,9 @@ public final class AgenticTurnRunner {
    * <p>The turn's outcome goes with it (CIB7-2151): under {@code outcome} in the response, so an
    * output parameter maps {@code ${outcome}}, and to {@code agentOutcome} when there are none.
    * It is also kept in the step's map, for a later turn that ends the scope without writing an
-   * answer: over a cap, or after {@code completeScope}, once what still ran has ended.
+   * answer: over a cap, or after {@code completeScope}, once what still ran has ended. The reason
+   * a refused model call ended the turn goes with it, under {@code modelRefusalReason} and to
+   * {@code agentModelRefusalReason}, null in every other turn.
    *
    * <p>An output parameter that hands over the AI-output marker itself, whatever its expression
    * ({@code ${outputAiMeta}}, {@code #{outputAiMeta}}), stores it Java-serialized, as the agent's
@@ -251,6 +305,9 @@ public final class AgenticTurnRunner {
       String outcome) {
     Map<String, Object> withOutcome = new HashMap<String, Object>(response);
     withOutcome.put(AgenticOutcome.OUTCOME, outcome);
+    // Present in every turn, null unless a refused model call ended it, so an output parameter
+    // ${modelRefusalReason} resolves and never keeps the reason of an earlier turn.
+    withOutcome.put(MODEL_REFUSAL_REASON, response.get(MODEL_REFUSAL_REASON));
     AdHocAgentState.updateState(scopeExecution, AgenticOutcome.STATE_KEY, outcome);
     IoMapping io = AgenticScopes.agentConnectorIo(scopeExecution);
     if (!io.getOutputParameters().isEmpty()) {
@@ -274,6 +331,8 @@ public final class AgenticTurnRunner {
     }
     scopeExecution.setVariable(DEFAULT_RESULT_VARIABLE, storable(response.get("output")));
     scopeExecution.setVariable(AgenticOutcome.DEFAULT_VARIABLE, outcome);
+    scopeExecution.setVariable(DEFAULT_MODEL_REFUSAL_REASON_VARIABLE,
+        storable(response.get(MODEL_REFUSAL_REASON)));
     Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
     if (json != null || asksForJson(io)) {
       // Written after every turn of an agent that asks for JSON, null when the turn has none (an
@@ -359,10 +418,11 @@ public final class AgenticTurnRunner {
     response.put("output", answer);
     response.put("outputAiMeta", aiMeta);
     response.put("memoryId", memoryId(scopeExecution));
-    // No JSON: the loop wrote the answer. Present, so an output parameter ${outputJson} or
-    // ${invalidResponseReason} resolves.
+    // No JSON: the loop wrote the answer. Present, so an output parameter ${outputJson},
+    // ${invalidResponseReason} or ${modelRefusalReason} resolves.
     response.put(AgentConnector.PARAM_NAME_OUTPUT_JSON, null);
     response.put(INVALID_RESPONSE_REASON, null);
+    response.put(MODEL_REFUSAL_REASON, null);
     return response;
   }
 
@@ -548,12 +608,29 @@ public final class AgenticTurnRunner {
 
   /** Whether a limit ends the scope with a BPMN error: {@code cibseven.agentic.onLimit = error}. */
   protected static boolean throwsOnLimit(ExecutionEntity scopeExecution) {
+    return AgenticOutcome.ON_LIMIT_ERROR.equals(
+        scopeProperty(scopeExecution, AgenticOutcome.ON_LIMIT_PROPERTY));
+  }
+
+  /**
+   * Whether a model call the provider refuses ends the turn with the refusal as its outcome:
+   * {@code cibseven.agentic.onModelRefusal = outcome}. Otherwise the step fails as any failed
+   * model call does. Read by the connector as well, which then puts the conversation back as it
+   * was before the refused call.
+   */
+  public static boolean endsTheTurnOnModelRefusal(ExecutionEntity scopeExecution) {
+    return AgenticOutcome.ON_MODEL_REFUSAL_OUTCOME.equals(
+        scopeProperty(scopeExecution, AgenticOutcome.ON_MODEL_REFUSAL_PROPERTY));
+  }
+
+  /** The scope's {@code camunda:property} {@code name}, trimmed, or null when it has none. */
+  private static String scopeProperty(ExecutionEntity scopeExecution, String name) {
     PvmActivity activity = scopeExecution.getActivity();
     Object raw = (activity == null)
         ? null
         : activity.getProperty(BpmnProperties.EXTENSION_PROPERTIES.getName());
-    return raw instanceof Map && AgenticOutcome.ON_LIMIT_ERROR.equals(
-        String.valueOf(((Map<?, ?>) raw).get(AgenticOutcome.ON_LIMIT_PROPERTY)).trim());
+    Object value = (raw instanceof Map) ? ((Map<?, ?>) raw).get(name) : null;
+    return (value == null) ? null : value.toString().trim();
   }
 
   /**

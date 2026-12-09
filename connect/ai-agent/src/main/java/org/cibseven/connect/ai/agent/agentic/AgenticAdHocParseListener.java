@@ -113,6 +113,12 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   public static final String ON_LIMIT = AgenticOutcome.ON_LIMIT_PROPERTY;
 
   /**
+   * What a model call the provider refuses does: fail the step, as any failed model call, or end
+   * the turn with the refusal as its outcome.
+   */
+  public static final String ON_MODEL_REFUSAL = AgenticOutcome.ON_MODEL_REFUSAL_PROPERTY;
+
+  /**
    * The connector's input naming the process variables the agent sees, separated by commas:
    * before every model call, every step of a turn, their current values go to the model as data,
    * with the state of the scope (CIB7-2179). Each is required unless
@@ -149,7 +155,7 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
 
   /** Settings of the agent that are not limits, and mark a scope as an agent just as much. */
   protected static final List<String> SETTINGS =
-      Arrays.asList(CONVERSATION, ON_LIMIT);
+      Arrays.asList(CONVERSATION, ON_LIMIT, ON_MODEL_REFUSAL);
 
   /** What the element template for an agentic scope writes into {@code camunda:modelerTemplate}. */
   public static final String AD_HOC_TEMPLATE_ID = "org.cibseven.connect.ai.agent.AdHocSubProcess";
@@ -335,6 +341,11 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     if (!parsing.check(() -> refuseAnUnknownOnLimit(scopeElement, activity, declared),
         withoutOnLimit(activity))) {
       properties = without(properties, ON_LIMIT);
+    }
+    // The same for what a refused model call does: left out, it fails the step.
+    if (!parsing.check(() -> refuseAnUnknownOnModelRefusal(scopeElement, activity, declared),
+        withoutOnModelRefusal(activity))) {
+      properties = without(properties, ON_MODEL_REFUSAL);
     }
     // The same for the process variables the agent sees (CIB7-2179), the connector's inputs
     // contextVariables and optionalContextVariables: taken out of the mapping, so no step
@@ -746,6 +757,28 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
         + "', where a limit ends the scope as any turn would and the outcome names it, or '"
         + AgenticOutcome.ON_LIMIT_ERROR + "', where a limit ends the scope with a BPMN error"
         + " whose code is the outcome.", scopeElement);
+  }
+
+  /**
+   * {@code cibseven.agentic.onModelRefusal} is {@code incident}, the default, or {@code outcome}.
+   * A typo would leave a modeller who asked for the outcome with a refused model call that ends in
+   * an incident.
+   */
+  protected void refuseAnUnknownOnModelRefusal(Element scopeElement, ActivityImpl activity,
+      Map<String, String> properties) {
+    String onModelRefusal = properties.get(ON_MODEL_REFUSAL);
+    if (onModelRefusal == null || onModelRefusal.trim().isEmpty()
+        || AgenticOutcome.ON_MODEL_REFUSAL_INCIDENT.equals(onModelRefusal.trim())
+        || AgenticOutcome.ON_MODEL_REFUSAL_OUTCOME.equals(onModelRefusal.trim())) {
+      return;
+    }
+    throw new BpmnParseException("Ad hoc sub process '" + activity.getId() + "': '"
+        + onModelRefusal + "' is not a value of " + ON_MODEL_REFUSAL + ". Use '"
+        + AgenticOutcome.ON_MODEL_REFUSAL_INCIDENT + "', where a refused model call fails the step"
+        + " like any failed model call and ends in an incident, or '"
+        + AgenticOutcome.ON_MODEL_REFUSAL_OUTCOME + "', where it ends the turn with the outcome "
+        + AgenticOutcome.RESPONSE_BLOCKED + " or " + AgenticOutcome.CONTEXT_WINDOW_EXCEEDED + ".",
+        scopeElement);
   }
 
   /**
@@ -1191,6 +1224,12 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   protected static String withoutOnLimit(ActivityImpl activity) {
     return ON_LIMIT + " is left out of '" + activity.getId() + "', and a limit ends it as any"
         + " turn would";
+  }
+
+  /** What a scope loads with on a parse again when its {@link #ON_MODEL_REFUSAL} is left out. */
+  protected static String withoutOnModelRefusal(ActivityImpl activity) {
+    return ON_MODEL_REFUSAL + " is left out of '" + activity.getId() + "', and a refused model"
+        + " call fails a step of it as any failed model call";
   }
 
   /** A copy of {@code properties} without {@code name}. */

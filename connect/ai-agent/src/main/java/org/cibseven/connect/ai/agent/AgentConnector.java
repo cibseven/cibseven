@@ -538,9 +538,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * provider answers with an error (HTTP 400, or 403 for a moderation that flagged the input) or
    * with an answer that the filter stopped or that is a refusal. With
    * {@link #PARAM_NAME_ON_MODEL_REFUSAL} set to {@value #ON_MODEL_REFUSAL_ERROR}, a service task
-   * throws a BPMN error with this code, the reason in its message. Otherwise the call fails like
-   * any failed model call, with a message that names this code: the job is retried and ends in an
-   * incident. See {@code ModelRejections} in the implementation for what is recognised.
+   * throws a BPMN error with this code, the reason in its message; with the property
+   * {@code cibseven.agentic.onModelRefusal} set to {@code outcome}, an agentic ad hoc sub process
+   * ends the turn with this code as its outcome. Otherwise the call fails like any failed model
+   * call, with a message that names this code: the job is retried and ends in an incident. See
+   * {@code ModelRejections} in the implementation for what is recognised.
    */
   String ERROR_CODE_RESPONSE_BLOCKED = "responseBlocked";
 
@@ -548,9 +550,11 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * The code of a model call whose request does not fit the model's context window: the
    * provider answers HTTP 400 and says so. With {@link #PARAM_NAME_ON_MODEL_REFUSAL} set to
    * {@value #ON_MODEL_REFUSAL_ERROR}, a service task throws a BPMN error with this code, the
-   * reason in its message. Otherwise the call fails like any failed model call, with a message
-   * that names this code: the job is retried and ends in an incident. See
-   * {@code ModelRejections} in the implementation for what is recognised.
+   * reason in its message; with the property {@code cibseven.agentic.onModelRefusal} set to
+   * {@code outcome}, an agentic ad hoc sub process ends the turn with this code as its outcome.
+   * Otherwise the call fails like any failed model call, with a message that names this code: the
+   * job is retried and ends in an incident. See {@code ModelRejections} in the implementation for
+   * what is recognised.
    */
   String ERROR_CODE_CONTEXT_WINDOW_EXCEEDED = "contextWindowExceeded";
 
@@ -568,7 +572,9 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * The engine would end the path silently for an error nothing catches, so a model without one
    * is refused. With chat memory, the conversation stays as it was before the refused call.
    *
-   * <p>Not read on the agent of an agentic ad hoc sub process yet: there a refusal fails the turn.
+   * <p>Not read on the agent of an agentic ad hoc sub process: there the scope's property
+   * {@code cibseven.agentic.onModelRefusal} decides, {@code incident} or {@code outcome}, where a
+   * refused call ends the turn with its code as the outcome.
    */
   String PARAM_NAME_ON_MODEL_REFUSAL = "onModelRefusal";
 

@@ -120,6 +120,27 @@
       }
     },
     {
+      "label": "On a model refusal",
+      "type": "Dropdown",
+      "group": "limits",
+      "value": "incident",
+      "description": "Refusal: a content filter or guardrail blocked the call or the answer, or the model refused (responseBlocked); or the request exceeds the context window (contextWindowExceeded). 'Incident' (default): the step fails as any failed model call, is retried, then an incident. 'End the turn with the outcome': that code is the outcome, the reason the provider gave in ${modelRefusalReason}; the agent is not asked again in this entry. Work it started still finishes, then the sub process ends.",
+      "choices": [
+        {
+          "name": "Incident",
+          "value": "incident"
+        },
+        {
+          "name": "End the turn with the outcome",
+          "value": "outcome"
+        }
+      ],
+      "binding": {
+        "type": "camunda:property",
+        "name": "cibseven.agentic.onModelRefusal"
+      }
+    },
+    {
       "label": "Conversation",
       "type": "Dropdown",
       "group": "memory",
@@ -546,6 +567,15 @@
           }
         },
         {
+          "label": "Output variable for why the model call was refused",
+          "description": "Process variable for the reason the provider gave when it refused a model call (${modelRefusalReason}), with On a model refusal set to end the turn and the outcome responseBlocked or contextWindowExceeded. Null in every other turn. Leave the field unset to skip this output.",
+          "type": "String",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${modelRefusalReason}"
+          }
+        },
+        {
           "label": "Output variable for AI-output marker (EU AI Act Art. 50(2))",
           "description": "Process variable for the marker of AI-generated output (${outputAiMeta}): aiGenerated, runId, provider, model, responseId, generatedAt. After a limit it holds only aiGenerated=false and generatedAt. Leave the field unset to skip this output.",
           "type": "String",
@@ -557,7 +587,7 @@
         },
         {
           "label": "Output variable for the turn's outcome",
-          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, or invalidResponse (with an answer JSON Schema, a final answer that is no JSON or does not match the schema). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
+          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, invalidResponse (with an answer JSON Schema, a final answer that is no JSON or does not match the schema), or responseBlocked or contextWindowExceeded (see On a model refusal). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
           "type": "String",
           "value": "agentOutput_outcome",
           "binding": {

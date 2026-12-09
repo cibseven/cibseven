@@ -694,6 +694,9 @@ public class AgenticReparseTest {
     Consumer<ActivityImpl> withoutTheAgent = withoutTheAgent();
     String leftOutOfOnLimit = AgenticAdHocParseListener.ON_LIMIT + " is left out of 'adHoc', and"
         + " a limit ends it as any turn would";
+    String onModelRefusal = AgenticAdHocParseListener.PROPERTY_PREFIX + "onModelRefusal";
+    String leftOutOfOnModelRefusal = onModelRefusal + " is left out of 'adHoc', and a refused"
+        + " model call fails a step of it as any failed model call";
     String processVariablesLeftOut = AgenticAdHocParseListener.CONTEXT_VARIABLES + " and "
         + AgenticAdHocParseListener.OPTIONAL_CONTEXT_VARIABLES + " are left out of 'adHoc', and"
         + " its agent sees no process variables";
@@ -810,6 +813,11 @@ public class AgenticReparseTest {
             adHoc(properties(AgenticAdHocParseListener.ON_LIMIT, "error") + connector(MESSAGE),
                 "<userTask id='arbeit' />"),
             "no boundary error event on it catches", leftOutOfOnLimit, withoutOnLimit()),
+        Arguments.of("an unknown onModelRefusal",
+            adHoc(properties(onModelRefusal, "sometimes") + connector(MESSAGE),
+                "<userTask id='arbeit' />"),
+            "'sometimes' is not a value of " + onModelRefusal, leftOutOfOnModelRefusal,
+            without(onModelRefusal)),
         Arguments.of("an onLimit error an event sub process inside catches first",
             adHoc(properties(AgenticAdHocParseListener.ON_LIMIT, "error") + connector(MESSAGE),
                 "<userTask id='arbeit' />"
@@ -899,6 +907,16 @@ public class AgenticReparseTest {
       Map<String, String> properties =
           scope.getProperties().get(BpmnProperties.EXTENSION_PROPERTIES);
       assertThat(properties).doesNotContainKey(AgenticAdHocParseListener.ON_LIMIT);
+    };
+  }
+
+  /** The scope stays agentic, and its settings no longer carry {@code property}. */
+  protected static Consumer<ActivityImpl> without(String property) {
+    return scope -> {
+      assertThat(scope.getProperties().get(AdHocToolDescriptor.CATALOG)).isNotNull();
+      Map<String, String> properties =
+          scope.getProperties().get(BpmnProperties.EXTENSION_PROPERTIES);
+      assertThat(properties).doesNotContainKey(property);
     };
   }
 
