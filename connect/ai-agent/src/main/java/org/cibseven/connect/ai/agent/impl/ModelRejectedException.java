@@ -26,10 +26,11 @@ import org.cibseven.connect.ai.agent.AgentConnector;
  * <p>An {@link AgentConnectorException}, so by default it fails the job as any failed model call
  * does: the job is retried and ends in an incident. A service task whose
  * {@link AgentConnector#PARAM_NAME_ON_MODEL_REFUSAL} is
- * {@link AgentConnector#ON_MODEL_REFUSAL_ERROR} throws the code as a BPMN error instead. Its
- * message names the code and gives the
- * provider's own short message, never the whole body of the provider's answer. The provider's
- * exception, where there was one, is the cause.
+ * {@link AgentConnector#ON_MODEL_REFUSAL_ERROR} throws the code as a BPMN error instead, and an
+ * agentic ad hoc sub process whose {@code cibseven.agentic.onModelRefusal} is {@code outcome} ends
+ * the turn with it. Its message names the code and gives the provider's own short message, never
+ * the whole body of the provider's answer. The provider's exception, where there was one, is the
+ * cause.
  *
  * <p>{@link ModelRejections} decides what is such a refusal.
  */

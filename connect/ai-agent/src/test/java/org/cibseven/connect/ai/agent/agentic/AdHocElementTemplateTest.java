@@ -54,6 +54,13 @@ public class AdHocElementTemplateTest {
   protected static final String STANDARD = "/element-templates/cibseven-ai-agent.json";
   protected static final String AD_HOC = "/element-templates/cibseven-ai-agent-adhoc.json";
 
+  /** The scope's setting for a refused model call, as the parse listener and the loop read it. */
+  protected static final String ON_MODEL_REFUSAL =
+      AgenticAdHocParseListener.PROPERTY_PREFIX + "onModelRefusal";
+
+  /** As {@code ElementTemplateTextTest}: a few sentences the panel shows in full. */
+  protected static final int MAX_DESCRIPTION = 500;
+
   /**
    * Connector fields that exist only on the ad hoc template, because what they mean has no
    * counterpart on a service task that runs once: {@code followUp} (CIB7-2137) replaces the
@@ -64,6 +71,8 @@ public class AdHocElementTemplateTest {
       "camunda:inputParameter:followUp", "camunda:outputParameter:${outcome}",
       // a service task throws a BPMN error whose message is the reason instead (CIB7-2170)
       "camunda:outputParameter:${invalidResponseReason}",
+      // the same for a refused model call, with onModelRefusal = error on a service task
+      "camunda:outputParameter:${modelRefusalReason}",
       // the AI agent task gets the same two inputs with CIB7-1843; until then only this template has them
       "camunda:inputParameter:" + AgenticAdHocParseListener.CONTEXT_VARIABLES,
       "camunda:inputParameter:" + AgenticAdHocParseListener.OPTIONAL_CONTEXT_VARIABLES);
@@ -96,7 +105,58 @@ public class AdHocElementTemplateTest {
         "camunda:property:" + AgenticAdHocParseListener.MAX_MODEL_CALLS,
         "camunda:property:" + AgenticAdHocParseListener.MAX_TURNS_TOTAL,
         "camunda:property:" + AgenticAdHocParseListener.CONVERSATION,
-        "camunda:property:" + AgenticAdHocParseListener.ON_LIMIT);
+        "camunda:property:" + AgenticAdHocParseListener.ON_LIMIT,
+        "camunda:property:" + ON_MODEL_REFUSAL);
+  }
+
+  /**
+   * What a refused model call does in an agentic scope: a setting of the scope beside On limit, not
+   * an input a child could rewrite. Incident, as before, is the preset; the other choice ends the
+   * turn with the refusal's code as the outcome, and its reason has an output field of its own.
+   */
+  @Test
+  public void theOnModelRefusalFieldFailsTheStepOrEndsTheTurn() throws IOException {
+    JsonNode template = read(AD_HOC);
+    JsonNode field = fields(template.get("properties")).get("camunda:property:" + ON_MODEL_REFUSAL);
+
+    assertThat(field).as("a setting of the scope").isNotNull();
+    assertThat(text(field, "label")).isEqualTo("On a model refusal");
+    assertThat(text(field, "type")).isEqualTo("Dropdown");
+    assertThat(text(field, "group")).isEqualTo("limits");
+    assertThat(text(field, "value")).isEqualTo(AgentConnector.ON_MODEL_REFUSAL_INCIDENT);
+    Map<String, String> choices = new LinkedHashMap<String, String>();
+    for (JsonNode choice : field.get("choices")) {
+      choices.put(text(choice, "name"), text(choice, "value"));
+    }
+    assertThat(choices).containsExactly(
+        Map.entry("Incident", AgentConnector.ON_MODEL_REFUSAL_INCIDENT),
+        Map.entry("End the turn with the outcome", "outcome"));
+    assertThat(text(field, "description"))
+        .contains(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED)
+        .contains(AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED)
+        .contains("${modelRefusalReason}")
+        .contains("not asked again in this entry")
+        .contains("still finishes, then the sub process ends");
+    // Beside On limit, which the modeller reads first.
+    List<String> order = new ArrayList<String>(fields(template.get("properties")).keySet());
+    assertThat(order.indexOf("camunda:property:" + ON_MODEL_REFUSAL))
+        .isEqualTo(order.indexOf("camunda:property:" + AgenticAdHocParseListener.ON_LIMIT) + 1);
+
+    Map<String, JsonNode> outputs = fields(template.get("scopes").get(0).get("properties"));
+    JsonNode reason = outputs.get("camunda:outputParameter:${modelRefusalReason}");
+    assertThat(reason).as("an output field for the reason").isNotNull();
+    assertThat(text(reason, "type")).isEqualTo("String");
+    assertThat(reason.has("value")).as("unset by default, as the invalid answer's reason").isFalse();
+    assertThat(text(reason, "description")).contains("Null in every other turn");
+    JsonNode outcome = outputs.get("camunda:outputParameter:${outcome}");
+    assertThat(text(outcome, "description"))
+        .contains(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED)
+        .contains(AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED);
+
+    for (JsonNode changed : Arrays.asList(field, reason, outcome)) {
+      assertThat(text(changed, "description").length()).as(text(changed, "label"))
+          .isLessThanOrEqualTo(MAX_DESCRIPTION);
+    }
   }
 
   /**
