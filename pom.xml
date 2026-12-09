@@ -11,7 +11,7 @@
 
   <groupId>org.cibseven.bpm</groupId>
   <artifactId>cibseven-root</artifactId>
-  <version>3.0.0</version>
+  <version>3.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>CIB seven - Root Pom</name>
   <inceptionYear>2024</inceptionYear>
@@ -35,11 +35,11 @@
     <!-- json-path 3.0.0 is the first release with the Jackson 3 providers Spin JSON uses
          (Jackson3JsonProvider); json-smart and accessors-smart are runtime dependencies of json-path -->
     <version.json-path>3.0.0</version.json-path>
-    <version.json-smart>2.6.0</version.json-smart>
-    <version.accessors-smart>2.6.0</version.accessors-smart>
+    <version.json-smart>2.6.1</version.json-smart>
+    <version.accessors-smart>2.6.1</version.accessors-smart>
     <version.feel-scala>1.19.6</version.feel-scala>
     <version.license-maven-plugin>2.4.0</version.license-maven-plugin>
-    <!-- Version for cibseven-webclient-web -->
+    <!-- Version for cibseven-webclient-web and cibseven-interfaces -->
     <cibseven-webapp.version>${project.version}</cibseven-webapp.version>
     <!-- Version for cibseven-mcp-restapi -->
     <cibseven-mcp-restapi.version>0.0.6</cibseven-mcp-restapi.version>
@@ -135,6 +135,7 @@
         <module>engine-cdi</module>
         <module>engine-spring</module>
         <module>engine-rest</module>
+        <module>direct-provider</module>
 
         <module>webapps</module>
 
@@ -287,6 +288,8 @@
         <module>engine-cdi</module>
         <module>engine-spring</module>
         <module>engine-rest</module>
+        <!-- spring-boot-starter/starter-webapp-core depends on it -->
+        <module>direct-provider</module>
 
         <module>engine-dmn</module>
         <module>connect</module>

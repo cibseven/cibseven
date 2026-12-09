@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Repacks the webclient war for WildFly with the direct provider and what it needs beyond the war.
+     The war used to bring these in itself, before the direct provider moved to this repository. -->
+<assembly xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xmlns="urn:maven:assembly:1.1.2">
+
+  <id>wildfly</id>
+
+  <formats>
+    <format>war</format>
+  </formats>
+
+  <includeBaseDirectory>false</includeBaseDirectory>
+
+  <dependencySets>
+    <dependencySet>
+      <includes>
+        <include>org.cibseven.webapp:cibseven-webclient-web:war:wildfly</include>
+      </includes>
+      <unpack>true</unpack>
+      <outputDirectory>/</outputDirectory>
+    </dependencySet>
+
+    <dependencySet>
+      <includes>
+        <include>org.cibseven.webapp:cibseven-direct-provider</include>
+        <include>org.cibseven.bpm:cibseven-engine-rest-core</include>
+        <include>commons-fileupload:commons-fileupload</include>
+        <include>tools.jackson.jakarta.rs:jackson-jakarta-rs-base</include>
+        <include>tools.jackson.jakarta.rs:jackson-jakarta-rs-json-provider</include>
+      </includes>
+      <outputFileNameMapping>${artifact.artifactId}-${artifact.baseVersion}${dashClassifier?}.${artifact.extension}</outputFileNameMapping>
+      <outputDirectory>WEB-INF/lib</outputDirectory>
+    </dependencySet>
+  </dependencySets>
+</assembly>

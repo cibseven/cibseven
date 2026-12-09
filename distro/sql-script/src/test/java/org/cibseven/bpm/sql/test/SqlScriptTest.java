@@ -177,6 +177,8 @@ public class SqlScriptTest {
     // old CREATE scripts executed
     executeSqlScript("scripts-old/", "create", "engine_" + oldMajorMinor + ".0");
     executeSqlScript("scripts-old/", "create", "identity_" + oldMajorMinor + ".0");
+    // the old version (3.0 or later) ships the webclient tables as their own script
+    executeSqlScript("scripts-old/", "create", "extensions_" + oldMajorMinor + ".0");
 
     // when UPGRADE scripts executed
     executeSqlScript("local-upgrade-test/", "upgrade", "engine_" + oldMajorMinor + "_patch");
@@ -214,7 +216,7 @@ public class SqlScriptTest {
     // when the CIB seven changelog is applied to it
     liquibase.update(new Contexts());
 
-    // then the Camunda steps were skipped and only the CIB seven steps ran
+    // then the Camunda steps were skipped
     Map<String, String> execTypes = execTypesOfNewlyEvaluatedChangeSets();
     assertThat(execTypes).containsAllEntriesOf(expectedExecTypes());
 
@@ -271,15 +273,16 @@ public class SqlScriptTest {
     assertThat(causeChainMessage(thrown)).contains("older than Camunda 7.16");
   }
 
-  /** Camunda-era steps must be skipped, CIB seven steps must run. */
+  /**
+   * Camunda-era steps must be skipped. This set is closed, since Camunda 7.24 is the final Camunda
+   * release. The CIB seven steps are not listed, so this needs no update per release; a CIB seven
+   * step that changes the schema is covered by the schema comparison.
+   */
   protected static Map<String, String> expectedExecTypes() {
     Map<String, String> expected = new LinkedHashMap<>();
     for (String id : new String[] { "7.16.0-baseline", "7.16-to-7.17", "7.17-to-7.18", "7.18-to-7.19",
         "7.19-to-7.20", "7.20-to-7.21", "7.21-to-7.22", "7.22-to-7.23", "7.23-to-7.24" }) {
       expected.put(id, "MARK_RAN");
-    }
-    for (String id : new String[] { "7.24-to-2.1", "2.1-to-2.2", "2.2-to-3.0" }) {
-      expected.put(id, "EXECUTED");
     }
     return expected;
   }
@@ -394,18 +397,31 @@ public class SqlScriptTest {
     String databaseUser = properties.getProperty("database.username");
     String databasePassword = properties.getProperty("database.password");
     String databaseClass = properties.getProperty("database.driver");
-    // Properties files don't decode XML entities, but database URLs from
-    // database/pom.xml use &amp; encoding (intended for XML resource filtering).
-    // Unescape so the JDBC URL contains proper '&' characters.
-    if (databaseUrl != null) {
-      databaseUrl = databaseUrl.replace("&amp;", "&");
-    }
+    // Properties files don't decode XML entities, but the URL from database/pom.xml and the
+    // password passed in by the CI job are XML encoded (intended for XML resource filtering).
+    databaseUrl = unescapeXml(databaseUrl);
+    databasePassword = unescapeXml(databasePassword);
     // Testcontainers jdbc:tc: URLs require the Testcontainers JDBC driver
     if (databaseUrl != null && databaseUrl.startsWith("jdbc:tc:")) {
       databaseClass = "org.testcontainers.jdbc.ContainerDatabaseDriver";
     }
     return DatabaseFactory.getInstance().openDatabase(databaseUrl, databaseUser, databasePassword, databaseClass, null,
         null, null, new ClassLoaderResourceAccessor());
+  }
+
+  /**
+   * Decodes the XML entities that the resource filtering leaves in a properties file.
+   * &amp;amp; is decoded last, so that an encoded entity like &amp;amp;lt; is not decoded twice.
+   */
+  protected static String unescapeXml(String value) {
+    if (value == null) {
+      return null;
+    }
+    return value.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
   }
 
   protected Liquibase getLiquibase() throws URISyntaxException {

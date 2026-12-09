@@ -8,7 +8,7 @@
     <groupId>org.cibseven.bpm</groupId>
     <artifactId>cibseven-engine-rest-root</artifactId>
     <relativePath>../</relativePath>
-    <version>3.0.0</version>
+    <version>3.1.0-SNAPSHOT</version>
   </parent>
 
   <dependencyManagement>
@@ -103,7 +103,7 @@
               <archive>
                 <manifestEntries>
                   <!-- module dependencies for deployment on wildfly  -->
-                  <Dependencies>org.cibseven.bpm.cibseven-engine,org.cibseven.bpm.dmn.cibseven-engine-dmn,org.cibseven.commons.cibseven-commons-logging,org.cibseven.spin.cibseven-spin-core,org.cibseven.bpm.juel.cibseven-juel services,org.graalvm.js.js-scriptengine services</Dependencies>
+                  <Dependencies>org.cibseven.bpm.cibseven-engine,org.cibseven.bpm.dmn.cibseven-engine-dmn,org.cibseven.commons.cibseven-commons-logging,org.cibseven.spin.cibseven-spin-core</Dependencies>
                 </manifestEntries>
               </archive>
               <descriptors>
