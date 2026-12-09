@@ -1157,6 +1157,11 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    * ({@link #caughtInTheProcess}). Checked here, once the whole process is parsed and its boundary
    * events are known. A call activity in a calling process is not looked at: which process calls
    * this one is not known when it is deployed.
+   *
+   * <p>A task that is a tool of an agentic scope, or inside one, counts only the handlers below
+   * that scope ({@link #enclosingAgenticScope}): an error that leaves the tool for a boundary event
+   * on the agentic scope or an event sub process in it is not handled there, and one nothing
+   * catches reaches the agent as if the tool had finished.
    */
   protected void refuseUncaughtModelRefusals(Element processElement,
       ProcessDefinitionEntity definition, List<ActivityImpl> activities,
@@ -1166,24 +1171,54 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       if (!Boolean.TRUE.equals(activity.getProperties().get(THROWS_ON_MODEL_REFUSAL))) {
         continue;
       }
+      ScopeImpl agentic = enclosingAgenticScope(activity);
       List<String> uncaught = new ArrayList<String>();
       for (String code : MODEL_REFUSAL_CODES) {
-        if (!caughtInTheProcess(definition, activity, code)) {
+        if (!caughtInTheProcess(definition, activity, code, agentic)) {
           uncaught.add(code);
         }
       }
       if (!uncaught.isEmpty()) {
         Element taskElement = elementWithId(processElement, activity.getId());
-        parsing.refuse(new BpmnParseException("Service task '" + activity.getId() + "': "
+        String what = "Service task '" + activity.getId() + "': "
             + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + " is '"
             + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', but nothing catches "
-            + String.join(", ", uncaught) + ". Attach a boundary error event that catches every"
-            + " error, or one for each code; an error nothing catches would end the path"
-            + " silently.", taskElement == null ? processElement : taskElement),
+            + String.join(", ", uncaught) + ". ";
+        String how = agentic == null
+            ? "Attach a boundary error event that catches every error, or one for each code; an"
+              + " error nothing catches would end the path silently."
+            : "It is " + (innerActivity(toolOf(activity, agentic)) == activity
+                ? "a tool" : "inside a tool")
+              + " of the agentic ad hoc sub process '" + agentic.getId() + "': a boundary error"
+              + " event on the task itself catches its error, one on the agentic sub process"
+              + " does not. Attach one to the task that catches every error, or one for each"
+              + " code; an error nothing catches would reach the agent as if the tool had"
+              + " finished.";
+        parsing.refuse(new BpmnParseException(what + how,
+            taskElement == null ? processElement : taskElement),
             "'" + activity.getId() + "' loads as it is, and a refused model call there throws a"
             + " BPMN error nothing catches");
       }
     }
+  }
+
+  /** The nearest agentic scope around {@code activity}, or {@code null} if it is in none. */
+  protected static ScopeImpl enclosingAgenticScope(ActivityImpl activity) {
+    for (ScopeImpl scope = activity.getFlowScope(); scope != null; scope = scope.getFlowScope()) {
+      if (scope.getProperties().get(AGENT_CONNECTOR_IO) != null) {
+        return scope;
+      }
+    }
+    return null;
+  }
+
+  /** The tool of {@code agentic}, a child of it, that {@code activity} is or is inside of. */
+  protected static ActivityImpl toolOf(ActivityImpl activity, ScopeImpl agentic) {
+    ActivityImpl tool = activity;
+    while (tool.getFlowScope() != agentic) {
+      tool = (ActivityImpl) tool.getFlowScope();
+    }
+    return tool;
   }
 
   /**
@@ -1191,11 +1226,14 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    * process, as the engine looks for one ({@code ErrorDeclarationForProcessInstanceFinder}): the
    * error handlers of the activity, then of each scope around it up to the process, the boundary
    * error events on it and the error start events of the event sub processes in it. An event sub
-   * process the activity runs in is passed over, as the engine passes it over.
+   * process the activity runs in is passed over, as the engine passes it over. The walk stops
+   * below {@code stopAt}, the agentic scope the activity is a tool of or inside one of, when it is
+   * not {@code null}: its handlers and those around it do not count.
    */
   protected static boolean caughtInTheProcess(ProcessDefinitionEntity definition,
-      ActivityImpl activity, String code) {
-    for (ScopeImpl scope = activity; scope != null; scope = scope.getFlowScope()) {
+      ActivityImpl activity, String code, ScopeImpl stopAt) {
+    for (ScopeImpl scope = activity; scope != null && scope != stopAt;
+        scope = scope.getFlowScope()) {
       for (ErrorEventDefinition errorDefinition :
           scope.getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
         ActivityImpl handler = definition.findActivity(errorDefinition.getHandlerActivityId());
