@@ -92,6 +92,7 @@ import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.service.AiServices;
@@ -625,9 +626,20 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         // not answered, and does so in the next step of the turn.
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
+      // The answer ends where the output token limit cut it. LENGTH is that limit only: an answer
+      // the content filter left incomplete, which the Responses API reports the same way, ended
+      // the call already (RejectionCheckingChatModel).
+      String cutAt = result.finishReason() == FinishReason.LENGTH
+          ? outputTokenLimit(request.getMaxOutputTokens()) : null;
       if (answerFormat.isJson()) {
         return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null,
             cutOff(result.finishReason()));
+      }
+      if (cutAt != null) {
+        // The text goes on as it is: whether half an answer will do is the process's to say. The
+        // log says why it ends in the middle.
+        LOG.warn("The model's answer was cut at {}: the task gets it as it is{}", cutAt,
+            whereInTheProcess());
       }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
@@ -719,6 +731,15 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    */
   static final String CUT_OFF = "The model stopped before it finished its answer, at its output"
       + " token limit or by a content filter of the provider: the answer is incomplete.";
+
+  /**
+   * The output token limit that cut an answer, for a message: the field of the element template
+   * that sets it, and its value when it is set. Without one, the model's own limit cut it.
+   */
+  static String outputTokenLimit(Integer maxOutputTokens) {
+    return "the output token limit (Max output tokens"
+        + ((maxOutputTokens == null) ? "" : ": " + maxOutputTokens) + ")";
+  }
 
   /**
    * Puts the stored conversation of {@code memoryId} back as it was before a model call the

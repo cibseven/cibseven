@@ -33,7 +33,9 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 /**
  * The connector's model, which turns the provider refusing a call into a
  * {@link ModelRejectedException}: blocked for what it holds, or too long for the context window
- * ({@link ModelRejections}).
+ * ({@link ModelRejections}). A setting the model does not take becomes an
+ * {@link AgentConnectorException} whose message names the field of the element template that
+ * sets it ({@link ModelRejections#refusedSetting}); the provider's exception is its cause.
  *
  * <p>Checked here, where each model call returns, because this is the one place that sees every
  * call before anything acts on its answer. AI Services runs the tools an answer calls and checks
@@ -95,6 +97,10 @@ final class RejectionCheckingChatModel implements ChatModel {
       ModelRejectedException rejected = ModelRejections.of(failure);
       if (rejected != null) {
         throw rejected;
+      }
+      AgentConnectorException refusedSetting = ModelRejections.refusedSetting(failure);
+      if (refusedSetting != null) {
+        throw refusedSetting;
       }
       throw failure;
     }

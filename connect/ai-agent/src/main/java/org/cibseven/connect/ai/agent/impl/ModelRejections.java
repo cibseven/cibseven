@@ -18,6 +18,9 @@ package org.cibseven.connect.ai.agent.impl;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,8 +52,12 @@ import dev.langchain4j.model.output.FinishReason;
  * message, the code mostly the HTTP status as text) and OpenRouter (a moderation that flagged the
  * input, HTTP 403). The fields that name the case come first; only then a few narrow phrases of
  * the message. Everything else is no refusal and is left as it is: a plain bad request, a key
- * that is wrong or not allowed, a model that is not there, a rate limit, a server error, a
- * timeout, and a setting the model does not support.
+ * that is wrong or not allowed, a model that is not there, a rate limit, a server error and a
+ * timeout.
+ *
+ * <p>A setting the model does not take is no refusal either: the provider answers it with HTTP 400
+ * and names the parameter. {@link #refusedSetting} turns it into a message that names the field of
+ * the element template to leave empty, and the call still fails as any failed model call does.
  *
  * <p>An answer is a refusal when the provider's content filter stopped it, or when it is the
  * model's refusal. LangChain4j turns the refusal of the Chat Completions API into a
@@ -93,12 +100,34 @@ final class ModelRejections {
       // a moderation that flagged the input (its metadata names the flagged input as well)
       "requires moderation");
 
-  /** Codes of a setting the model does not support: no refusal in this version. */
+  /** Codes of a setting the model does not take: no refusal, {@link #refusedSetting} names it. */
   private static final List<String> UNSUPPORTED_CODES = List.of(
       "unsupported_parameter",
       "unsupported_value");
 
+  /** The type of error a gateway gives a setting the model does not take, lower case. */
   private static final String UNSUPPORTED_MARKER = "unsupportedparamserror";
+
+  /** The gateway's list of the parameters the model does not take: {@code ['seed', …]}. */
+  private static final Pattern UNSUPPORTED_LIST = Pattern.compile(
+      "does not support parameters:\\s*\\[([^\\]]*)\\]", Pattern.CASE_INSENSITIVE);
+
+  /** A name in quotes, as a provider writes a parameter in its message. */
+  private static final Pattern QUOTED = Pattern.compile("['\"]([^'\"]+)['\"]");
+
+  /** The longest parameter name kept in a message, in characters. */
+  private static final int MAX_PARAMETER = 100;
+
+  /** The field of the element template that sets a parameter the provider names. */
+  private static final Map<String, String> TEMPLATE_FIELDS = Map.of(
+      "temperature", "Temperature",
+      "max_tokens", "Max output tokens",
+      "max_completion_tokens", "Max output tokens",
+      "max_output_tokens", "Max output tokens",
+      "reasoning_effort", "Reasoning effort",
+      "reasoning", "Reasoning effort",
+      "reasoning.effort", "Reasoning effort",
+      "reasoning.summary", "Reasoning summary");
 
   private ModelRejections() {
     // static methods only
@@ -133,6 +162,117 @@ final class ModelRejections {
       LOG.debug("The answer of the model could not be read for a refusal.", unreadable);
       return null;
     }
+  }
+
+  /**
+   * A failed model call as a setting the model does not take, or {@code null} when it is none.
+   *
+   * <p>It is an {@link InvalidRequestException} of HTTP 400 whose body has the code
+   * {@code unsupported_parameter} or {@code unsupported_value} and names the parameter in
+   * {@code error.param} (OpenAI, Azure), or whose message is a gateway's
+   * {@code UnsupportedParamsError} with its list of parameters (LiteLLM). The exception it gives
+   * names the parameter, the field of the element template that sets it, and the provider's own
+   * message; the failure is its cause. No {@link ModelRejectedException}: the setting is the
+   * modeler's to change, so the call fails as any failed model call does.
+   */
+  static AgentConnectorException refusedSetting(Throwable failure) {
+    try {
+      return readRefusedSetting(failure);
+    } catch (RuntimeException unreadable) {
+      LOG.debug("The failure of the model call could not be read as a refused setting.",
+          unreadable);
+      return null;
+    }
+  }
+
+  private static AgentConnectorException readRefusedSetting(Throwable failure) {
+    if (!(failure instanceof InvalidRequestException)) {
+      return null;
+    }
+    HttpException http = httpExceptionOf(failure);
+    if (http == null || http.statusCode() != 400) {
+      return null;
+    }
+    String body = http.getMessage() != null ? http.getMessage() : failure.getMessage();
+    if (isBlank(body)) {
+      return null;
+    }
+    JsonNode error = parse(body).path("error");
+    String message = null;
+    String parameter = null;
+    if (error.isObject()) {
+      message = messageOf(error.get("message"));
+      String code = textOf(error.get("code"));
+      if (code != null && UNSUPPORTED_CODES.contains(code.toLowerCase(Locale.ROOT))) {
+        parameter = textOf(error.get("param"));
+        if (isBlank(parameter)) {
+          parameter = firstQuoted(message);
+        }
+      }
+    } else if (error.isTextual()) {
+      message = error.asText();
+    }
+    String reason = reasonOf(message, body);
+    if (isBlank(parameter) && reason.toLowerCase(Locale.ROOT).contains(UNSUPPORTED_MARKER)) {
+      parameter = gatewayParameter(reason);
+    }
+    if (isBlank(parameter)) {
+      return null;
+    }
+    return new AgentConnectorException(refusedSettingMessage(parameter, reason), failure);
+  }
+
+  /**
+   * The parameter of a gateway's list to name: the first that a field of the element template
+   * sets, else the first. {@code null} when there is no list.
+   */
+  private static String gatewayParameter(String message) {
+    Matcher list = UNSUPPORTED_LIST.matcher(message);
+    if (!list.find()) {
+      return null;
+    }
+    String first = null;
+    for (String item : list.group(1).split(",")) {
+      String name = item.strip().replaceAll("^['\"]|['\"]$", "").strip();
+      if (name.isEmpty()) {
+        continue;
+      }
+      if (TEMPLATE_FIELDS.containsKey(name.toLowerCase(Locale.ROOT))) {
+        return name;
+      }
+      if (first == null) {
+        first = name;
+      }
+    }
+    return first;
+  }
+
+  private static String firstQuoted(String message) {
+    if (message == null) {
+      return null;
+    }
+    Matcher quoted = QUOTED.matcher(message);
+    return quoted.find() ? quoted.group(1) : null;
+  }
+
+  /**
+   * What the modeler reads: the parameter, the field of the element template that sets it, the
+   * provider's own message, and what to do. A parameter no field sets is named alone.
+   */
+  private static String refusedSettingMessage(String parameter, String providerMessage) {
+    String name = parameter.strip();
+    if (name.length() > MAX_PARAMETER) {
+      name = name.substring(0, MAX_PARAMETER);
+    }
+    String field = TEMPLATE_FIELDS.get(name.toLowerCase(Locale.ROOT));
+    String said = cut(providerMessage);
+    String end = said.endsWith(".") ? " " : ". ";
+    if (field == null) {
+      return "The model does not take the parameter '" + name + "': " + said + end
+          + "Remove it, or use a model that takes it.";
+    }
+    return "The model does not take the setting '" + name + "' (" + field + "): " + said + end
+        + "Leave " + field + " empty, or use a model that takes it.";
   }
 
   private static ModelRejectedException classify(Throwable failure) {
