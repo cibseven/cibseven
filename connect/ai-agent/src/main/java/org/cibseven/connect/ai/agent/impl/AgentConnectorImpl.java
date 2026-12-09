@@ -592,6 +592,14 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         Map<String, Object> aiMeta = buildOutputAiMeta();
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       } catch (ModelRejectedException e) {
+        if (!e.thrownBy(chatModel)) {
+          // Not this agent's refusal: an AI agent task that this agent ran as a tool, whose own
+          // model call the provider refused. It fails as any failed tool does: the job is retried
+          // and ends in an incident. Taken for this agent's own, it would end the turn or throw
+          // the BPMN error, and commit with the tool half run.
+          throw new AgentConnectorException("A tool failed: the model provider refused the tool's"
+              + " own model call. " + e.getMessage(), e);
+        }
         if (refusalEndsTheTurn) {
           // The turn runner ends the turn with the refusal as its outcome, and logs it.
           if (memoryId != null) {

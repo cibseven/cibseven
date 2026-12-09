@@ -32,12 +32,19 @@ import org.cibseven.connect.ai.agent.AgentConnector;
  * the whole body of the provider's answer. The provider's exception, where there was one, is the
  * cause.
  *
+ * <p>Only the invocation of the connector whose model refused acts on it so. An AI agent task
+ * that runs as a tool of an agent throws its refusal through the agent's own call; the agent
+ * tells it from its own by the model that threw it ({@link #thrownBy(Object)}), and fails as for
+ * any failed tool.
+ *
  * <p>{@link ModelRejections} decides what is such a refusal.
  */
 public class ModelRejectedException extends AgentConnectorException {
 
   private final String code;
   private final String reason;
+  /** The model of the invocation that threw it, the connector's wrapper; not serialized. */
+  private transient Object thrower;
 
   /**
    * @param code   {@link AgentConnector#ERROR_CODE_RESPONSE_BLOCKED} or
@@ -63,6 +70,20 @@ public class ModelRejectedException extends AgentConnectorException {
   /** The provider's own short message: what it said about the refusal, or the model's refusal. */
   public String reason() {
     return reason;
+  }
+
+  /** Marks it as thrown by {@code model}, the model of one invocation of the connector. */
+  ModelRejectedException markThrownBy(Object model) {
+    this.thrower = model;
+    return this;
+  }
+
+  /**
+   * Whether {@code model} threw it: the model of the invocation that asks. {@code false} for the
+   * refusal of a tool's own model call, which reaches the agent through its call.
+   */
+  boolean thrownBy(Object model) {
+    return thrower != null && thrower == model;
   }
 
   private static String messageOf(String code, String reason) {
