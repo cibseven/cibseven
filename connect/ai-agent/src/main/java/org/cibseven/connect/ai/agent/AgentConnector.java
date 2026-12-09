@@ -572,7 +572,10 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * both codes: a boundary error event on the task that catches every error, or one for each
    * code, or one on an enclosing sub process, or an error event sub process around the task.
    * The engine would end the path silently for an error nothing catches, so a model without one
-   * is refused. With chat memory, the conversation stays as it was before the refused call.
+   * is refused. With chat memory, a refusal of the task's first model call leaves the
+   * conversation as it was before the task. Where a call before it was answered, the conversation
+   * keeps that exchange, the tool calls that ran and their results, so a later call does not run
+   * them again.
    *
    * <p>Not read on the agent of an agentic ad hoc sub process: there the scope's property
    * {@code cibseven.agentic.onModelRefusal} decides, {@code incident} or {@code outcome}, where a

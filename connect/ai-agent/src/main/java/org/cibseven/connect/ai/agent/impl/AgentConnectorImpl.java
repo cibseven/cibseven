@@ -361,7 +361,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       }
 
       // A call the provider refuses (blocked, or too long for the context window) fails with its code.
-      ChatModel chatModel = new RejectionCheckingChatModel(
+      RejectionCheckingChatModel chatModel = new RejectionCheckingChatModel(
           createChatModel(request, apiKey, baseUrl, customHeaders));
       // Taken at once, so the finally block writes the context and documents events recorded
       // below even when the invocation fails before the model is asked (CIB7-2156).
@@ -549,9 +549,13 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       // A refusal that does not fail the job: a service task throws it as a BPMN error, and the
       // agent of an agentic scope whose cibseven.agentic.onModelRefusal is outcome ends its turn
       // with it. The transaction then commits, and with it what LangChain4j added to the
-      // conversation before the model refused, the message nobody answered. The stored
-      // conversation is taken here and put back then. Otherwise the refusal fails the job, and the
-      // rollback takes that message with it.
+      // conversation. The stored conversation is taken here and put back then, only where the
+      // refused call was the first of this invocation: what was added is the task's message, which
+      // nobody answered. Where a call before it was answered, the conversation stays as it is: it
+      // ends with the results of the tools that call ran, whose effects commit too, so a later
+      // call does not run them again. An agentic step makes one call, so its refusal always puts
+      // the conversation back. Otherwise the refusal fails the job, and the rollback takes what was
+      // added with it.
       final boolean refusalThrown = refusalIsABpmnError && agenticScope == null;
       final boolean refusalEndsTheTurn =
           agenticScope != null && AgenticTurnRunner.endsTheTurnOnModelRefusal(agenticScope);
@@ -600,9 +604,11 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           throw new AgentConnectorException("A tool failed: the model provider refused the tool's"
               + " own model call. " + e.getMessage(), e);
         }
+        // Back as it was only where no call of this invocation was answered before (see above).
+        boolean putBack = memoryId != null && !chatModel.answeredACall();
         if (refusalEndsTheTurn) {
           // The turn runner ends the turn with the refusal as its outcome, and logs it.
-          if (memoryId != null) {
+          if (putBack) {
             restoreConversation(memoryId, conversationBefore);
           }
           throw e;
@@ -611,7 +617,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           // An incident, as any failed model call.
           throw e;
         }
-        if (memoryId != null) {
+        if (putBack) {
           restoreConversation(memoryId, conversationBefore);
         }
         // One line with the code and the provider's reason, as for an answer that is not the JSON
@@ -729,13 +735,15 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   }
 
   /**
-   * Puts the stored conversation of {@code memoryId} back as it was before a model call the
-   * provider refused, where the task throws it as a BPMN error or the agentic turn ends with it.
-   * LangChain4j stores the task's message before it asks the model, and the transaction then
-   * commits; the message would stay, unanswered, and go to the model again with the next call of
-   * the conversation. Done on the store itself, so the conversation is what the store held,
-   * whatever the memory window or the context block make of it. A conversation that was empty is
-   * removed, as there was none.
+   * Puts the stored conversation of {@code memoryId} back as it was before this invocation, where
+   * its first model call was refused and the task throws the refusal as a BPMN error or the
+   * agentic turn ends with it. LangChain4j stores the task's message before it asks the model, and
+   * the transaction then commits; the message would stay, unanswered, and go to the model again
+   * with the next call of the conversation. Not called where a call of this invocation was
+   * answered before the refused one: the conversation then ends with the results of the tools
+   * that ran, a sequence the model takes, and keeps them. Done on the store itself, so the
+   * conversation is what the store held, whatever the memory window or the context block make of
+   * it. A conversation that was empty is removed, as there was none.
    */
   private static void restoreConversation(String memoryId, List<ChatMessage> before) {
     ChatMemoryStore store = AgentChatMemoryStore.getStore();

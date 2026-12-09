@@ -266,7 +266,8 @@ public final class AgenticTurnRunner {
    * code, the answer says so, and the reason the provider gave goes under
    * {@link #MODEL_REFUSAL_REASON}. The agent is not asked again in this entry of the scope, as at
    * the turn limit: what it started still finishes, and the next wake-up ends the scope once
-   * nothing runs. The connector has put the conversation back as it was before the refused call.
+   * nothing runs. The connector has put the conversation back as it was before the step: a step
+   * makes one model call, so the refused call was its first.
    */
   protected static void endTheTurnOnARefusal(ExecutionEntity scopeExecution,
       ModelRejectedException refusal) {
@@ -618,7 +619,7 @@ public final class AgenticTurnRunner {
    * Whether a model call the provider refuses ends the turn with the refusal as its outcome:
    * {@code cibseven.agentic.onModelRefusal = outcome}. Otherwise the step fails as any failed
    * model call does. Read by the connector as well, which then puts the conversation back as it
-   * was before the refused call.
+   * was before the step, where the refused call was the step's first.
    */
   public static boolean endsTheTurnOnModelRefusal(ExecutionEntity scopeExecution) {
     return AgenticOutcome.ON_MODEL_REFUSAL_OUTCOME.equals(

@@ -24,9 +24,11 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -52,10 +54,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageSerializer;
+import dev.langchain4j.data.message.ChatMessageType;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 
 /**
@@ -76,6 +82,14 @@ public class ModelRefusalBpmnErrorTest {
       + "\"type\":\"invalid_request_error\",\"param\":\"messages\","
       + "\"code\":\"context_length_exceeded\"}}";
 
+  /** An answer that calls the tool 'lookUp'. */
+  private static final String TOOL_CALL = "{\"id\":\"c\",\"object\":\"chat.completion\","
+      + "\"created\":1,\"model\":\"stub\",\"choices\":[{\"index\":0,\"message\":{\"role\":"
+      + "\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call-1\",\"type\":"
+      + "\"function\",\"function\":{\"name\":\"lookUp\",\"arguments\":\"{}\"}}]},"
+      + "\"finish_reason\":\"tool_calls\"}],"
+      + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+
   private static final String MEMORY_VARIABLE =
       AgentConnectorConstants.AGENT_CONNECTOR_MEMORY_PREFIX + "case-7";
 
@@ -88,6 +102,8 @@ public class ModelRefusalBpmnErrorTest {
   private final List<String> requestBodies = Collections.synchronizedList(new ArrayList<>());
   private volatile int status;
   private volatile String body;
+  /** Answers given first, one per request, each a status and a body; then status and body. */
+  private final Deque<Object[]> replies = new ArrayDeque<>();
 
   @BeforeEach
   public void startStub() throws IOException {
@@ -114,9 +130,13 @@ public class ModelRefusalBpmnErrorTest {
   private void respond(HttpExchange exchange) throws IOException {
     requestBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     requests.incrementAndGet();
-    byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+    Object[] reply;
+    synchronized (replies) {
+      reply = replies.poll();
+    }
+    byte[] payload = ((reply == null) ? body : (String) reply[1]).getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
-    exchange.sendResponseHeaders(status, payload.length);
+    exchange.sendResponseHeaders((reply == null) ? status : (Integer) reply[0], payload.length);
     try (OutputStream out = exchange.getResponseBody()) {
       out.write(payload);
     }
@@ -194,6 +214,39 @@ public class ModelRefusalBpmnErrorTest {
     Object stored = engine.getRuntimeService().getVariable(instance.getId(), MEMORY_VARIABLE);
     assertThat(ChatMessageDeserializer.messagesFromJson(stored.toString()))
         .as("the conversation without the refused call's messages").isEqualTo(earlier);
+  }
+
+  /**
+   * The refused call is the second: the first was answered with a tool call, and the tool ran.
+   * What the tool did commits with the error, so the conversation keeps the exchange, and a later
+   * call does not run the tool again.
+   */
+  @Test
+  public void aToolCallThatRanBeforeTheRefusedCallStaysInTheConversation() {
+    replies.add(new Object[] {200, TOOL_CALL});
+    replies.add(new Object[] {400, GUARDRAIL});
+    deploy(process(task(onModelRefusal("error") + chatMemory()
+        + "<camunda:inputParameter name='toolClasses'>" + LookUp.class.getName()
+        + "</camunda:inputParameter>") + boundaryForEveryError("summarize")));
+
+    ProcessInstance instance = engine.getRuntimeService().startProcessInstanceByKey("complaint");
+
+    assertWaitsIn(instance, "refused");
+    assertThat(requests).as("the call answered with the tool call, then the refused one")
+        .hasValue(2);
+    assertThat(requestBodies.get(1)).as("the tool ran").contains("record 42");
+    Object stored = engine.getRuntimeService().getVariable(instance.getId(), MEMORY_VARIABLE);
+    assertThat(stored).as("the conversation is kept").isNotNull();
+    List<ChatMessage> conversation = ChatMessageDeserializer.messagesFromJson(stored.toString());
+    assertThat(conversation).extracting(ChatMessage::type)
+        .as("the system message, the task's message, the tool call, its result")
+        .containsExactly(ChatMessageType.SYSTEM, ChatMessageType.USER, ChatMessageType.AI,
+            ChatMessageType.TOOL_EXECUTION_RESULT);
+    assertThat(((UserMessage) conversation.get(1)).singleText())
+        .isEqualTo("Summarize the complaint.");
+    assertThat(((AiMessage) conversation.get(2)).toolExecutionRequests())
+        .extracting(ToolExecutionRequest::name).containsExactly("lookUp");
+    assertThat(((ToolExecutionResultMessage) conversation.get(3)).text()).isEqualTo("record 42");
   }
 
   /** A conversation the refused call would have started is not there at all. */
@@ -341,6 +394,14 @@ public class ModelRefusalBpmnErrorTest {
         .isInstanceOf(ProcessEngineException.class)
         .hasMessageContaining("Service task 'summarize': onModelRefusal is 'error', but nothing"
             + " catches responseBlocked, contextWindowExceeded.");
+  }
+
+  /** A tool of the task's agent. */
+  public static class LookUp {
+    @Tool("Looks the complaint up.")
+    public String lookUp() {
+      return "record 42";
+    }
   }
 
   private static List<Throwable> causes(Throwable failure) {

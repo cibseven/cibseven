@@ -50,13 +50,28 @@ import dev.langchain4j.model.chat.response.ChatResponse;
  * ({@link ModelRejectedException#thrownBy(Object)}). An AI agent task that runs as a tool of an
  * agent throws its refusal through the agent's call; the agent's invocation knows by the mark
  * that the refusal is not its own.
+ *
+ * <p>It counts the calls of the invocation that the provider answered ({@link #answeredACall}):
+ * the invocation puts the conversation back on a refusal only where none was answered before it.
  */
 final class RejectionCheckingChatModel implements ChatModel {
 
   private final ChatModel delegate;
 
+  /** The model calls of this invocation the provider answered, and that were no refusal. */
+  private int answered;
+
   RejectionCheckingChatModel(ChatModel delegate) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+  }
+
+  /**
+   * Whether a model call of this invocation was answered before: then a refused call was not the
+   * first, and the conversation holds what took place since, the tool calls that ran and their
+   * results.
+   */
+  boolean answeredACall() {
+    return answered > 0;
   }
 
   @Override
@@ -113,6 +128,7 @@ final class RejectionCheckingChatModel implements ChatModel {
     if (rejected != null) {
       throw rejected.markThrownBy(this);
     }
+    answered++;
     return response;
   }
 }
