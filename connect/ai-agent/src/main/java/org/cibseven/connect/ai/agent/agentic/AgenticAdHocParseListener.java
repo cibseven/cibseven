@@ -55,6 +55,8 @@ import org.cibseven.bpm.engine.impl.util.xml.Element;
 import org.cibseven.bpm.impl.juel.TreeBuilderException;
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
+import org.cibseven.connect.ai.agent.impl.AgentConnectorException;
+import org.cibseven.connect.ai.agent.impl.AgentRequestImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -198,6 +200,20 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       Arrays.asList(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED,
           AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED);
 
+  /**
+   * The model settings a deployment reads when they are literal
+   * ({@link #refuseAWrongModelSetting}), each with its field's label in both templates.
+   */
+  protected static final Map<String, String> MODEL_SETTING_FIELDS;
+
+  static {
+    Map<String, String> fields = new LinkedHashMap<String, String>();
+    fields.put(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS, "Max output tokens");
+    fields.put(AgentConnector.PARAM_NAME_TIMEOUT, "Timeout");
+    fields.put(AgentConnector.PARAM_NAME_TEMPERATURE, "Temperature");
+    MODEL_SETTING_FIELDS = Collections.unmodifiableMap(fields);
+  }
+
   /** Stateless, so one serves every tool of every scope. */
   protected static final AgenticToolResultCarrier RESULT_CARRIER = new AgenticToolResultCarrier();
 
@@ -209,8 +225,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
 
   /**
    * An AI agent service task: records the names of its connector's output parameters
-   * ({@link #AGENT_TASK_OUTPUTS}), and reads its {@code onModelRefusal} ({@link
-   * #checkOnModelRefusal}). Nothing else of the task changes.
+   * ({@link #AGENT_TASK_OUTPUTS}), reads its {@code onModelRefusal} ({@link
+   * #checkOnModelRefusal}) and its literal model settings ({@link #refuseAWrongModelSetting}).
+   * Nothing else of the task changes.
    */
   @Override
   public void parseServiceTask(Element serviceTaskElement, ScopeImpl scope, ActivityImpl activity) {
@@ -229,6 +246,64 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     }
     activity.getProperties().set(AGENT_TASK_OUTPUTS, names);
     checkOnModelRefusal(serviceTaskElement, inputOutput, activity);
+    parsing(activity.getProcessDefinition()).check(() -> refuseAWrongModelSetting(
+        serviceTaskElement, "Service task '" + activity.getId() + "'", inputOutput),
+        "'" + activity.getId() + "' loads as it is, and its model call fails on the setting when"
+        + " it runs");
+  }
+
+  /**
+   * A literal model setting of the connector ({@link #MODEL_SETTING_FIELDS}) that the connector
+   * would refuse when it runs refuses the deployment, so a typo does not wait for the first model
+   * call to show. It is read as the connector reads it ({@link AgentRequestImpl#maxOutputTokensOf},
+   * {@link AgentRequestImpl#timeoutOf}, {@link AgentRequestImpl#temperatureOf}), so the two never
+   * disagree, and the refusal says what the connector would say. An expression, a list, a map or a
+   * script is read only when the connector runs, and checked then; a blank one is not sent. One
+   * refusal names every wrong setting.
+   *
+   * @param what the element, in words: its kind and id
+   */
+  protected static void refuseAWrongModelSetting(Element element, String what,
+      Element inputOutput) {
+    if (inputOutput == null) {
+      return;
+    }
+    List<String> wrong = new ArrayList<String>();
+    for (Map.Entry<String, String> setting : MODEL_SETTING_FIELDS.entrySet()) {
+      Element last = null;
+      for (Element input : inputOutput.elementsNS(BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS,
+          "inputParameter")) {
+        if (setting.getKey().equals(input.attribute("name"))) {
+          last = input;
+        }
+      }
+      if (last == null || !last.elements().isEmpty()) {
+        continue;
+      }
+      String text = last.getText();
+      if (text.contains("${") || text.contains("#{")) {
+        continue;
+      }
+      try {
+        readModelSetting(setting.getKey(), text);
+      } catch (AgentConnectorException e) {
+        wrong.add("field '" + setting.getValue() + "': " + e.getMessage());
+      }
+    }
+    if (!wrong.isEmpty()) {
+      throw new BpmnParseException(what + ", " + String.join(" Also ", wrong), element);
+    }
+  }
+
+  /** Reads {@code text} as the connector reads the model setting {@code name} when it runs. */
+  protected static void readModelSetting(String name, String text) {
+    if (AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS.equals(name)) {
+      AgentRequestImpl.maxOutputTokensOf(text);
+    } else if (AgentConnector.PARAM_NAME_TIMEOUT.equals(name)) {
+      AgentRequestImpl.timeoutOf(text);
+    } else if (AgentConnector.PARAM_NAME_TEMPERATURE.equals(name)) {
+      AgentRequestImpl.temperatureOf(text);
+    }
   }
 
   /**
@@ -347,6 +422,14 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
         withoutOnModelRefusal(activity))) {
       properties = without(properties, ON_MODEL_REFUSAL);
     }
+    // A literal model setting the connector would refuse when a step runs. On a parse again the
+    // scope loads as it is, and the step fails on it, as before the check.
+    final Element connectorIo =
+        connector.elementNS(BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS, "inputOutput");
+    parsing.check(() -> refuseAWrongModelSetting(scopeElement,
+        "Ad hoc sub process '" + activity.getId() + "'", connectorIo),
+        "'" + activity.getId() + "' loads as it is, and a step of it fails on the setting when it"
+        + " runs");
     // The same for the process variables the agent sees (CIB7-2179), the connector's inputs
     // contextVariables and optionalContextVariables: taken out of the mapping, so no step
     // evaluates them, and read here once. Left out, the agent sees none. Both lists go together:

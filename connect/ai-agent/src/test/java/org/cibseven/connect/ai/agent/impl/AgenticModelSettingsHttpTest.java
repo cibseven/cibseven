@@ -161,10 +161,14 @@ public class AgenticModelSettingsHttpTest {
     assertThat(afterFailure.getDuedate()).as("the retry waits").isAfter(new java.util.Date());
   }
 
-  /** A wrong value fails the step before any request, and its message names the input. */
+  /**
+   * A wrong value an expression gives fails the step before any request, and its message names the
+   * input. A wrong literal refuses the deployment already ({@link ModelSettingsDeploymentTest}).
+   */
   @Test
   public void aWrongModelSettingFailsTheStepBeforeAnyRequest() {
-    Throwable failure = firstStepFailure("<camunda:inputParameter name='temperature'>warm</camunda:inputParameter>");
+    Throwable failure = firstStepFailure(
+        "<camunda:inputParameter name='temperature'>${'warm'}</camunda:inputParameter>");
 
     assertThat(failure).as("the step job failed").isNotNull();
     assertThat(causes(failure)).anyMatch(c -> c instanceof AgentConnectorException

@@ -406,16 +406,37 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
 
   @Override
   public Integer getMaxOutputTokens() {
-    String text = settingText(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS);
+    return maxOutputTokensOf(getRequestParameter(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS));
+  }
+
+  @Override
+  public Double getTemperature() {
+    return temperatureOf(getRequestParameter(AgentConnector.PARAM_NAME_TEMPERATURE));
+  }
+
+  @Override
+  public java.time.Duration getTimeout() {
+    return timeoutOf(getRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT));
+  }
+
+  /**
+   * The max output tokens {@code value} gives, as the connector reads its input
+   * {@code maxOutputTokens} when it runs, and the parse listener reads a literal of it when the
+   * model is deployed: {@code null} when it is not set or blank ({@link #settingText(Object)}).
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no whole number of at least 1
+   */
+  public static Integer maxOutputTokensOf(Object value) {
+    String text = settingText(value);
     if (text == null) {
       return null;
     }
     try {
       // A decimal of a whole value counts: an expression such as ${1600 / 2} gives 800.0.
-      java.math.BigDecimal value = new java.math.BigDecimal(text);
-      if (value.signum() > 0 && value.stripTrailingZeros().scale() <= 0
-          && value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
-        return value.intValueExact();
+      java.math.BigDecimal number = new java.math.BigDecimal(text);
+      if (number.signum() > 0 && number.stripTrailingZeros().scale() <= 0
+          && number.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
+        return number.intValueExact();
       }
     } catch (NumberFormatException | ArithmeticException e) {
       // reported below
@@ -424,16 +445,21 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
         + "' must be a whole number of at least 1, e.g. 800, but is '" + text + "'.");
   }
 
-  @Override
-  public Double getTemperature() {
-    String text = settingText(AgentConnector.PARAM_NAME_TEMPERATURE);
+  /**
+   * The temperature {@code value} gives, read the same way at run time and at deployment, or
+   * {@code null} when it is not set or blank.
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no number of at least 0
+   */
+  public static Double temperatureOf(Object value) {
+    String text = settingText(value);
     if (text == null) {
       return null;
     }
     try {
-      double value = Double.parseDouble(text);
-      if (value >= 0 && Double.isFinite(value)) {
-        return value;
+      double number = Double.parseDouble(text);
+      if (number >= 0 && Double.isFinite(number)) {
+        return number;
       }
     } catch (NumberFormatException e) {
       // reported below
@@ -442,16 +468,22 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
         + "' must be a number of at least 0, e.g. 0.2, but is '" + text + "'.");
   }
 
-  @Override
-  public java.time.Duration getTimeout() {
-    String text = settingText(AgentConnector.PARAM_NAME_TIMEOUT);
+  /**
+   * The timeout {@code value} gives, read the same way at run time and at deployment, or
+   * {@code null} when it is not set or blank.
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no ISO 8601 duration of more
+   *     than zero
+   */
+  public static java.time.Duration timeoutOf(Object value) {
+    String text = settingText(value);
     if (text == null) {
       return null;
     }
     try {
-      java.time.Duration value = java.time.Duration.parse(text);
-      if (!value.isNegative() && !value.isZero()) {
-        return value;
+      java.time.Duration duration = java.time.Duration.parse(text);
+      if (!duration.isNegative() && !duration.isZero()) {
+        return duration;
       }
     } catch (java.time.format.DateTimeParseException e) {
       // reported below
@@ -460,13 +492,17 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
         + "' must be an ISO 8601 duration of more than zero, e.g. PT90S, but is '" + text + "'.");
   }
 
+  /** The input parameter {@code name} as a setting's text ({@link #settingText(Object)}). */
+  private String parameterText(String name) {
+    return settingText(getRequestParameter(name));
+  }
+
   /**
    * A model setting as text, trimmed, or {@code null} when it is not set or blank: the template
    * writes an empty field as an empty text, and an expression may give a number. White space and
    * space characters count as blank at either end, a no-break space pasted into the field too.
    */
-  private String settingText(String name) {
-    Object value = getRequestParameter(name);
+  public static String settingText(Object value) {
     if (value == null) {
       return null;
     }
@@ -502,7 +538,7 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
 
   @Override
   public String getOnModelRefusal() {
-    String text = settingText(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL);
+    String text = parameterText(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL);
     if (text == null || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(text)) {
       return AgentConnector.ON_MODEL_REFUSAL_INCIDENT;
     }
