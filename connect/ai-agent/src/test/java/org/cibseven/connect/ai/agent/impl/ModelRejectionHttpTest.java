@@ -70,6 +70,7 @@ public class ModelRejectionHttpTest {
   private final AtomicInteger attempts = new AtomicInteger();
   private volatile int status;
   private volatile String body;
+  private volatile String contentType = "application/json";
 
   @BeforeEach
   public void startStub() throws IOException {
@@ -95,7 +96,7 @@ public class ModelRejectionHttpTest {
     exchange.getRequestBody().readAllBytes();
     attempts.incrementAndGet();
     byte[] payload = body.getBytes(StandardCharsets.UTF_8);
-    exchange.getResponseHeaders().add("Content-Type", "application/json");
+    exchange.getResponseHeaders().add("Content-Type", contentType);
     exchange.sendResponseHeaders(status, payload.length);
     try (OutputStream out = exchange.getResponseBody()) {
       out.write(payload);
@@ -510,6 +511,18 @@ public class ModelRejectionHttpTest {
     assertThat(attempts).hasValue(1);
   }
 
+  /**
+   * A code in words that is no refusal decides: its message is not read for phrases. This one is
+   * about a parameter that is too long, not the context window.
+   */
+  @Test
+  public void aMessageUnderAnotherCodeInWordsIsNotReadForPhrases() {
+    answer(400, "{\"error\":{\"code\":\"invalid_value\",\"param\":\"metadata\",\"message\":"
+        + "\"Metadata input is too long; maximum is 512 characters\"}}");
+
+    assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(InvalidRequestException.class);
+  }
+
   /** A content filter named in another sense: a filter policy the request names does not exist. */
   @Test
   public void aWrongContentFilterPolicyIsNoBlock() {
@@ -531,6 +544,25 @@ public class ModelRejectionHttpTest {
   public void aForbiddenCallWithoutAModerationStaysWhatItWas() {
     answer(403, openAiError("Project does not have access to model gpt-6-luna.",
         "invalid_request_error", null, "model_not_found"));
+
+    assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(AuthenticationException.class);
+  }
+
+  /** On HTTP 403 only a moderation is a refusal: a page of a proxy is none, whatever it says. */
+  @Test
+  public void aForbiddenPageThatSaysContentBlockedStaysWhatItWas() {
+    contentType = "text/html";
+    answer(403, "<html><head><title>403 Forbidden</title></head><body><h1>Content blocked</h1>"
+        + "<p>The proxy does not let this request through.</p></body></html>");
+
+    assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(AuthenticationException.class);
+  }
+
+  /** A flagged input that is null names nothing a moderation flagged. */
+  @Test
+  public void aForbiddenCallWhoseFlaggedInputIsNullStaysWhatItWas() {
+    answer(403, "{\"error\":{\"code\":403,\"message\":\"Project does not have access to model"
+        + " gpt-6-luna.\",\"metadata\":{\"flagged_input\":null}}}");
 
     assertThat(failureOf(chatCompletions())).isExactlyInstanceOf(AuthenticationException.class);
   }
