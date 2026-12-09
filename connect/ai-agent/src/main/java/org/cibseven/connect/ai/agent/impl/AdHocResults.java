@@ -335,15 +335,24 @@ public final class AdHocResults {
      */
     public static void removed(ExecutionEntity scope, ExecutionEntity removed) {
         // What was recorded on it, from the copy kept: its own variables are gone by now. A copy
-        // that cannot be read must not cost the agent the news of the cancellation itself.
+        // that cannot be read must not cost the agent the news of the cancellation itself, nor
+        // may the tool then be said to have run: an error may have cut its work short.
         List<Map<String, Object>> uncaught;
+        boolean unread = false;
         try {
             uncaught = uncaughtOf(keptUncaughtOf(scope, removed.getId()));
-            keepUncaught(scope, removed.getId(), null);
         } catch (RuntimeException e) {
             LOG.warn("Could not read the BPMN errors nothing caught kept for performance '{}'; its"
                     + " cancellation is told without them.", removed.getId(), e);
             uncaught = new ArrayList<Map<String, Object>>();
+            unread = true;
+        }
+        // Apart from the read: errors read are told even if the copy cannot be dropped.
+        try {
+            keepUncaught(scope, removed.getId(), null);
+        } catch (RuntimeException e) {
+            LOG.warn("Could not drop the BPMN errors nothing caught kept for performance '{}'; the"
+                    + " copy goes with the agent's state.", removed.getId(), e);
         }
         PvmActivity removedIn = removed.getActivity();
         boolean multiInstance = removedIn != null
@@ -379,7 +388,7 @@ public final class AdHocResults {
         ActivityImpl adHoc = scope.getActivity();
         if (activity != null && !activity.getId().equals(toolId) && adHoc != null
                 && activity.getFlowScope() == adHoc && !hasBoundaryEvents(adHoc, toolId)
-                && !hasUncaughtInTheTool(uncaught, toolId)) {
+                && !unread && !hasUncaughtInTheTool(uncaught, toolId)) {
             entry.put(CANCELLED_AFTER_TOOL, Boolean.TRUE);
         }
         append(scope, entry);

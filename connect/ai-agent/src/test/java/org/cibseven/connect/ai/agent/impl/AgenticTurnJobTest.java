@@ -5306,6 +5306,50 @@ public class AgenticTurnJobTest {
   }
 
   /**
+   * As above, but the copy kept cannot be read: the cancellation is told all the same, in the
+   * neutral words, since an error may have cut the tool's work short.
+   */
+  @Test
+  public void aChainCancelledWhoseKeptErrorsCannotBeReadClaimsNothing() throws IOException {
+    String report = cancelFromOutside("      <subProcess id='teil' name='Teil'>"
+        + "<startEvent id='ts' /><sequenceFlow id='t0' sourceRef='ts' targetRef='gabel' />"
+        + "<parallelGateway id='gabel' />"
+        + "<sequenceFlow id='t1' sourceRef='gabel' targetRef='werfen' />"
+        + throwingTool("werfen", "GESPERRT")
+        + "<sequenceFlow id='t2' sourceRef='gabel' targetRef='te' /><endEvent id='te' />"
+        + "</subProcess>"
+        + "      <sequenceFlow id='e1' sourceRef='teil' targetRef='warten' />"
+        + "      <userTask id='warten' name='Warten' />",
+        "teil", "warten", this::makeTheKeptErrorsUnreadable);
+
+    assertThat(report)
+        .contains("\"activityId\":\"teil\"")
+        .contains("\"status\":\"cancelled\"")
+        .contains("The flow of 'teil' was cancelled from outside the agent at 'warten'")
+        .contains("check before repeating it")
+        .doesNotContain("uncaughtErrors")
+        .doesNotContain("' ran;");
+  }
+
+  /** Puts a value that cannot be read in place of every copy kept for a cancellation. */
+  protected void makeTheKeptErrorsUnreadable() {
+    List<org.cibseven.bpm.engine.runtime.VariableInstance> kept = engine.getRuntimeService()
+        .createVariableInstanceQuery()
+        .variableNameLike(AdHocResults.UNCAUGHT_KEPT_PREFIX + "%").list();
+    assertThat(kept).as("a copy is kept while the chain waits").isNotEmpty();
+    ((ProcessEngineConfigurationImpl) engine.getProcessEngineConfiguration())
+        .getCommandExecutorTxRequired().execute(context -> {
+          for (org.cibseven.bpm.engine.runtime.VariableInstance one : kept) {
+            context.getExecutionManager().findExecutionById(one.getExecutionId())
+                .setVariableLocal(one.getName(),
+                    org.cibseven.connect.ai.agent.agentic.AdHocAgentState
+                        .javaSerialized(new Unreadable()));
+          }
+          return null;
+        });
+  }
+
+  /**
    * Two errors inside a tool, its chain cancelled further along: both are told, from the copy kept
    * while the performance ran. While it runs the copy is there; as the chain ends it goes.
    */
@@ -5571,6 +5615,12 @@ public class AgenticTurnJobTest {
    */
   protected String cancelFromOutside(String tools, String called, String cancelled)
       throws IOException {
+    return cancelFromOutside(tools, called, cancelled, () -> { });
+  }
+
+  /** As above; {@code beforeCancelling} runs just before the cancellation. */
+  protected String cancelFromOutside(String tools, String called, String cancelled,
+      Runnable beforeCancelling) throws IOException {
     script.add(toolCall(called, "{}"));
     script.add(answer("Warte."));
     script.add(answer("Verstanden."));
@@ -5580,6 +5630,7 @@ public class AgenticTurnJobTest {
         .singleResult().getId();
     engine.getRuntimeService().createAdHocSubProcessActivation(scope)
         .startActivity("worker").execute();
+    beforeCancelling.run();
     int before = requestBodies.size();
 
     engine.getRuntimeService().createProcessInstanceModification(pi.getId())

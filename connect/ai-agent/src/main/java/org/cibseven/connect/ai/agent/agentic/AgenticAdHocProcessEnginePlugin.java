@@ -17,12 +17,16 @@
 package org.cibseven.connect.ai.agent.agentic;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParseListener;
 import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.interceptor.CommandExecutor;
 import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.jobexecutor.FailedJobCommandFactory;
 import org.cibseven.bpm.engine.impl.jobexecutor.JobHandler;
@@ -103,11 +107,16 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     return copy;
   }
 
-  /** Warns when a chain has no {@link AgenticCommandStart}, e.g. replaced by a later plugin. */
+  /**
+   * Warns when a command executor the engine runs commands with has no {@link AgenticCommandStart}
+   * in its chain: a later plugin replaced the lists, or a command executor set on the
+   * configuration is built without them or is no chain of interceptors that can be followed.
+   */
   protected void checkCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
-    if (!hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequired())
-        || !hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequiresNew())) {
-      LOG.warn("Engine '{}' runs commands without {}, so a BPMN error that nothing catches in an"
+    if (!runsCommandStart(processEngineConfiguration.getCommandExecutorTxRequired())
+        || !runsCommandStart(processEngineConfiguration.getCommandExecutorTxRequiresNew())) {
+      LOG.warn("Engine '{}' runs commands without {}, or with a command executor in which it"
+          + " cannot be found, so a BPMN error that nothing catches in an"
           + " agentic ad hoc sub process is attributed to the tool that threw it by the command"
           + " that runs, not by the operation: one thrown further along a worker's or a person's"
           + " command, or by a task listener or a signalled delegate, may be lost or put on the"
@@ -119,14 +128,19 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     }
   }
 
-  private static boolean hasCommandStart(List<CommandInterceptor> chain) {
-    if (chain == null) {
-      return false;
-    }
-    for (CommandInterceptor interceptor : chain) {
-      if (interceptor instanceof AgenticCommandStart) {
+  /**
+   * Whether {@code executor} is a chain of interceptors with an {@link AgenticCommandStart}; false
+   * for one that cannot be followed.
+   */
+  static boolean runsCommandStart(CommandExecutor executor) {
+    Set<CommandExecutor> seen = Collections.newSetFromMap(
+        new IdentityHashMap<CommandExecutor, Boolean>());
+    CommandExecutor at = executor;
+    while (at instanceof CommandInterceptor && seen.add(at)) {
+      if (at instanceof AgenticCommandStart) {
         return true;
       }
+      at = ((CommandInterceptor) at).getNext();
     }
     return false;
   }
