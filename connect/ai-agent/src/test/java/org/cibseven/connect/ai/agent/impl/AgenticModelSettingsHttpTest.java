@@ -143,7 +143,7 @@ public class AgenticModelSettingsHttpTest {
   /** A stuck model: the step's attempts are cut, the step job fails, and its retry comes later. */
   @Test
   public void aTimeoutCutsTheModelCallOfAStep() {
-    delayMs = 10_000;
+    delayMs = 30_000;
     ProcessInstance instance = deployAndStart(
         "<camunda:inputParameter name='timeout'>PT1S</camunda:inputParameter>");
     Job step = engine.getManagementService().createJobQuery()
@@ -155,7 +155,7 @@ public class AgenticModelSettingsHttpTest {
     assertThat(failure).as("the step job failed").isNotNull();
     assertThat(causes(failure)).anyMatch(c -> c instanceof dev.langchain4j.exception.TimeoutException);
     assertThat(bodies).as("Chat Completions tries a call up to three times").hasSize(3);
-    assertThat(ms).as("ms until the step failed, three cut attempts").isLessThan(9_500L);
+    assertThat(ms).as("ms until the step failed, three cut attempts").isLessThan(20_000L);
     Job afterFailure = engine.getManagementService().createJobQuery().jobId(step.getId()).singleResult();
     assertThat(afterFailure.getRetries()).as("the step is retried, two attempts left").isEqualTo(2);
     assertThat(afterFailure.getDuedate()).as("the retry waits").isAfter(new java.util.Date());

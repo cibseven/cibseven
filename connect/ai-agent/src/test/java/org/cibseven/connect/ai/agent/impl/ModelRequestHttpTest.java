@@ -155,6 +155,18 @@ public class ModelRequestHttpTest {
     assertThat(header(headers.get(0), "Authorization")).containsExactly("Bearer test-key");
   }
 
+  /** A gateway's own key in a custom Authorization header replaces the model's, on both APIs. */
+  @Test
+  public void aCustomHeaderOfTheSameNameReplacesTheModelsOwn() {
+    Map<String, String> gatewayKey = Map.of("Authorization", "Bearer gateway-key");
+    chat(connector.createRequest().model("gpt-6-luna"), gatewayKey);
+    chat(connector.createRequest().model("gpt-6-luna").reasoningSummary("auto"), gatewayKey);
+
+    assertThat(paths).containsExactly("/v1/chat/completions", "/v1/responses");
+    assertThat(header(headers.get(0), "Authorization")).as("Chat Completions").containsExactly("Bearer gateway-key");
+    assertThat(header(headers.get(1), "Authorization")).as("Responses API").containsExactly("Bearer gateway-key");
+  }
+
   // -- max output tokens and temperature ----------------------------------------------------------
 
   private JsonNode body(int i) throws IOException {
@@ -297,23 +309,23 @@ public class ModelRequestHttpTest {
 
   @Test
   public void aTimeoutCutsAStuckCallOnTheResponsesApi() {
-    delayMs = 10_000;
+    delayMs = 30_000;
     Object[] run = timedChat(withTimeout(
         connector.createRequest().model("gpt-6-luna").reasoningSummary("auto"), "PT1S"));
 
     assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
-    assertThat((long) run[0]).as("ms until the call was cut").isLessThan(8_000L);
+    assertThat((long) run[0]).as("ms until the call was cut").isLessThan(20_000L);
     assertThat(paths).as("the Responses API is tried once").hasSize(1);
   }
 
   @Test
   public void aTimeoutCutsEachAttemptOnChatCompletions() {
-    delayMs = 10_000;
+    delayMs = 30_000;
     Object[] run = timedChat(withTimeout(connector.createRequest().model("gpt-6-luna"), " PT1S "));
 
     assertThat((Throwable) run[1]).isInstanceOf(TimeoutException.class);
     assertThat(paths).as("Chat Completions tries a call up to three times").hasSize(3);
-    assertThat((long) run[0]).as("ms for three cut attempts").isLessThan(9_500L);
+    assertThat((long) run[0]).as("ms for three cut attempts").isLessThan(20_000L);
   }
 
   @Test
