@@ -50,8 +50,10 @@ import dev.langchain4j.model.output.FinishReason;
  * each of them writes it: OpenAI and Azure ({@code {"error":{"code":…}}}), Anthropic
  * ({@code {"type":"error","error":{…}}}), LiteLLM (the type of the error at the start of the
  * message, the code mostly the HTTP status as text) and OpenRouter (a moderation that flagged the
- * input, HTTP 403). The fields that name the case come first; only then a few narrow phrases of
- * the message. Everything else is no refusal and is left as it is: a plain bad request, a key
+ * input, HTTP 403). The fields that name the case come first. A code in words decides alone: one
+ * of the refusal codes known here is a refusal, any other is none. Only without such a code, a
+ * few narrow phrases of the message are read, and never on HTTP 403, where a moderation is the
+ * one refusal. Everything else is no refusal and is left as it is: a plain bad request, a key
  * that is wrong or not allowed, a model that is not there, a rate limit, a server error and a
  * timeout.
  *
@@ -90,6 +92,12 @@ final class ModelRejections {
       "input is too long",
       "model_context_window_exceeded");
 
+  /**
+   * The phrase of a message that says a moderation flagged the input, lower case; its metadata
+   * names the flagged input as well. The one phrase that counts on HTTP 403.
+   */
+  private static final String MODERATION_MARKER = "requires moderation";
+
   /** Phrases of a message that says a filter or a guardrail blocked the call, lower case. */
   private static final List<String> BLOCKED_MARKERS = List.of(
       "contentpolicyviolationerror",
@@ -97,8 +105,7 @@ final class ModelRejections {
       "content blocked",
       "guardrail raised an exception",
       "blocked entity detected",
-      // a moderation that flagged the input (its metadata names the flagged input as well)
-      "requires moderation");
+      MODERATION_MARKER);
 
   /** Codes of a setting the model does not take: no refusal, {@link #refusedSetting} names it. */
   private static final List<String> UNSUPPORTED_CODES = List.of(
@@ -293,34 +300,49 @@ final class ModelRejections {
       return null;
     }
     String body = http.getMessage() != null ? http.getMessage() : failure.getMessage();
-    return classifyErrorBody(body, failure);
+    return classifyErrorBody(body, failure, forbidden);
   }
 
-  /** Reads the body of an HTTP error: fields first, then the phrases of its message. */
-  private static ModelRejectedException classifyErrorBody(String body, Throwable failure) {
+  /**
+   * Reads the body of an HTTP error: fields first, then the phrases of its message.
+   *
+   * <p>A code in words, as OpenAI and Azure write theirs, decides alone:
+   * {@code context_length_exceeded} and {@code content_filter} are refusals, any other code is
+   * none, and its message is not read for phrases. Under {@code invalid_value} a message that says
+   * an input is too long is about a parameter, not the context window. A code that is the HTTP
+   * status as text, as a gateway writes it, or no code leaves it to the message.
+   *
+   * <p>HTTP 403 is mostly a key that may not do what was asked, or a proxy in between. It is a
+   * refusal only where a moderation flagged the input ({@link #flaggedByAModeration}); no phrase
+   * counts there.
+   */
+  private static ModelRejectedException classifyErrorBody(String body, Throwable failure,
+      boolean forbidden) {
     if (isBlank(body)) {
       return null;
     }
     JsonNode error = parse(body).path("error");
-    String message = null;
+    String message = error.isObject() ? messageOf(error.get("message"))
+        : error.isTextual() ? error.asText() : null;
+    if (forbidden) {
+      return flaggedByAModeration(error, message) ? blocked(reasonOf(message, body), failure)
+          : null;
+    }
     if (error.isObject()) {
-      message = messageOf(error.get("message"));
       String reason = reasonOf(message, body);
-      String code = textOf(error.get("code"));
-      if ("context_length_exceeded".equalsIgnoreCase(code)) {
+      JsonNode code = error.get("code");
+      if ("context_length_exceeded".equalsIgnoreCase(textOf(code))) {
         return contextWindowExceeded(reason, failure);
       }
-      if ("content_filter".equalsIgnoreCase(code)
+      if ("content_filter".equalsIgnoreCase(textOf(code))
           || "ResponsibleAIPolicyViolation".equalsIgnoreCase(
               textOf(error.path("innererror").get("code")))
-          || error.path("metadata").has("flagged_input")) {
+          || namesAFlaggedInput(error)) {
         return blocked(reason, failure);
       }
-      if (code != null && UNSUPPORTED_CODES.contains(code.toLowerCase(Locale.ROOT))) {
+      if (isACodeInWords(code)) {
         return null;
       }
-    } else if (error.isTextual()) {
-      message = error.asText();
     }
     String searched = (isBlank(message) ? body : message).toLowerCase(Locale.ROOT);
     if (searched.contains(UNSUPPORTED_MARKER)) {
@@ -333,6 +355,30 @@ final class ModelRejections {
       return blocked(reasonOf(message, body), failure);
     }
     return null;
+  }
+
+  /**
+   * Whether a moderation flagged the input, the one refusal of HTTP 403: the metadata of the error
+   * names the flagged input, or its message says the model requires moderation.
+   */
+  private static boolean flaggedByAModeration(JsonNode error, String message) {
+    return namesAFlaggedInput(error)
+        || (message != null && message.toLowerCase(Locale.ROOT).contains(MODERATION_MARKER));
+  }
+
+  /** Whether the metadata of the error names the input a moderation flagged; a null names none. */
+  private static boolean namesAFlaggedInput(JsonNode error) {
+    JsonNode flagged = error.path("metadata").get("flagged_input");
+    return flagged != null && !flagged.isNull();
+  }
+
+  /** Whether the code of the error is words, not the HTTP status written as text, nor blank. */
+  private static boolean isACodeInWords(JsonNode code) {
+    if (code == null || !code.isTextual()) {
+      return false;
+    }
+    String text = code.asText().strip();
+    return !text.isEmpty() && !text.chars().allMatch(Character::isDigit);
   }
 
   private static ModelRejectedException classify(ChatResponse response) {
