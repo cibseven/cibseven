@@ -263,6 +263,40 @@ public class ModelRefusalBpmnErrorTest {
         .hasMessageContaining("nothing catches contextWindowExceeded.");
   }
 
+  /**
+   * The task is a tool of an agentic scope: an error that leaves the tool for a handler of the
+   * agentic scope is not caught there, so a boundary event on the scope does not count.
+   */
+  @Test
+  public void aToolOfAnAgenticScopeIsNotCoveredByABoundaryEventOnTheScope() {
+    String model = agentic(task(onModelRefusal("error")), boundaryForEveryError("agent"));
+
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize': onModelRefusal is 'error', but nothing"
+            + " catches responseBlocked, contextWindowExceeded.")
+        .hasMessageContaining("It is a tool of the agentic ad hoc sub process 'agent'");
+  }
+
+  /** A handler inside the agentic scope counts: on the task, or on the sub process it is in. */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"a boundary event on the task",
+      "a boundary event on the sub process that is the tool"})
+  public void aToolOfAnAgenticScopeIsCoveredByAHandlerInsideTheScope(String handler) {
+    String tool = handler.endsWith("the task")
+        ? task(onModelRefusal("error")) + boundaryForEveryError("summarize")
+        : "<subProcess id='work'><startEvent id='workStart' />"
+            + "<sequenceFlow id='w1' sourceRef='workStart' targetRef='summarize' />"
+            + task(onModelRefusal("error"))
+            + "<sequenceFlow id='w2' sourceRef='summarize' targetRef='workEnd' />"
+            + "<endEvent id='workEnd' /></subProcess>" + boundaryForEveryError("work");
+
+    deploy(agentic(tool, ""));
+
+    assertThat(engine.getRepositoryService().createProcessDefinitionQuery()
+        .processDefinitionKey("complaint").count()).isEqualTo(1);
+  }
+
   @Test
   public void aValueTheConnectorDoesNotTakeIsRefused() {
     String model = process(task(onModelRefusal("sometimes"))
@@ -364,6 +398,26 @@ public class ModelRefusalBpmnErrorTest {
         + " camunda:errorMessageVariable='why' /></boundaryEvent>"
         + "<sequenceFlow id='anyErrorFlow' sourceRef='anyError' targetRef='refused' />"
         + "<userTask id='refused' />";
+  }
+
+  /**
+   * The agentic scope 'agent' with {@code tools} in it and {@code around} beside it, between start
+   * and the user task 'done'.
+   */
+  private String agentic(String tools, String around) {
+    return process("<adHocSubProcess id='agent'>"
+        + "<extensionElements><camunda:connector>"
+        + "<camunda:connectorId>cibseven-ai-agent</camunda:connectorId>"
+        + "<camunda:inputOutput>"
+        + "<camunda:inputParameter name='message'>Handle the complaint.</camunda:inputParameter>"
+        + "<camunda:inputParameter name='model'>stub-model</camunda:inputParameter>"
+        + "<camunda:inputParameter name='apiKey'>stub-key</camunda:inputParameter>"
+        + "<camunda:inputParameter name='baseUrl'>http://127.0.0.1:" + port
+        + "/v1</camunda:inputParameter>"
+        + "</camunda:inputOutput>"
+        + "</camunda:connector></extensionElements>"
+        + tools
+        + "</adHocSubProcess>" + around, "agent");
   }
 
   /** The task 'summarize' between start and the user task 'done', with what goes beside it. */
