@@ -198,6 +198,15 @@ public class ClientConfiguration {
     long lockDuration = annotation.lockDuration();
     setLockDuration(isNull(lockDuration) ? null : lockDuration);
 
+    long connectTimeout = annotation.connectTimeout();
+    setConnectTimeout(isNull(connectTimeout) ? null : connectTimeout);
+
+    long responseTimeout = annotation.responseTimeout();
+    setResponseTimeout(isNull(responseTimeout) ? null : responseTimeout);
+
+    long connectionRequestTimeout = annotation.connectionRequestTimeout();
+    setConnectionRequestTimeout(isNull(connectionRequestTimeout) ? null : connectionRequestTimeout);
+
     String dateFormat = annotation.dateFormat();
     setDateFormat(isNull(dateFormat) ? null : dateFormat);
 

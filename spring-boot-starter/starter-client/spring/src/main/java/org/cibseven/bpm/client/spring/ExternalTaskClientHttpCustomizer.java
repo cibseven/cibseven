@@ -50,10 +50,11 @@ import org.cibseven.bpm.client.ExternalTaskClientBuilder;
  * the response is lost, and the task stays locked and unprocessed until its lock expires.
  * The example above assumes an {@code asyncResponseTimeout} of 60 seconds.
  *
- * <p>For timeouts alone, the client properties {@code connectTimeout}, {@code responseTimeout}
- * and {@code connectionRequestTimeout} are simpler (in Spring Boot,
- * {@code camunda.bpm.client.response-timeout} and so on). They are applied before the
- * customizers.
+ * <p>For timeouts alone, the client settings {@code connectTimeout}, {@code responseTimeout}
+ * and {@code connectionRequestTimeout} are simpler: in Spring Boot the properties
+ * {@code camunda.bpm.client.response-timeout} and so on, in plain Spring the attributes of
+ * {@link org.cibseven.bpm.client.spring.annotation.EnableExternalTaskClient}. They are applied
+ * before the customizers.
  *
  * <p>{@code setDefaultRequestConfig} replaces the whole request configuration, so when several
  * customizers set it, the last one wins. A customizer that sets it also replaces the
