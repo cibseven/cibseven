@@ -25,12 +25,22 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
+import org.cibseven.bpm.engine.impl.calendar.DateTimeUtil;
 import org.cibseven.bpm.engine.impl.calendar.DurationHelper;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
+import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 public class DurationHelperTest {
+
+  // DateTimeUtil and Joda-Time keep the default time zone of their first use for the rest of the JVM.
+  // Initialize them before the tests below switch it to Europe/Berlin: otherwise every later test of
+  // the same surefire fork computes its dates in Berlin time.
+  static {
+    DateTimeUtil.now();
+    DateTimeZone.getDefault();
+  }
 
   @AfterEach
   public void tearDown() {

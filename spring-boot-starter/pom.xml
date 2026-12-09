@@ -49,6 +49,24 @@
         <scope>import</scope>
         <type>pom</type>
       </dependency>
+
+      <!-- Temporary Apache Tomcat CVE overrides (BOM pins 11.0.27, which is vulnerable).
+           Remove these once the imported Spring Boot BOM manages 11.0.29 or later. -->
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-core</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-el</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-websocket</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
   

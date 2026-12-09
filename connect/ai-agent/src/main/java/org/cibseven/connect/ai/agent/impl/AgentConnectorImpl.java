@@ -274,6 +274,10 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     AgentChatListener auditListener = null;
     // What this invocation failed with, if it did, so a failing flush does not hide it.
     Throwable failure = null;
+    // The caller's own reasoning effort: the effective one is written onto the request below
+    // and the finally block puts this back, so a request used again starts from the caller's
+    // value, not from the one derived for this call (CIB7-3005).
+    String requestedReasoningEffort = request.getReasoningEffort();
     // Everything after the ThreadLocal writes above must sit inside this try:
     // its finally is what clears them again, and a leaked caller Authentication
     // would be visible to the next, unrelated task on this pooled thread.
@@ -325,6 +329,18 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       if (agenticScope != null && isDeclared(request.getDocuments())) {
         throw new AgentConnectorException("'documents' is not supported on the agent that runs an"
             + " ad hoc sub process. Give the documents to an AI agent task inside it.");
+      }
+
+      // The reasoning effort that goes to the model: the request's, else 'none' where OpenAI
+      // rejects tools without it, else the server default (CIB7-3005). Written onto the request
+      // for this call, so createChatModel and its test overrides pick it up; the finally block
+      // puts the caller's value back.
+      boolean toolsSent = !tools.isEmpty()
+          || declaresMcpServers(request.getMcpServers())
+          || agenticScope != null;
+      String reasoningEffort = effectiveReasoningEffort(request, baseUrl, toolsSent);
+      if (!Objects.equals(reasoningEffort, request.getReasoningEffort())) {
+        request.reasoningEffort(reasoningEffort);
       }
 
       ChatModel chatModel = createChatModel(request, apiKey, baseUrl, customHeaders);
@@ -571,6 +587,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         }
         failure.addSuppressed(e);
       } finally {
+        if (!Objects.equals(requestedReasoningEffort, request.getReasoningEffort())) {
+          request.reasoningEffort(requestedReasoningEffort);
+        }
         closeMcpClients(mcpClients);
         ProcessStarterToolContext.restore(previousContext);
         MCP_APPLICATION_ERROR.remove();
@@ -2482,12 +2501,68 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   }
 
   /**
+   * Whether {@code mcpServers} names at least one server, so the model gets MCP tools. An empty
+   * array names none. Malformed input counts as declared: it is reported where the MCP clients
+   * are set up, as before, not here.
+   */
+  static boolean declaresMcpServers(String raw) {
+    try {
+      return !parseMcpServers(raw).isEmpty();
+    } catch (AgentConnectorException e) {
+      return true;
+    }
+  }
+
+  /** The built-in reasoning effort fallback, see {@link #effectiveReasoningEffort}. */
+  static final String FALLBACK_REASONING_EFFORT = "none";
+
+  /**
+   * The reasoning effort to send to the model (CIB7-3005), in this order:
+   * <ol>
+   *   <li>the request's {@code reasoningEffort}, when not blank, unchanged;</li>
+   *   <li>{@value #FALLBACK_REASONING_EFFORT}, only when the model is
+   *       {@link AgentConnectorConstants#DEFAULT_MODEL}, the endpoint's origin is that of
+   *       {@link AgentConnectorConstants#DEFAULT_BASE_URL}, the Chat Completions API is used
+   *       (no {@code reasoningSummary}) and tools are sent: OpenAI rejects function tools on
+   *       that model over Chat Completions unless the effort is {@code none}, so a server
+   *       default could only make these calls fail;</li>
+   *   <li>the server default from {@link AgentConnectorConstants#resolveDefaultReasoningEffort()},
+   *       for every other endpoint, model and call, on both APIs.</li>
+   * </ol>
+   * Otherwise {@code null}: no reasoning effort is sent.
+   *
+   * @param baseUrl   the resolved chat endpoint
+   * @param toolsSent whether local tools, declared MCP servers or an agentic ad hoc scope give
+   *                  the model tools
+   */
+  static String effectiveReasoningEffort(AgentRequest request, String baseUrl, boolean toolsSent) {
+    String fromRequest = request.getReasoningEffort();
+    if (fromRequest != null && !fromRequest.isBlank()) {
+      return fromRequest;
+    }
+    // Same test as createChatModel uses to pick the Responses API.
+    String reasoningSummary = request.getReasoningSummary();
+    boolean chatCompletions = reasoningSummary == null || reasoningSummary.isEmpty();
+    String model = request.getModel();
+    String origin = originOf(baseUrl);
+    if (toolsSent && chatCompletions
+        && AgentConnectorConstants.DEFAULT_MODEL.equals(model)
+        && origin != null && origin.equals(originOf(AgentConnectorConstants.DEFAULT_BASE_URL))) {
+      return FALLBACK_REASONING_EFFORT;
+    }
+    return AgentConnectorConstants.resolveDefaultReasoningEffort();
+  }
+
+  /**
    * Factory method — override in tests to inject a stubbed chat model.
    *
    * <p>Selects the OpenAI Responses API ({@link OpenAiResponsesChatModel}) when
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
    * {@code reasoningEffort}, when present, is forwarded to whichever builder is used.
+   * By the time {@link #execute} calls this, the request already carries the effective
+   * value from {@link #effectiveReasoningEffort} (request value, server default or the
+   * built-in {@code none} fallback), so this method only reads it.
    */
   protected ChatModel createChatModel(AgentRequest request, String apiKey, String baseUrl,
       Map<String, String> customHeaders) {
