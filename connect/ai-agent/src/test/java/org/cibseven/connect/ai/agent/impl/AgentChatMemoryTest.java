@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
@@ -440,6 +441,37 @@ public class AgentChatMemoryTest {
     ChatMemory node2 = connector.createChatMemoryProvider(request).get(memoryId);
 
     assertThat(userTextsOf(node2.messages())).contains("My name is Alice.");
+  }
+
+  /**
+   * A conversation stored with its system message after the others (CIB7-2170: before
+   * alwaysKeepSystemMessageFirst) is sent with it first, whether the message stays the
+   * same — MessageWindowChatMemory then leaves the store alone — or changes.
+   */
+  @Test
+  public void shouldSendTheSystemMessageFirstForAConversationStoredWithItFurtherBack() {
+    InMemoryChatMemoryStore store = new InMemoryChatMemoryStore();
+    AgentChatMemoryStore.setStore(store);
+    String memoryId = "mem-legacy-order";
+    store.updateMessages(memoryId, List.of(UserMessage.from("hi"), AiMessage.from("hello"),
+        SystemMessage.from("A")));
+    AgentRequest request = connector.createRequest().useChatMemory(true).memoryId(memoryId);
+
+    ChatMemory same = connector.createChatMemoryProvider(request).get(memoryId);
+    same.add(SystemMessage.from("A"));
+    assertThat(same.messages()).containsExactly(SystemMessage.from("A"),
+        UserMessage.from("hi"), AiMessage.from("hello"));
+    // Reading does not rewrite the store.
+    assertThat(store.getMessages(memoryId)).containsExactly(UserMessage.from("hi"),
+        AiMessage.from("hello"), SystemMessage.from("A"));
+
+    ChatMemory changed = connector.createChatMemoryProvider(request).get(memoryId);
+    changed.add(SystemMessage.from("B"));
+    assertThat(changed.messages()).containsExactly(SystemMessage.from("B"),
+        UserMessage.from("hi"), AiMessage.from("hello"));
+    // alwaysKeepSystemMessageFirst: a changed system message is stored first too.
+    assertThat(store.getMessages(memoryId)).containsExactly(SystemMessage.from("B"),
+        UserMessage.from("hi"), AiMessage.from("hello"));
   }
 
   @Test

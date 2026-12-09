@@ -67,11 +67,22 @@ class ContextExcludingChatMemoryTest {
 
     memory().add(SystemMessage.from(FULL));
 
-    // Order is MessageWindowChatMemory's business (a replaced system message
-    // moves to the end unless alwaysKeepSystemMessageFirst is set); what matters
-    // here is that the old block is gone.
+    // The stored order is MessageWindowChatMemory's business (a replaced system
+    // message moves to the end unless alwaysKeepSystemMessageFirst is set); what
+    // matters here is that the old block is gone.
     assertThat(store.getMessages("m"))
         .containsExactlyInAnyOrder(SystemMessage.from("be brief"), UserMessage.from("old"));
+  }
+
+  @Test
+  void returnsTheFullSystemMessageFirstWhereverTheStoreHoldsIt() {
+    store.updateMessages("m", List.of(UserMessage.from("old"), SystemMessage.from("be brief")));
+    ContextExcludingChatMemory memory = memory();
+
+    memory.add(SystemMessage.from(FULL));
+
+    assertThat(memory.messages())
+        .containsExactly(SystemMessage.from(FULL), UserMessage.from("old"));
   }
 
   @Test
