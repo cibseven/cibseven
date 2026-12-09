@@ -155,6 +155,42 @@ public @interface EnableExternalTaskClient {
   long lockDuration() default LONG_NULL_VALUE;
 
   /**
+   * @return connectTimeout <ul>
+   * <li> in milliseconds to establish a connection to the engine
+   * <li> must be greater than zero
+   * <li> defaults to the HTTP client's default (3 minutes)
+   * <li> is replaced by an {@link org.cibseven.bpm.client.spring.ExternalTaskClientHttpCustomizer}
+   * bean that sets its own connection manager
+   * </ul>
+   */
+  long connectTimeout() default LONG_NULL_VALUE;
+
+  /**
+   * @return responseTimeout <ul>
+   * <li> in milliseconds to wait for the engine's response to a call
+   * <li> must be greater than zero, and greater than {@link #asyncResponseTimeout()}: it also
+   * applies to the long-polling fetch and lock request. Keep a clear margin (for example ten
+   * seconds), otherwise a fetch can time out on the client just as the engine locks a task,
+   * and that task stays locked until its lock expires
+   * <li> defaults to the HTTP client's default (3 minutes)
+   * <li> is replaced by an {@link org.cibseven.bpm.client.spring.ExternalTaskClientHttpCustomizer}
+   * bean that sets its own default request configuration
+   * </ul>
+   */
+  long responseTimeout() default LONG_NULL_VALUE;
+
+  /**
+   * @return connectionRequestTimeout <ul>
+   * <li> in milliseconds to wait for a free connection from the HTTP client's pool
+   * <li> must be greater than zero
+   * <li> defaults to the HTTP client's default (3 minutes)
+   * <li> is replaced by an {@link org.cibseven.bpm.client.spring.ExternalTaskClientHttpCustomizer}
+   * bean that sets its own default request configuration
+   * </ul>
+   */
+  long connectionRequestTimeout() default LONG_NULL_VALUE;
+
+  /**
    * Specifies the date format to de-/serialize date variables.
    * The option defaults to <code>yyyy-MM-dd'T'HH:mm:ss.SSSZ</code>
    *
