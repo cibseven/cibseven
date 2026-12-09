@@ -18,10 +18,16 @@ package org.cibseven.connect.ai.agent.agentic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEnginePlugin;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.junit.jupiter.api.Test;
@@ -70,6 +76,67 @@ public class AgenticAdHocProcessEnginePluginTest {
         .as("its retry of a failed turn, set after the engine's init")
         .isInstanceOf(AgenticTurnFailedJobCommandFactory.class);
     assertThat(log.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+  }
+
+  /**
+   * Interceptor lists set before, which take no additions and are one list for both chains: the
+   * engine starts, and each chain has its own command start, once (CIB7-2438).
+   */
+  @Test
+  public void anEngineWithFixedInterceptorListsStartsWithOneCommandStartPerChain() {
+    StandaloneInMemProcessEngineConfiguration configuration =
+        configuration(new ConnectProcessEnginePlugin(), "agentic-plugin-fixed-lists");
+    List<CommandInterceptor> fixed = Collections.emptyList();
+    configuration.setCustomPostCommandInterceptorsTxRequired(fixed);
+    configuration.setCustomPostCommandInterceptorsTxRequiresNew(fixed);
+    ListAppender<ILoggingEvent> log = errorsDuring(configuration);
+
+    List<CommandInterceptor> required = configuration.getCommandInterceptorsTxRequired();
+    List<CommandInterceptor> requiresNew = configuration.getCommandInterceptorsTxRequiresNew();
+    assertThat(required).filteredOn(AgenticCommandStart.class::isInstance).hasSize(1);
+    assertThat(requiresNew).filteredOn(AgenticCommandStart.class::isInstance).hasSize(1);
+    assertThat(required.stream().filter(AgenticCommandStart.class::isInstance).findFirst().get())
+        .isNotSameAs(requiresNew.stream().filter(AgenticCommandStart.class::isInstance)
+            .findFirst().get());
+    assertThat(log.list).noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN));
+  }
+
+  /** Every command start already in a list is replaced: one left would sit in both chains. */
+  @Test
+  public void everyCommandStartInAListIsReplaced() {
+    AgenticCommandStart first = new AgenticCommandStart();
+    AgenticCommandStart second = new AgenticCommandStart();
+    List<CommandInterceptor> both = Arrays.<CommandInterceptor>asList(first, second);
+
+    List<CommandInterceptor> chain = AgenticAdHocProcessEnginePlugin.withCommandStart(both);
+
+    assertThat(chain).singleElement().isInstanceOf(AgenticCommandStart.class)
+        .isNotSameAs(first).isNotSameAs(second);
+  }
+
+  /**
+   * A plugin after this one that replaces the interceptor lists: the engine says so at start,
+   * since BPMN errors are then attributed less precisely (CIB7-2438).
+   */
+  @Test
+  public void anEngineWhoseCommandStartALaterPluginDroppedSaysSo() {
+    StandaloneInMemProcessEngineConfiguration configuration =
+        configuration(new ConnectProcessEnginePlugin(), "agentic-plugin-dropped-start");
+    configuration.setProcessEnginePlugins(Arrays.<ProcessEnginePlugin>asList(
+        new ConnectProcessEnginePlugin(), new AbstractProcessEnginePlugin() {
+          @Override
+          public void preInit(ProcessEngineConfigurationImpl c) {
+            c.setCustomPostCommandInterceptorsTxRequired(new ArrayList<CommandInterceptor>());
+          }
+        }));
+    ListAppender<ILoggingEvent> log = errorsDuring(configuration);
+
+    assertThat(log.list).anySatisfy(event -> {
+      assertThat(event.getLevel()).isEqualTo(Level.WARN);
+      assertThat(event.getFormattedMessage()).contains("without AgenticCommandStart")
+          .contains("by a task listener or a signalled delegate, may be lost or put on the wrong")
+          .contains("add a new " + AgenticCommandStart.class.getName());
+    });
   }
 
   /** What this plugin logs while an engine with the given plugin is built. */

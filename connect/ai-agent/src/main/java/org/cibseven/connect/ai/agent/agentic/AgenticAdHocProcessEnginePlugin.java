@@ -23,6 +23,7 @@ import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParseListener;
 import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.jobexecutor.FailedJobCommandFactory;
 import org.cibseven.bpm.engine.impl.jobexecutor.JobHandler;
 import org.cibseven.bpm.engine.impl.migration.validation.instance.MigratingActivityInstanceValidator;
@@ -77,6 +78,57 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     addParseListener(processEngineConfiguration);
     addTurnJobHandler(processEngineConfiguration);
     addConversationMigrationValidator(processEngineConfiguration);
+    addCommandStart(processEngineConfiguration);
+  }
+
+  /**
+   * Adds an {@link AgenticCommandStart} as a post interceptor to both chains (CIB7-2438). One
+   * instance per chain, since an interceptor holds its next; a copied list, since the configured
+   * one may be immutable or shared by both chains.
+   */
+  protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequired()));
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequiresNew(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew()));
+  }
+
+  /** A copy of {@code interceptors} with a new {@link AgenticCommandStart} last, in place of all. */
+  protected static List<CommandInterceptor> withCommandStart(List<CommandInterceptor> interceptors) {
+    List<CommandInterceptor> copy = (interceptors == null)
+        ? new ArrayList<CommandInterceptor>() : new ArrayList<CommandInterceptor>(interceptors);
+    // Every one: one left behind would be wired into both chains.
+    copy.removeIf(interceptor -> interceptor instanceof AgenticCommandStart);
+    copy.add(new AgenticCommandStart());
+    return copy;
+  }
+
+  /** Warns when a chain has no {@link AgenticCommandStart}, e.g. replaced by a later plugin. */
+  protected void checkCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    if (!hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequired())
+        || !hasCommandStart(processEngineConfiguration.getCommandInterceptorsTxRequiresNew())) {
+      LOG.warn("Engine '{}' runs commands without {}, so a BPMN error that nothing catches in an"
+          + " agentic ad hoc sub process is attributed to the tool that threw it by the command"
+          + " that runs, not by the operation: one thrown further along a worker's or a person's"
+          + " command, or by a task listener or a signalled delegate, may be lost or put on the"
+          + " wrong activity. A plugin configured after the AI agent"
+          + " connector's may have replaced the custom post command interceptors; add a new {}"
+          + " to each command interceptor chain, after the command context interceptor.",
+          processEngineConfiguration.getProcessEngineName(),
+          AgenticCommandStart.class.getSimpleName(), AgenticCommandStart.class.getName());
+    }
+  }
+
+  private static boolean hasCommandStart(List<CommandInterceptor> chain) {
+    if (chain == null) {
+      return false;
+    }
+    for (CommandInterceptor interceptor : chain) {
+      if (interceptor instanceof AgenticCommandStart) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -110,6 +162,7 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
       processEngineConfiguration.setFailedJobCommandFactory(
           new AgenticTurnFailedJobCommandFactory(factory));
     }
+    checkCommandStart(processEngineConfiguration);
     // The function toolParameter (CIB7-2136) is not registered here: the connect plugin does,
     // so a model using it still parses while this plugin is absent.
   }

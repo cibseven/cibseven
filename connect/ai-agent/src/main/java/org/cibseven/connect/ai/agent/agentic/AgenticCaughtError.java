@@ -16,18 +16,35 @@
  */
 package org.cibseven.connect.ai.agent.agentic;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javax.script.ScriptException;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.bpmn.parser.ErrorEventDefinition;
+import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.cmd.HandleExternalTaskCmd;
+import org.cibseven.bpm.engine.impl.cmd.HandleTaskBpmnErrorCmd;
 import org.cibseven.bpm.engine.impl.context.Context;
+import org.cibseven.bpm.engine.impl.context.CoreExecutionContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInvocationContext;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContextListener;
+import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
 import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
+import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * An error definition on an activity a boundary event of a tool is attached to, which remembers
@@ -52,12 +69,25 @@ import org.cibseven.bpm.engine.impl.pvm.process.ActivityImpl;
  * nothing, and only notes that an error thrown there found no handler. The engine ends such an
  * activity as if it had completed, and its end must not count as the repair of an interruption
  * one of its other events recorded.</li>
+ * <li>a watch on an agentic scope itself, last of its definitions (CIB7-2438): it catches
+ * nothing, and records the code of an error nothing inside the scope caught on the tool that
+ * threw it, or notes it for {@link AgenticUncaughtErrorRecorder}.</li>
  * </ul>
- * An error nothing catches is noted by either kind, as long as nothing caught it after all.
+ * An error nothing catches is noted by every kind, as long as nothing caught it after all.
  */
 public class AgenticCaughtError extends ErrorEventDefinition {
 
+  // Kept at 1, as released in 3.0.0: the fields added since read as null or false from its data,
+  // which held no watch on a scope.
   private static final long serialVersionUID = 1L;
+
+  private static final Logger LOG = LoggerFactory.getLogger(AgenticCaughtError.class);
+
+  /** How much of an error code a log line shows. */
+  private static final int MAX_LOGGED_CODE = 200;
+
+  /** The precedence of a watch on a scope: below every engine definition, which is >= 0. */
+  private static final int LAST = -1;
 
   /**
    * The last code a definition of this kind caught on this thread, with the command it was caught
@@ -75,6 +105,22 @@ public class AgenticCaughtError extends ErrorEventDefinition {
    * the repair of an earlier interruption.
    */
   private static final ThreadLocal<List<Caught>> UNCAUGHT = new ThreadLocal<List<Caught>>();
+
+  /**
+   * The errors thrown from no operation that watches on agentic scopes were offered and nothing
+   * caught, innermost scope first (CIB7-2438).
+   */
+  private static final ThreadLocal<List<Caught>> UNCAUGHT_IN_SCOPE = new ThreadLocal<List<Caught>>();
+
+  /**
+   * The errors watches on agentic scopes recorded in this command: the engine offers one throw to
+   * a scope once per execution of its own between thrower and scope, and it must be recorded once
+   * (CIB7-2438). Keyed by watch, code and the throw ({@code thrownBy}): another instance of the
+   * same activity is another error. A throw no tool stands for is kept with no watch, so it is
+   * logged once.
+   */
+  private static final ThreadLocal<Map<CommandContext, Set<List<Object>>>> RECORDED_IN_SCOPE =
+      new ThreadLocal<Map<CommandContext, Set<List<Object>>>>();
 
   /**
    * Clears what this thread caught or was offered in the command that closes, and only that: a
@@ -98,17 +144,42 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     if (caught != null && caught.command == commandContext) {
       CAUGHT.remove();
     }
-    List<Caught> uncaught = UNCAUGHT.get();
-    if (uncaught != null) {
-      for (Iterator<Caught> it = uncaught.iterator(); it.hasNext();) {
-        if (it.next().command == commandContext) {
-          it.remove();
-        }
-      }
-      if (uncaught.isEmpty()) {
-        UNCAUGHT.remove();
+    removeOf(UNCAUGHT, commandContext);
+    removeOf(UNCAUGHT_IN_SCOPE, commandContext);
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
+    if (recorded != null) {
+      recorded.remove(commandContext);
+      if (recorded.isEmpty()) {
+        RECORDED_IN_SCOPE.remove();
       }
     }
+  }
+
+  /** Removes what {@code notes} holds of {@code command}, and the list once it is empty. */
+  private static void removeOf(ThreadLocal<List<Caught>> notes, CommandContext command) {
+    List<Caught> noted = notes.get();
+    if (noted == null) {
+      return;
+    }
+    for (Iterator<Caught> it = noted.iterator(); it.hasNext();) {
+      if (it.next().command == command) {
+        it.remove();
+      }
+    }
+    if (noted.isEmpty()) {
+      notes.remove();
+    }
+  }
+
+  /** Adds {@code note} to {@code notes}, and forgets it when its command closes or fails. */
+  private static void note(ThreadLocal<List<Caught>> notes, Caught note) {
+    List<Caught> noted = notes.get();
+    if (noted == null) {
+      noted = new ArrayList<Caught>();
+      notes.set(noted);
+    }
+    noted.add(note);
+    note.command.registerCommandContextListener(FORGET);
   }
 
   /**
@@ -121,14 +192,25 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     private final String handlerActivityId;
     private final String errorCode;
     private final String exceptionClass;
+    /** For a note of a watch on an agentic scope, that watch; null otherwise. */
+    private final AgenticCaughtError watch;
+    /** For a note of a watch on an agentic scope, the command invocation it was thrown in. */
+    private final Object invocation;
 
     private Caught(CommandContext command, String attachedTo, String handlerActivityId,
         String errorCode, String exceptionClass) {
+      this(command, attachedTo, handlerActivityId, errorCode, exceptionClass, null);
+    }
+
+    private Caught(CommandContext command, String attachedTo, String handlerActivityId,
+        String errorCode, String exceptionClass, AgenticCaughtError watch) {
       this.command = command;
       this.attachedTo = attachedTo;
       this.handlerActivityId = handlerActivityId;
       this.errorCode = errorCode;
       this.exceptionClass = exceptionClass;
+      this.watch = watch;
+      this.invocation = (watch == null) ? null : Context.getCommandInvocationContext();
     }
 
     String handlerActivityId() {
@@ -151,6 +233,19 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   /** Whether this is a watch, which catches nothing. */
   private final boolean watchOnly;
 
+  /** For the watch on an agentic scope, that scope; null for every other kind. */
+  private final transient ActivityImpl scope;
+
+  /**
+   * For the watch on an agentic scope, its process definition id, which names the scope once
+   * {@code scope} is lost by serialization. The id, not the key: a tool may call another version
+   * of the same process. Set on writing: at parse time the id is not known yet.
+   */
+  private String scopeDefinitionId;
+
+  /** Whether this is the watch on an agentic scope. */
+  private final boolean onScope;
+
   /** In place of {@code original}, a definition on {@code attachedTo}: catches what it caught. */
   public AgenticCaughtError(ErrorEventDefinition original, ActivityImpl attachedTo) {
     super(original.getHandlerActivityId());
@@ -161,23 +256,74 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     setErrorMessageVariable(original.getErrorMessageVariable());
     this.attachedTo = attachedTo.getId();
     this.watchOnly = false;
+    this.onScope = false;
+    this.scope = null;
   }
 
   /**
-   * A watch on {@code attachedTo}, which catches nothing. Its handler is {@code boundaryEvent}, one
-   * of the activity's own boundary events: the engine looks the handler up before it asks, and
-   * would take the activity itself, a sub process around the throwing activity, for an event sub
-   * process that throws the error again, and never ask.
+   * A watch on {@code attachedTo}, which catches nothing. Its handler is {@code handler}, an
+   * activity that contains none: the engine looks the handler up before it asks, and would take
+   * the activity itself, a sub process around the throwing activity, for an event sub process
+   * that throws the error again, and never ask.
    */
-  private AgenticCaughtError(ActivityImpl attachedTo, ActivityImpl boundaryEvent) {
-    super(boundaryEvent.getId());
+  private AgenticCaughtError(ActivityImpl attachedTo, ActivityImpl handler, boolean onScope) {
+    super(handler.getId());
     this.attachedTo = attachedTo.getId();
     this.watchOnly = true;
+    this.onScope = onScope;
+    this.scope = onScope ? attachedTo : null;
+    if (onScope) {
+      setPrecedence(LAST);
+    }
   }
 
   /** A watch on {@code attachedTo}, handled by its boundary event {@code boundaryEvent}. */
   static AgenticCaughtError watch(ActivityImpl attachedTo, ActivityImpl boundaryEvent) {
-    return new AgenticCaughtError(attachedTo, boundaryEvent);
+    return new AgenticCaughtError(attachedTo, boundaryEvent, false);
+  }
+
+  /** The watch on the agentic scope {@code scope}, handled by {@code leaf}, which contains none. */
+  static AgenticCaughtError watchScope(ActivityImpl scope, ActivityImpl leaf) {
+    return new AgenticCaughtError(scope, leaf, true);
+  }
+
+  private void writeObject(ObjectOutputStream out) throws IOException {
+    if (scope != null) {
+      String definitionId = definitionIdOf(scope);
+      if (definitionId != null) {
+        scopeDefinitionId = definitionId;
+      } else if (scopeDefinitionId == null) {
+        LOG.warn("The process definition of agentic scope '{}' has no id yet; once read back, the"
+            + " watch records no uncaught BPMN errors of its tools.", attachedTo);
+      }
+    }
+    out.defaultWriteObject();
+  }
+
+  /** The id of the process definition {@code activity} is in, or null when not known. */
+  static String definitionIdOf(ScopeImpl activity) {
+    return (activity == null || activity.getProcessDefinition() == null) ? null
+        : activity.getProcessDefinition().getId();
+  }
+
+  /**
+   * Whether {@code scope} is the agentic scope this watch is on, also after the watch lost its
+   * scope to serialization: same id and same process definition id (CIB7-2438).
+   */
+  boolean isOn(ScopeImpl scope) {
+    if (scope == null || !onScope) {
+      return false;
+    }
+    if (this.scope != null) {
+      return AgenticUncaughtErrorRecorder.isSameScope(scope, this.scope);
+    }
+    return attachedTo.equals(scope.getId())
+        && scopeDefinitionId != null && scopeDefinitionId.equals(definitionIdOf(scope));
+  }
+
+  /** Whether this is the watch on an agentic scope, not on an activity with boundary events. */
+  boolean isOnScope() {
+    return onScope;
   }
 
   /**
@@ -198,16 +344,130 @@ public class AgenticCaughtError extends ErrorEventDefinition {
     }
     if (catches) {
       remember(command, errorCode, null);
+    } else if (!onScope) {
+      note(UNCAUGHT, new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
     } else {
-      List<Caught> uncaught = UNCAUGHT.get();
-      if (uncaught == null) {
-        uncaught = new ArrayList<Caught>();
-        UNCAUGHT.set(uncaught);
-      }
-      uncaught.add(new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null));
-      command.registerCommandContextListener(FORGET);
+      watchScope(command, errorCode);
     }
     return catches;
+  }
+
+  /** The watch on an agentic scope, offered an error nothing inside it caught. Never fails. */
+  private void watchScope(CommandContext command, String errorCode) {
+    try {
+      ProcessEngineConfigurationImpl engine = Context.getProcessEngineConfiguration();
+      if (engine != null && engine.isEnableExceptionsAfterUnhandledBpmnError()) {
+        // The engine fails the command instead: nothing to tell. Not only defensive: a delegate
+        // that catches that failure would commit whatever was recorded here.
+        return;
+      }
+      ExecutionEntity thrower = thrower();
+      if (thrower == null) {
+        // Thrown from no operation: the end of the throwing task takes the note.
+        note(UNCAUGHT_IN_SCOPE,
+            new Caught(command, attachedTo, getHandlerActivityId(), errorCode, null, this));
+      } else if (AgenticUncaughtErrorRecorder.activityOf(thrower) == null) {
+        // At no activity: no tool stands for it (see toolExecutionOf). Said once per throw, at
+        // debug: a handler further out may still catch it.
+        if (markRecorded(command, null, thrownBy(thrower), errorCode)) {
+          LOG.debug("A BPMN error with code '{}' that nothing inside agentic scope '{}' caught was"
+              + " thrown by execution '{}' of process instance '{}', which is at no activity; it"
+              + " is recorded on no tool.", truncated(errorCode), attachedTo, thrower.getId(),
+              thrower.getProcessInstanceId());
+        }
+      } else {
+        // Known where it was thrown: recorded there, once.
+        Object thrownBy = thrownBy(thrower);
+        if (!isRecorded(command, this, thrownBy, errorCode)
+            && AgenticUncaughtErrorRecorder.recordThrownBy(thrower, this, errorCode)) {
+          markRecorded(command, this, thrownBy, errorCode);
+        }
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Could not record the BPMN error nothing caught in '{}'; the agent is told the tool"
+          + " finished.", attachedTo, e);
+    }
+  }
+
+  /**
+   * What names one throw: execution, activity instance, and activity or sequence flow. The
+   * activity instance alone does not: executions taking flows share their flow scope's.
+   */
+  private static String thrownBy(ExecutionEntity thrower) {
+    ActivityImpl activity = thrower.getActivity();
+    Object flow = (thrower.getTransition() == null) ? null : thrower.getTransition().getId();
+    return thrower.getId() + "|" + thrower.getActivityInstanceId() + "|"
+        + (activity == null ? null : activity.getId()) + "|" + flow;
+  }
+
+  /** {@code errorCode}, process data, on one line and cut for a log line. */
+  private static String truncated(String errorCode) {
+    if (errorCode == null) {
+      return null;
+    }
+    String oneLine = errorCode.replace('\r', ' ').replace('\n', ' ');
+    return (oneLine.length() <= MAX_LOGGED_CODE) ? oneLine
+        : oneLine.substring(0, MAX_LOGGED_CODE) + "...";
+  }
+
+  /** Whether {@code watch} (null: none) recorded this throw already in {@code command}. */
+  private static boolean isRecorded(CommandContext command, AgenticCaughtError watch,
+      Object thrownBy, String errorCode) {
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
+    Set<List<Object>> ofCommand = (recorded == null) ? null : recorded.get(command);
+    return ofCommand != null && ofCommand.contains(Arrays.asList(watch, thrownBy, errorCode));
+  }
+
+  /**
+   * Notes that {@code watch} (null: none) recorded this throw in {@code command}. A set, not a
+   * list: a multi-instance tool may throw many times in one command. A watch defines no equality,
+   * so it is told by identity.
+   *
+   * @return false when it was noted already
+   */
+  private static boolean markRecorded(CommandContext command, AgenticCaughtError watch,
+      Object thrownBy, String errorCode) {
+    Map<CommandContext, Set<List<Object>>> recorded = RECORDED_IN_SCOPE.get();
+    if (recorded == null) {
+      recorded = new IdentityHashMap<CommandContext, Set<List<Object>>>();
+      RECORDED_IN_SCOPE.set(recorded);
+    }
+    Set<List<Object>> ofCommand = recorded.get(command);
+    if (ofCommand == null) {
+      ofCommand = new HashSet<List<Object>>();
+      recorded.put(command, ofCommand);
+      command.registerCommandContextListener(FORGET);
+    }
+    return ofCommand.add(Arrays.asList(watch, thrownBy, errorCode));
+  }
+
+  /**
+   * The execution whose operation threw the error being offered, or null when no operation of the
+   * running command threw it, as with the task service or an external task worker, also when a
+   * delegate calls them: the current context is then the calling delegate's, which did not throw
+   * (see {@link AgenticCommandStart}).
+   */
+  private static ExecutionEntity thrower() {
+    CoreExecutionContext<?> current = Context.getCoreExecutionContext();
+    // None, or a case execution's: no BPMN operation threw it.
+    if (!(current instanceof BpmnExecutionContext)) {
+      return null;
+    }
+    BpmnExecutionContext context = (BpmnExecutionContext) current;
+    Boolean began = AgenticCommandStart.isWhatTheCommandBeganWith(context);
+    if (began == null) {
+      // No interceptor in this command's chain (warned at start): tell the commands by name.
+      CommandInvocationContext invocation = Context.getCommandInvocationContext();
+      Object command = (invocation == null) ? null : invocation.getCommand();
+      began = command instanceof HandleTaskBpmnErrorCmd
+          || command instanceof HandleExternalTaskCmd;
+    }
+    return began ? null : context.getExecution();
+  }
+
+  /** Whether a watch on a scope noted an error on this thread that nothing has taken yet. */
+  static boolean hasUncaughtInScope() {
+    return UNCAUGHT_IN_SCOPE.get() != null;
   }
 
   /**
@@ -233,15 +493,27 @@ public class AgenticCaughtError extends ErrorEventDefinition {
   private void remember(CommandContext command, String errorCode, String exceptionClass) {
     CAUGHT.set(new Caught(command, attachedTo, getHandlerActivityId(), errorCode, exceptionClass));
     // Caught after all, by this definition: what the others were offered on its way is moot.
-    List<Caught> uncaught = UNCAUGHT.get();
-    if (uncaught != null) {
-      for (Iterator<Caught> it = uncaught.iterator(); it.hasNext();) {
-        if (it.next().command == command) {
-          it.remove();
-        }
+    removeOf(UNCAUGHT, command);
+    // On its way only: an invocation around this one, sharing the command, keeps its notes.
+    removeOfInvocation(command, Context.getCommandInvocationContext());
+    command.registerCommandContextListener(FORGET);
+  }
+
+  /** Removes the notes of watches on scopes that {@code invocation} of {@code command} made. */
+  private static void removeOfInvocation(CommandContext command, Object invocation) {
+    List<Caught> noted = UNCAUGHT_IN_SCOPE.get();
+    if (noted == null) {
+      return;
+    }
+    for (Iterator<Caught> it = noted.iterator(); it.hasNext();) {
+      Caught one = it.next();
+      if (one.command == command && one.invocation == invocation) {
+        it.remove();
       }
     }
-    command.registerCommandContextListener(FORGET);
+    if (noted.isEmpty()) {
+      UNCAUGHT_IN_SCOPE.remove();
+    }
   }
 
   /**
@@ -270,6 +542,40 @@ public class AgenticCaughtError extends ErrorEventDefinition {
           it.remove();
           found = true;
         }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * The newest note of an uncaught error in {@code scope} from the running command invocation, or
+   * null. Taken with the invocation's other notes, of outer scopes too (CIB7-2438).
+   */
+  static Caught takeUncaughtIn(ScopeImpl scope) {
+    List<Caught> uncaught = UNCAUGHT_IN_SCOPE.get();
+    if (uncaught == null) {
+      return null;
+    }
+    CommandContext command = Context.getCommandContext();
+    Caught found = null;
+    // The newest: one an earlier error left behind is not this one's.
+    for (int i = uncaught.size() - 1; i >= 0 && found == null; i--) {
+      Caught one = uncaught.get(i);
+      if (one.command == command && one.invocation == Context.getCommandInvocationContext()
+          && one.watch.isOn(scope)) {
+        found = one;
+      }
+    }
+    if (found != null) {
+      // Those of this invocation only: a command run inside it, or around it, keeps its own.
+      for (Iterator<Caught> it = uncaught.iterator(); it.hasNext();) {
+        Caught one = it.next();
+        if (one.command == command && one.invocation == found.invocation) {
+          it.remove();
+        }
+      }
+      if (uncaught.isEmpty()) {
+        UNCAUGHT_IN_SCOPE.remove();
       }
     }
     return found;
