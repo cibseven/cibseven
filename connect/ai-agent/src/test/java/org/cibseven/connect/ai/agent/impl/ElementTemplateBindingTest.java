@@ -117,6 +117,36 @@ public class ElementTemplateBindingTest {
   }
 
   /**
+   * What a refused model call does on the task (CIB7-2941): a dropdown of the two values the
+   * connector takes, the incident preset, so a task fails on a refusal as before unless the
+   * modeller chooses the BPMN error.
+   */
+  @Test
+  public void shouldOfferWhatARefusedModelCallDoes() throws IOException {
+    JsonNode field = byLabel("cibseven-ai-agent.json", "On a model refusal");
+    assertThat(field.path("type").asText()).isEqualTo("Dropdown");
+    assertThat(field.path("binding").path("type").asText()).isEqualTo("camunda:inputParameter");
+    assertThat(field.path("binding").path("name").asText())
+        .isEqualTo(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL);
+    assertThat(field.path("value").asText()).isEqualTo(AgentConnector.ON_MODEL_REFUSAL_INCIDENT);
+
+    List<String> names = new ArrayList<>();
+    List<String> values = new ArrayList<>();
+    field.path("choices").forEach(choice -> {
+      names.add(choice.path("name").asText());
+      values.add(choice.path("value").asText());
+    });
+    assertThat(names).containsExactly("Incident", "Throw a BPMN error");
+    assertThat(values).containsExactly(AgentConnector.ON_MODEL_REFUSAL_INCIDENT,
+        AgentConnector.ON_MODEL_REFUSAL_ERROR);
+    for (String value : values) {
+      // The connector reads each choice back as itself, and refuses none.
+      assertThat(new AgentConnectorImpl().createRequest().onModelRefusal(value)
+          .getOnModelRefusal()).isEqualTo(value);
+    }
+  }
+
+  /**
    * An output field the template gives no value to start with reaches the model as a
    * {@code camunda:outputParameter} without a name, and the engine refuses to deploy it
    * ("Missing attribute 'name' for outputParameter"). So every output field of every template of

@@ -180,6 +180,12 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     return this;
   }
 
+  @Override
+  public AgentRequest onModelRefusal(String onModelRefusal) {
+    setRequestParameter(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL, onModelRefusal);
+    return this;
+  }
+
   // ── Chat memory setters ────────────────────────────────────────────────────
 
   @Override
@@ -492,6 +498,21 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
 
   private static boolean isBlank(int codePoint) {
     return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint);
+  }
+
+  @Override
+  public String getOnModelRefusal() {
+    String text = settingText(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL);
+    if (text == null || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(text)) {
+      return AgentConnector.ON_MODEL_REFUSAL_INCIDENT;
+    }
+    if (AgentConnector.ON_MODEL_REFUSAL_ERROR.equalsIgnoreCase(text)) {
+      return AgentConnector.ON_MODEL_REFUSAL_ERROR;
+    }
+    throw new AgentConnectorException("'On a model refusal' ("
+        + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + ") must be '"
+        + AgentConnector.ON_MODEL_REFUSAL_INCIDENT + "' or '"
+        + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', but is '" + text + "'.");
   }
 
   // ── Chat memory getters ────────────────────────────────────────────────────
