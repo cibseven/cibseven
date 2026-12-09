@@ -423,7 +423,8 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * {@code type}), or whose length or count ({@code minLength}, {@code maxLength},
    * {@code minItems}, {@code maxItems}, {@code minContains}, {@code maxContains},
    * {@code minProperties}, {@code maxProperties}) is no whole number or more than 2147483647,
-   * which the validator cannot check, fails the activity before the model is asked;
+   * which the validator cannot check, fails the activity before the model is asked, wherever it
+   * stands (also in {@code default} or {@code examples}, which a {@code $ref} can reach);
    * so does one whose {@code $ref} leads back to itself at its root. A {@code $ref} cycle met
    * only inside the answer (below {@code properties} or {@code items}) makes every answer that
    * reaches it invalid.

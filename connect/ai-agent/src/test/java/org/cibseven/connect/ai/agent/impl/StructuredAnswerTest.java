@@ -196,16 +196,26 @@ public class StructuredAnswerTest {
         .hasMessageContaining("more than the validator can check");
     assertThat(json(openApi + "{\"type\": \"string\", \"maxLength\": 1e7}}}}")
         .parse("\"abc\"")).isEqualTo("abc");
-    assertThatCode(() -> json("{\"x-ui\": {\"type\": \"strnig\", \"maxLength\": 1e400}}"))
+    // Unreached data is not checked by the meta-schema; a count is checked anywhere.
+    assertThatCode(() -> json("{\"x-ui\": {\"type\": \"strnig\", \"maxLength\": 1e7}}"))
         .doesNotThrowAnyException();
+    // json-sKema makes a schema of what a $ref reaches, by an $anchor even in default, or under a
+    // URN base it resolves otherwise than java.net.URI: such a count is refused all the same.
+    for (String hidden : new String[] {"{\"$ref\": \"#s\", \"default\": {\"$anchor\": \"s\","
+        + " \"type\": \"string\", \"minLength\": 4294967296}}", "{\"$id\": \"urn:example:root\","
+        + " \"$ref\": \"urn:example:rootinner#/x\", \"$defs\": {\"inner\": {\"$id\": \"inner\","
+        + " \"x\": {\"type\": \"string\", \"minLength\": 4294967296}}}}"}) {
+      assertThatThrownBy(() -> json(hidden))
+          .as(hidden)
+          .isInstanceOf(AgentConnectorException.class)
+          .hasMessageContaining("minLength at #/")
+          .hasMessageContaining("more than the validator can check");
+    }
     // A $ref inside what a $ref reaches is followed too.
     String chain = openApi + "{\"$ref\": \"#/components/schemas/B\"}, \"B\": ";
     assertThatThrownBy(() -> json(chain + "{\"type\": \"strnig\"}}}}"))
         .isInstanceOf(AgentConnectorException.class)
         .hasMessageContaining("#/components/schemas/B/type");
-    assertThatThrownBy(() -> json(chain + "{\"maxLength\": 2147483648}}}}"))
-        .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("more than the validator can check");
     assertThat(json(chain + "{\"type\": \"string\", \"maxLength\": 1e7}}}}")
         .parse("\"abc\"")).isEqualTo("abc");
     // A fault the root's check and a $ref's both reach is named once: a misspelt type makes two
@@ -230,57 +240,57 @@ public class StructuredAnswerTest {
     assertThatCode(() -> json("{\"x-other\": {\"type\": \"strnig\"}, \"$defs\": {\"inner\":"
         + " {\"$id\": \"https://example.com/inner\", \"$ref\": \"#/x-other\","
         + " \"x-other\": {\"type\": \"string\"}}}}")).doesNotThrowAnyException();
-    // There, what it reaches is checked as well, also written with the resource's own URI.
+    // There, what it reaches is checked as well, also written with the resource's own URI. Such
+    // tests reach a misspelt type: only a $ref followed lets the meta-schema see it (a count is
+    // checked anywhere).
+    String typo = "{\"type\": \"strnig\"}";
     for (String ref : new String[] {"#/x-limit", "https://example.org/inner#/x-limit"}) {
       assertThatThrownBy(() -> json("{\"$ref\": \"#/$defs/inner\", \"$defs\": {\"inner\":"
-          + " {\"$id\": \"https://example.org/inner\", \"$ref\": \"" + ref + "\", \"x-limit\":"
-          + " {\"type\": \"string\", \"minLength\": 4294967296}}}}"))
+          + " {\"$id\": \"https://example.org/inner\", \"$ref\": \"" + ref + "\", \"x-limit\": "
+          + typo + "}}}"))
           .as(ref)
           .isInstanceOf(AgentConnectorException.class)
-          .hasMessageContaining("#/$defs/inner/x-limit/minLength")
-          .hasMessageContaining("more than the validator can check");
+          .hasMessageContaining("#/$defs/inner/x-limit/type");
     }
     // A $ref names any resource of the schema by its URI: the root an embedded one, an embedded
     // one the root (by its $id, as OpenAPI-like schemas do), and one under a keyword the
     // meta-schema does not know, whose relative $id is resolved against its parent's.
-    String limit = "{\"type\": \"string\", \"minLength\": 4294967296}";
+    String limit = typo;
     Map<String, String> across = new java.util.LinkedHashMap<String, String>();
     across.put("{\"$ref\": \"https://example.org/inner#/x-limit\", \"$defs\": {\"inner\":"
         + " {\"$id\": \"https://example.org/inner\", \"x-limit\": " + limit + "}}}",
-        "#/$defs/inner/x-limit/minLength");
+        "#/$defs/inner/x-limit/type");
     across.put("{\"$id\": \"https://example.org/root\", \"$ref\": \"#/$defs/inner\","
         + " \"components\": {\"A\": " + limit + "}, \"$defs\": {\"inner\":"
         + " {\"$id\": \"https://example.org/inner\", \"$ref\": \"root#/components/A\"}}}",
-        "#/components/A/minLength");
+        "#/components/A/type");
     across.put("{\"$ref\": \"#/components/Inner/properties/p\", \"components\": {\"Inner\":"
         + " {\"$id\": \"https://example.org/inner\", \"properties\": {\"p\":"
         + " {\"$ref\": \"https://example.org/inner#/x\"}}, \"x\": " + limit + "}}}",
-        "#/components/Inner/x/minLength");
+        "#/components/Inner/x/type");
     across.put("{\"$id\": \"https://example.org/root/\", \"$defs\": {\"inner\": {\"$id\":"
         + " \"inner\", \"$ref\": \"https://example.org/root/inner#/x-limit\", \"x-limit\": "
-        + limit + "}}}", "#/$defs/inner/x-limit/minLength");
+        + limit + "}}}", "#/$defs/inner/x-limit/type");
     // An $id in data, which json-sKema does not register, does not hide the resource it names.
     across.put("{\"examples\": [{\"$id\": \"https://example.org/inner\"}],"
         + " \"$ref\": \"https://example.org/inner#/x-limit\", \"$defs\": {\"inner\":"
         + " {\"$id\": \"https://example.org/inner\", \"x-limit\": " + limit + "}}}",
-        "#/$defs/inner/x-limit/minLength");
+        "#/$defs/inner/x-limit/type");
     for (Map.Entry<String, String> schema : across.entrySet()) {
       assertThatThrownBy(() -> json(schema.getKey()))
           .as(schema.getKey())
           .isInstanceOf(AgentConnectorException.class)
-          .hasMessageContaining(schema.getValue())
-          .hasMessageContaining("more than the validator can check");
+          .hasMessageContaining(schema.getValue());
     }
     // A step of a JSON pointer is decoded as json-sKema does: A%20B and A+B are "A B", a%2Fb
     // is "a/b".
     for (String written : new String[] {"A%20B", "A+B", "a%2Fb"}) {
       String name = written.startsWith("A") ? "A B" : "a/b";
       assertThatThrownBy(() -> json("{\"$ref\": \"#/components/" + written + "\","
-          + " \"components\": {\"" + name + "\": {\"type\": \"string\","
-          + " \"minLength\": 4294967296}}}"))
+          + " \"components\": {\"" + name + "\": " + typo + "}}"))
           .as(name)
           .isInstanceOf(AgentConnectorException.class)
-          .hasMessageContaining("more than the validator can check");
+          .hasMessageContaining("#/components/" + name.replace("/", "~1") + "/type");
     }
     // Nor is a $ref in what a root $ref reaches below such a resource taken from the root.
     assertThatCode(() -> json("{\"$ref\": \"#/$defs/inner/properties/p\", \"x-other\":"
@@ -291,48 +301,42 @@ public class StructuredAnswerTest {
     assertThatThrownBy(() -> json("{\"$ref\": \"#/components/schemas/Doc/properties/meta\","
         + " \"components\": {\"schemas\": {\"Doc\": {\"properties\":"
         + " {\"$id\": {\"type\": \"string\"}, \"meta\": {\"$ref\": \"#/components/schemas/B\"}}},"
-        + " \"B\": {\"maxLength\": 2147483648}}}}"))
+        + " \"B\": " + typo + "}}}"))
         .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("#/components/schemas/B/maxLength")
-        .hasMessageContaining("more than the validator can check");
+        .hasMessageContaining("#/components/schemas/B/type");
     // A $dynamicRef with a JSON pointer is followed as a $ref is.
     assertThatThrownBy(() -> json("{\"$dynamicRef\": \"#/components/schemas/A\","
-        + " \"components\": {\"schemas\": {\"A\": {\"maxLength\": 2147483648}}}}"))
+        + " \"components\": {\"schemas\": {\"A\": " + typo + "}}}"))
         .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("more than the validator can check");
+        .hasMessageContaining("#/components/schemas/A/type");
     // The root's own $id is no embedded resource: its $refs are followed.
     String rootId = "{\"$id\": \"https://example.com/root\"," + openApi.substring(1);
     assertThatThrownBy(() -> json(rootId + "{\"type\": \"strnig\"}}}}"))
         .isInstanceOf(AgentConnectorException.class)
         .hasMessageContaining("#/components/schemas/A/type");
-    assertThatThrownBy(() -> json(rootId + "{\"maxLength\": 2147483648}}}}"))
-        .isInstanceOf(AgentConnectorException.class)
-        .hasMessageContaining("#/components/schemas/A/maxLength")
-        .hasMessageContaining("more than the validator can check");
     // The root's own URI written before the pointer is the root, absolute or relative.
     for (String self : new String[] {"https://example.com/root", "root"}) {
       assertThatThrownBy(() -> json("{\"$id\": \"https://example.com/root\", \"$ref\": \"" + self
-          + "#/components/A\", \"components\": {\"A\": {\"maxLength\": 4294967297}}}"))
+          + "#/components/A\", \"components\": {\"A\": " + typo + "}}"))
           .as(self)
           .isInstanceOf(AgentConnectorException.class)
-          .hasMessageContaining("#/components/A/maxLength")
-          .hasMessageContaining("more than the validator can check");
+          .hasMessageContaining("#/components/A/type");
     }
     // Resolved as json-sKema's loader does, from its base mem://input: a relative $id too.
     for (String self : new String[] {"{\"$id\": \"root.json\", \"$ref\": \"/root.json#/c/A\",",
         "{\"$ref\": \"mem://input#/c/A\",", "{\"$id\": \"a%2Fb\", \"$ref\": \"a%2Fb#/c/A\","}) {
-      assertThatThrownBy(() -> json(self + " \"c\": {\"A\": {\"maxLength\": 4294967297}}}"))
+      assertThatThrownBy(() -> json(self + " \"c\": {\"A\": " + typo + "}}"))
           .as(self)
           .isInstanceOf(AgentConnectorException.class)
-          .hasMessageContaining("#/c/A/maxLength");
+          .hasMessageContaining("#/c/A/type");
     }
-    // Another document's pointer is not one into this schema: not walked here.
+    // Another document's pointer is not one into this schema: not checked here.
     for (String other : new String[] {"{\"$id\": \"https://example.com/root\", \"$ref\":"
         + " \"https://example.com/other#/components/A\",", "{\"$ref\": \"other#/components/A\","}) {
       Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() -> json(other
-          + " \"components\": {\"A\": {\"maxLength\": 4294967297}}}"));
+          + " \"components\": {\"A\": {\"type\": \"strnig\"}}}"));
       assertThat(thrown == null ? "" : thrown.getMessage()).as(other)
-          .doesNotContain("more than the validator can check");
+          .doesNotContain("#/components/A/type");
     }
     // Each complaint is cut: a long property name does not make a long message.
     assertThatThrownBy(() -> json("{\"properties\": {\"" + "p".repeat(5000)
@@ -364,7 +368,8 @@ public class StructuredAnswerTest {
 
   /**
    * A count is any whole number, written with a fraction or an exponent too, up to what an int
-   * holds; one in data (const, enum, default, examples) is no count.
+   * holds, wherever it stands in the schema: data such as default or const included, which a
+   * $ref can reach.
    */
   @Test
   public void aWholeCountIsTakenHoweverItIsWritten() throws Exception {
@@ -396,12 +401,18 @@ public class StructuredAnswerTest {
         "{\"dependentSchemas\": {\"a\": {\"maxLength\": 1e7}}}")) {
       assertThatCode(() -> json(nested)).as(nested).doesNotThrowAnyException();
     }
-    for (String data : Arrays.asList("{\"default\": {\"maxLength\": 1e400}}",
-        "{\"const\": {\"maxLength\": 1e400}}", "{\"enum\": [{\"maxLength\": 1e400}]}",
-        "{\"examples\": [{\"maxItems\": 2147483648}]}",
-        "{\"example\": {\"maxLength\": 3000000000}}",
-        "{\"type\": \"object\", \"x-limits\": {\"maxItems\": 5000000000}}")) {
+    // Anywhere, data too: a $ref, $id or $anchor can make a schema of it for json-sKema.
+    for (String data : Arrays.asList("{\"default\": {\"maxLength\": 1e7}}",
+        "{\"const\": {\"maxLength\": 1e7}}", "{\"examples\": [{\"maxItems\": 2.0}]}",
+        "{\"type\": \"object\", \"x-limits\": {\"maxItems\": 1e7}}")) {
       assertThatCode(() -> json(data)).as(data).doesNotThrowAnyException();
+    }
+    for (String data : Arrays.asList("{\"default\": {\"maxLength\": 1e400}}",
+        "{\"enum\": [{\"maxLength\": 1e400}]}", "{\"examples\": [{\"maxItems\": 2147483648}]}",
+        "{\"type\": \"object\", \"x-limits\": {\"maxItems\": 5000000000}}")) {
+      assertThatThrownBy(() -> json(data)).as(data)
+          .isInstanceOf(AgentConnectorException.class)
+          .hasMessageContaining("more than the validator can check");
     }
   }
 

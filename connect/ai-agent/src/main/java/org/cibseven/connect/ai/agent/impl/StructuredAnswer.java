@@ -268,6 +268,7 @@ final class StructuredAnswer {
     try {
       // json-sKema gets the counts as integers it can hold; the model the schema as written.
       ObjectNode forValidator = ((ObjectNode) schemaNode).deepCopy();
+      countsAsInts(forValidator, "#");
       List<String> refs = new ArrayList<String>();
       JsonNode rootId = forValidator.get("$id");
       java.net.URI rootUri = rootId != null && rootId.isTextual()
@@ -282,11 +283,12 @@ final class StructuredAnswer {
       // register, and one there must not hide them.
       resources(forValidator, "#", rootUri, resources, true);
       resources(forValidator, "#", rootUri, resources, false);
-      countsAsInts(forValidator, "#", "#", rootUri, resources, refs);
+      collectRefs(forValidator, "#", "#", rootUri, resources, refs);
       // A $ref into a keyword the meta-schema does not know, such as OpenAPI's
-      // #/components/schemas/A, makes a schema of what it reaches: walked and checked as well.
-      // A JSON pointer only, from the root of the resource the $ref is in: a schema reached by
-      // $anchor, or by an $id inside such a keyword, is not.
+      // #/components/schemas/A, makes a schema of what it reaches: checked by the meta-schema as
+      // well. A JSON pointer only, from the root of the resource the $ref is in: a schema reached
+      // by $anchor is not, nor one under a base json-sKema resolves otherwise (such as a URN);
+      // its counts are checked all the same, a misspelt type there makes every answer invalid.
       List<String> targets = new ArrayList<String>();
       java.util.Set<String> seen = new java.util.HashSet<String>();
       for (int r = 0; r < refs.size(); r++) {
@@ -298,7 +300,7 @@ final class StructuredAnswer {
           continue;
         }
         if (place.node.isObject() && seen.add(place.pointer)) {
-          countsAsInts(place.node, place.pointer, place.resource, place.uri, resources, refs);
+          collectRefs(place.node, place.pointer, place.resource, place.uri, resources, refs);
           targets.add(place.pointer);
         }
       }
@@ -562,18 +564,56 @@ final class StructuredAnswer {
   }
 
   /**
-   * Writes each count ({@link #COUNTS}) of the schema as an integer, in place: json-sKema takes
-   * {@code 1e7} or {@code 10000000.0} for no integer, which draft 2020-12 does. A count that is
-   * no whole number, or more than an {@code int} holds, fails the activity: json-sKema would read
-   * {@code 1e-400} as 0 and cut {@code 2147483648} or {@code 1e400} to its low 32 bits, a length
-   * every answer breaks. Walks the keywords that hold schemas only: one of another name, such as
-   * {@code const} or {@code x-ui}, holds data, unless a {@code $ref} reaches it: such references
-   * (JSON pointers from the schema's root) are collected in {@code refs}. A negative whole count
-   * is left for the meta-schema. {@code resource} and {@code uri} are the pointer and the URI of
-   * the resource the node is in: the schema, or an embedded one with its own {@code $id};
-   * {@code resources} all of them by URI.
+   * Writes each count ({@link #COUNTS}) anywhere in the schema as an integer, in place:
+   * json-sKema takes {@code 1e7} or {@code 10000000.0} for no integer, which draft 2020-12 does.
+   * A count that is no whole number, or more than an {@code int} holds, fails the activity:
+   * json-sKema would read {@code 1e-400} as 0 and cut {@code 2147483648} or {@code 1e400} to its
+   * low 32 bits, a length every answer breaks. Anywhere, data such as {@code default} included:
+   * json-sKema makes a schema of what a {@code $ref} reaches, by a JSON pointer, an {@code $id}
+   * or an {@code $anchor}, wherever it is. A negative whole count is left for the meta-schema.
    */
-  private static void countsAsInts(JsonNode node, String pointer, String resource,
+  private static void countsAsInts(JsonNode node, String pointer) {
+    if (node.isArray()) {
+      for (int i = 0; i < node.size(); i++) {
+        countsAsInts(node.get(i), pointer + "/" + i);
+      }
+      return;
+    }
+    if (!node.isObject()) {
+      return;
+    }
+    ObjectNode object = (ObjectNode) node;
+    List<String> names = new ArrayList<String>();
+    object.fieldNames().forEachRemaining(names::add);
+    for (String name : names) {
+      JsonNode value = object.get(name);
+      String at = pointer + "/" + escape(name);
+      if (COUNTS.contains(name) && value.isNumber()) {
+        BigDecimal count = value.decimalValue();
+        if (count.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+          throw unusableCount(name, at, value, "more than the validator can check ("
+              + Integer.MAX_VALUE + " at most)");
+        }
+        if (!isWhole(count)) {
+          throw unusableCount(name, at, value, "no whole number");
+        }
+        if (count.signum() >= 0) {
+          object.put(name, count.intValue());
+        }
+      } else {
+        countsAsInts(value, at);
+      }
+    }
+  }
+
+  /**
+   * Collects the {@code $ref}s below the keywords that hold schemas in {@code refs}, as JSON
+   * pointers from the schema's root, for the meta-schema to check what they reach: one of
+   * another name, such as {@code const} or {@code x-ui}, holds data. {@code resource} and
+   * {@code uri} are the pointer and the URI of the resource the node is in: the schema, or an
+   * embedded one with its own {@code $id}; {@code resources} all of them by URI.
+   */
+  private static void collectRefs(JsonNode node, String pointer, String resource,
       java.net.URI uri, Map<java.net.URI, String> resources, List<String> refs) {
     if (!node.isObject()) {
       return;
@@ -595,28 +635,16 @@ final class StructuredAnswer {
         if (reached != null) {
           refs.add(reached);
         }
-      } else if (COUNTS.contains(name) && value.isNumber()) {
-        BigDecimal count = value.decimalValue();
-        if (count.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
-          throw unusableCount(name, at, value, "more than the validator can check ("
-              + Integer.MAX_VALUE + " at most)");
-        }
-        if (!isWhole(count)) {
-          throw unusableCount(name, at, value, "no whole number");
-        }
-        if (count.signum() >= 0) {
-          object.put(name, count.intValue());
-        }
       } else if (ONE_SCHEMA.contains(name)) {
-        countsAsInts(value, at, resource, uri, resources, refs);
+        collectRefs(value, at, resource, uri, resources, refs);
       } else if (SCHEMA_LIST.contains(name) && value.isArray()) {
         for (int i = 0; i < value.size(); i++) {
-          countsAsInts(value.get(i), at + "/" + i, resource, uri, resources, refs);
+          collectRefs(value.get(i), at + "/" + i, resource, uri, resources, refs);
         }
       } else if (SCHEMA_MAP.contains(name) && value.isObject()) {
         for (Iterator<Map.Entry<String, JsonNode>> fields = value.fields(); fields.hasNext();) {
           Map.Entry<String, JsonNode> field = fields.next();
-          countsAsInts(field.getValue(), at + "/" + escape(field.getKey()), resource, uri,
+          collectRefs(field.getValue(), at + "/" + escape(field.getKey()), resource, uri,
               resources, refs);
         }
       }
@@ -626,7 +654,7 @@ final class StructuredAnswer {
   /**
    * Notes each object below the node with its own {@code $id} in {@code resources}: its URI,
    * resolved against that of the resource it is in, and its pointer; one noted before is kept.
-   * With {@code schemasOnly}, below the keywords that hold schemas only ({@link #countsAsInts}
+   * With {@code schemasOnly}, below the keywords that hold schemas only ({@link #collectRefs}
    * walks); otherwise anywhere: what is no schema for json-sKema is reached by no $ref it resolves
    * either, and then the loader refuses it.
    */
