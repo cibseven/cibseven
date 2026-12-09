@@ -355,7 +355,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         request.reasoningEffort(reasoningEffort);
       }
 
-      ChatModel chatModel = createChatModel(request, apiKey, baseUrl, customHeaders);
+      // A call the provider refuses (blocked, or too long for the context window) fails with its code.
+      ChatModel chatModel = new RejectionCheckingChatModel(
+          createChatModel(request, apiKey, baseUrl, customHeaders));
       // Taken at once, so the finally block writes the context and documents events recorded
       // below even when the invocation fails before the model is asked (CIB7-2156).
       auditListener = ProcessStarterToolContext.getActiveListener();

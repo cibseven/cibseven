@@ -1,0 +1,107 @@
+/*
+ * Copyright CIB software GmbH and/or licensed to CIB software GmbH
+ * under one or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information regarding copyright
+ * ownership. CIB software licenses this file to you under the Apache License,
+ * Version 2.0; you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.cibseven.connect.ai.agent.impl;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import dev.langchain4j.model.ModelProvider;
+import dev.langchain4j.model.chat.Capability;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.ChatRequestOptions;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatResponse;
+
+/**
+ * The connector's model, which turns the provider refusing a call into a
+ * {@link ModelRejectedException}: blocked for what it holds, or too long for the context window
+ * ({@link ModelRejections}).
+ *
+ * <p>Checked here, where each model call returns, because this is the one place that sees every
+ * call before anything acts on its answer. AI Services runs the tools an answer calls and checks
+ * the answer against a JSON schema after this; an answer the content filter stopped, with no text
+ * or with half of one, would pass on as if it were the model's answer. A listener cannot do it:
+ * LangChain4j logs and ignores what a listener throws.
+ *
+ * <p>The model it wraps does the call: its own {@code chat} fires its listeners, which write the
+ * chat log, so the call is in the log as the provider answered it, also when it ends here.
+ */
+final class RejectionCheckingChatModel implements ChatModel {
+
+  private final ChatModel delegate;
+
+  RejectionCheckingChatModel(ChatModel delegate) {
+    this.delegate = Objects.requireNonNull(delegate, "delegate");
+  }
+
+  @Override
+  public ChatResponse chat(ChatRequest request) {
+    return checked(() -> delegate.chat(request));
+  }
+
+  @Override
+  public ChatResponse chat(ChatRequest request, ChatRequestOptions options) {
+    return checked(() -> delegate.chat(request, options));
+  }
+
+  @Override
+  public ChatResponse doChat(ChatRequest request) {
+    return delegate.doChat(request);
+  }
+
+  @Override
+  public ChatRequestParameters defaultRequestParameters() {
+    return delegate.defaultRequestParameters();
+  }
+
+  @Override
+  public Set<Capability> supportedCapabilities() {
+    return delegate.supportedCapabilities();
+  }
+
+  @Override
+  public ModelProvider provider() {
+    return delegate.provider();
+  }
+
+  @Override
+  public List<ChatModelListener> listeners() {
+    return delegate.listeners();
+  }
+
+  private static ChatResponse checked(Supplier<ChatResponse> call) {
+    ChatResponse response;
+    try {
+      response = call.get();
+    } catch (RuntimeException failure) {
+      ModelRejectedException rejected = ModelRejections.of(failure);
+      if (rejected != null) {
+        throw rejected;
+      }
+      throw failure;
+    }
+    ModelRejectedException rejected = ModelRejections.of(response);
+    if (rejected != null) {
+      throw rejected;
+    }
+    return response;
+  }
+}

@@ -39,9 +39,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The engine reads a retry cycle only for timer and async-continuation jobs, so a failed step
  * was retried at once, three times within a fraction of a second, and then ended in an incident.
- * The model call itself is already retried by LangChain4j; what that does not cover is a rate limit
- * that lasts longer, or a step that fails elsewhere. A pause between the attempts gives those a
- * chance.
+ * LangChain4j retries a model call itself only on the Chat Completions API: up to three attempts
+ * for a timeout, HTTP 408, a rate limit (429) or a server error (5xx). What that does not cover is
+ * a rate limit that lasts longer, or a step that fails elsewhere. On the Responses API (a filled
+ * {@code reasoningSummary}) LangChain4j does not retry at all, so this cycle is the only one there.
+ * A pause between the attempts gives each of them a chance.
  *
  * <p>The cycle is the scope's {@code camunda:failedJobRetryTimeCycle}, else the engine's
  * {@code failedJobRetryTimeCycle}, else {@link #DEFAULT_RETRY_TIME_CYCLE}. It is kept under a key

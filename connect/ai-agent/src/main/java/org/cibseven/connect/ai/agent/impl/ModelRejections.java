@@ -1,0 +1,342 @@
+/*
+ * Copyright CIB software GmbH and/or licensed to CIB software GmbH
+ * under one or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information regarding copyright
+ * ownership. CIB software licenses this file to you under the Apache License,
+ * Version 2.0; you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.cibseven.connect.ai.agent.impl;
+
+import java.util.List;
+import java.util.Locale;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
+
+import org.cibseven.connect.ai.agent.AgentConnector;
+
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.exception.HttpException;
+import dev.langchain4j.exception.InvalidRequestException;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.ChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiResponsesChatResponseMetadata;
+import dev.langchain4j.model.output.FinishReason;
+
+/**
+ * Which failures and answers of a model call are the provider refusing it: blocked for what it
+ * holds ({@link AgentConnector#ERROR_CODE_RESPONSE_BLOCKED}), or too long for the model's context
+ * window ({@link AgentConnector#ERROR_CODE_CONTEXT_WINDOW_EXCEEDED}).
+ *
+ * <p>Providers and gateways say it in different ways, so the body of an error is read the way
+ * each of them writes it: OpenAI and Azure ({@code {"error":{"code":…}}}), Anthropic
+ * ({@code {"type":"error","error":{…}}}), LiteLLM (the type of the error at the start of the
+ * message, the code mostly the HTTP status as text) and OpenRouter (a moderation that flagged the
+ * input, HTTP 403). The fields that name the case come first; only then a few narrow phrases of
+ * the message. Everything else is no refusal and is left as it is: a plain bad request, a key
+ * that is wrong or not allowed, a model that is not there, a rate limit, a server error, a
+ * timeout, and a setting the model does not support.
+ *
+ * <p>An answer is a refusal when the provider's content filter stopped it, or when it is the
+ * model's refusal. LangChain4j turns the refusal of the Chat Completions API into a
+ * {@link ContentFilteredException}; on the Responses API it keeps no trace of it but the body of
+ * the HTTP response, which is read here. An answer cut by the output token limit is no refusal.
+ *
+ * <p>Nothing here throws: what cannot be read is no refusal.
+ */
+final class ModelRejections {
+
+  private static final Logger LOG = LoggerFactory.getLogger(ModelRejections.class);
+
+  /** The longest reason kept, in characters: the provider's message, never the whole body. */
+  static final int MAX_REASON = 300;
+
+  /** The reason of an answer the provider's content filter stopped. */
+  static final String CONTENT_FILTER_REASON = "the provider's content filter stopped the answer";
+
+  /** The reason of a refusal that came without a text. */
+  static final String REFUSAL_REASON = "the model refused to answer";
+
+  private static final ObjectMapper JSON = new ObjectMapper();
+
+  /** Phrases of a message that says the request does not fit the context window, lower case. */
+  private static final List<String> CONTEXT_MARKERS = List.of(
+      "contextwindowexceedederror",
+      "maximum context length",
+      "exceeds the context window",
+      "prompt is too long",
+      "input is too long",
+      "model_context_window_exceeded");
+
+  /** Phrases of a message that says a filter or a guardrail blocked the call, lower case. */
+  private static final List<String> BLOCKED_MARKERS = List.of(
+      "contentpolicyviolationerror",
+      "violated guardrail policy",
+      "content blocked",
+      "guardrail raised an exception",
+      "blocked entity detected",
+      // a moderation that flagged the input (its metadata names the flagged input as well)
+      "requires moderation");
+
+  /** Codes of a setting the model does not support: no refusal in this version. */
+  private static final List<String> UNSUPPORTED_CODES = List.of(
+      "unsupported_parameter",
+      "unsupported_value");
+
+  private static final String UNSUPPORTED_MARKER = "unsupportedparamserror";
+
+  private ModelRejections() {
+    // static methods only
+  }
+
+  /**
+   * The refusal a failed model call is, or {@code null} when it is none.
+   *
+   * <p>A {@link ContentFilteredException} is the model's refusal. An
+   * {@link InvalidRequestException} of HTTP 400 and an {@link AuthenticationException} of HTTP
+   * 403 are read by their body; the status comes from the {@link HttpException} among the causes,
+   * the body is its message. Every other failure is none.
+   */
+  static ModelRejectedException of(Throwable failure) {
+    try {
+      return classify(failure);
+    } catch (RuntimeException unreadable) {
+      LOG.debug("The failure of the model call could not be read as a refusal.", unreadable);
+      return null;
+    }
+  }
+
+  /**
+   * The refusal an answer of the model is, or {@code null} when it is none: the provider's
+   * content filter stopped it, or, on the Responses API, it is the model's refusal or the filter
+   * left it incomplete.
+   */
+  static ModelRejectedException of(ChatResponse response) {
+    try {
+      return classify(response);
+    } catch (RuntimeException unreadable) {
+      LOG.debug("The answer of the model could not be read for a refusal.", unreadable);
+      return null;
+    }
+  }
+
+  private static ModelRejectedException classify(Throwable failure) {
+    if (failure == null) {
+      return null;
+    }
+    if (failure instanceof ContentFilteredException) {
+      String refusal = failure.getMessage();
+      return blocked(isBlank(refusal) ? REFUSAL_REASON : refusal, failure);
+    }
+    HttpException http = httpExceptionOf(failure);
+    Integer status = http != null ? http.statusCode() : null;
+    boolean badRequest = failure instanceof InvalidRequestException
+        && status != null && status == 400;
+    boolean forbidden = failure instanceof AuthenticationException
+        && status != null && status == 403;
+    if (!badRequest && !forbidden) {
+      return null;
+    }
+    String body = http.getMessage() != null ? http.getMessage() : failure.getMessage();
+    return classifyErrorBody(body, failure);
+  }
+
+  /** Reads the body of an HTTP error: fields first, then the phrases of its message. */
+  private static ModelRejectedException classifyErrorBody(String body, Throwable failure) {
+    if (isBlank(body)) {
+      return null;
+    }
+    JsonNode error = parse(body).path("error");
+    String message = null;
+    if (error.isObject()) {
+      message = messageOf(error.get("message"));
+      String reason = reasonOf(message, body);
+      String code = textOf(error.get("code"));
+      if ("context_length_exceeded".equalsIgnoreCase(code)) {
+        return contextWindowExceeded(reason, failure);
+      }
+      if ("content_filter".equalsIgnoreCase(code)
+          || "ResponsibleAIPolicyViolation".equalsIgnoreCase(
+              textOf(error.path("innererror").get("code")))
+          || error.path("metadata").has("flagged_input")) {
+        return blocked(reason, failure);
+      }
+      if (code != null && UNSUPPORTED_CODES.contains(code.toLowerCase(Locale.ROOT))) {
+        return null;
+      }
+    } else if (error.isTextual()) {
+      message = error.asText();
+    }
+    String searched = (isBlank(message) ? body : message).toLowerCase(Locale.ROOT);
+    if (searched.contains(UNSUPPORTED_MARKER)) {
+      return null;
+    }
+    if (containsAny(searched, CONTEXT_MARKERS)) {
+      return contextWindowExceeded(reasonOf(message, body), failure);
+    }
+    if (containsAny(searched, BLOCKED_MARKERS)) {
+      return blocked(reasonOf(message, body), failure);
+    }
+    return null;
+  }
+
+  private static ModelRejectedException classify(ChatResponse response) {
+    if (response == null) {
+      return null;
+    }
+    ChatResponseMetadata metadata = response.metadata();
+    if (metadata == null) {
+      return null;
+    }
+    if (metadata.finishReason() == FinishReason.CONTENT_FILTER) {
+      return blocked(CONTENT_FILTER_REASON, null);
+    }
+    if (metadata instanceof OpenAiResponsesChatResponseMetadata) {
+      SuccessfulHttpResponse raw = ((OpenAiResponsesChatResponseMetadata) metadata).rawHttpResponse();
+      if (raw != null) {
+        return classifyResponsesBody(raw.body());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Reads the body of an answer of the Responses API, which LangChain4j reads only for its text: a
+   * refusal, as an item of the output or as a part of a message, and an answer the content filter
+   * left incomplete. One the output token limit left incomplete is no refusal.
+   */
+  private static ModelRejectedException classifyResponsesBody(String body) {
+    if (isBlank(body)) {
+      return null;
+    }
+    JsonNode root = parse(body);
+    for (JsonNode item : root.path("output")) {
+      if (isRefusal(item)) {
+        return blocked(refusalOf(item), null);
+      }
+      for (JsonNode part : item.path("content")) {
+        if (isRefusal(part)) {
+          return blocked(refusalOf(part), null);
+        }
+      }
+    }
+    if ("incomplete".equals(root.path("status").asText())
+        && "content_filter".equals(root.path("incomplete_details").path("reason").asText())) {
+      return blocked(CONTENT_FILTER_REASON, null);
+    }
+    return null;
+  }
+
+  private static boolean isRefusal(JsonNode node) {
+    return "refusal".equals(node.path("type").asText());
+  }
+
+  private static String refusalOf(JsonNode refusal) {
+    String text = textOf(refusal.get("refusal"));
+    return isBlank(text) ? REFUSAL_REASON : text;
+  }
+
+  private static ModelRejectedException blocked(String reason, Throwable cause) {
+    return new ModelRejectedException(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED, cut(reason),
+        cause);
+  }
+
+  private static ModelRejectedException contextWindowExceeded(String reason, Throwable cause) {
+    return new ModelRejectedException(AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED,
+        cut(reason), cause);
+  }
+
+  /** The first {@link HttpException} among the failure and its causes, or {@code null}. */
+  private static HttpException httpExceptionOf(Throwable failure) {
+    Throwable current = failure;
+    for (int depth = 0; current != null && depth < 20; depth++) {
+      if (current instanceof HttpException) {
+        return (HttpException) current;
+      }
+      if (current.getCause() == current) {
+        return null;
+      }
+      current = current.getCause();
+    }
+    return null;
+  }
+
+  /** The body as JSON, or a missing node when it is none: every {@code path} on it is missing. */
+  private static JsonNode parse(String body) {
+    try {
+      JsonNode node = JSON.readTree(body);
+      return node != null ? node : MissingNode.getInstance();
+    } catch (Exception notJson) {
+      return MissingNode.getInstance();
+    }
+  }
+
+  /**
+   * The text of {@code error.message}. LiteLLM may put an object there, whose {@code error} field
+   * is the message; without one, the object's JSON text.
+   */
+  private static String messageOf(JsonNode message) {
+    if (message == null || message.isNull() || message.isMissingNode()) {
+      return null;
+    }
+    if (message.isObject()) {
+      String inner = textOf(message.get("error"));
+      return inner != null ? inner : message.toString();
+    }
+    return message.asText();
+  }
+
+  /** A value's text when it is a value, else {@code null}. */
+  private static String textOf(JsonNode node) {
+    if (node == null || !node.isValueNode() || node.isNull()) {
+      return null;
+    }
+    return node.asText();
+  }
+
+  /** The provider's message, else the start of the body. */
+  private static String reasonOf(String message, String body) {
+    return isBlank(message) ? body : message;
+  }
+
+  /** At most {@link #MAX_REASON} characters, a pair of surrogates not split. */
+  static String cut(String text) {
+    String trimmed = text == null ? "" : text.strip();
+    if (trimmed.length() <= MAX_REASON) {
+      return trimmed;
+    }
+    int end = MAX_REASON;
+    if (Character.isHighSurrogate(trimmed.charAt(end - 1))) {
+      end--;
+    }
+    return trimmed.substring(0, end);
+  }
+
+  private static boolean containsAny(String text, List<String> markers) {
+    for (String marker : markers) {
+      if (text.contains(marker)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isBlank(String text) {
+    return text == null || text.isBlank();
+  }
+}

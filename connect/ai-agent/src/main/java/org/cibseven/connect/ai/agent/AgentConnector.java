@@ -529,6 +529,24 @@ public interface AgentConnector extends Connector<AgentRequest> {
    */
   String ERROR_CODE_INVALID_RESPONSE = "invalidResponse";
 
+  /**
+   * The code of a model call the provider refused for what it holds: the provider's content
+   * filter, a gateway's guardrail, or the model's own refusal. It is recognised whether the
+   * provider answers with an error (HTTP 400, or 403 for a moderation that flagged the input) or
+   * with an answer that the filter stopped or that is a refusal. In this version the call fails
+   * like any failed model call, with a message that names this code: the job is retried and ends
+   * in an incident. See {@code ModelRejections} in the implementation for what is recognised.
+   */
+  String ERROR_CODE_RESPONSE_BLOCKED = "responseBlocked";
+
+  /**
+   * The code of a model call whose request does not fit the model's context window: the
+   * provider answers HTTP 400 and says so. In this version the call fails like any failed model
+   * call, with a message that names this code: the job is retried and ends in an incident. See
+   * {@code ModelRejections} in the implementation for what is recognised.
+   */
+  String ERROR_CODE_CONTEXT_WINDOW_EXCEEDED = "contextWindowExceeded";
+
   // ── Chat memory input parameter names ─────────────────────────────────────
 
   /**
