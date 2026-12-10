@@ -70,7 +70,7 @@
     <version.bouncycastle>1.47</version.bouncycastle>
 
     <!-- application servers -->
-    <version.wildfly>42.0.0.Final</version.wildfly>
+    <version.wildfly>42.0.1.Final</version.wildfly>
     <version.wildfly.core>34.0.0.Final</version.wildfly.core>
 
     <version.tomcat10>10.1.61</version.tomcat10>
