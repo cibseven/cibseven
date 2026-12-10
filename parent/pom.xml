@@ -71,7 +71,7 @@
 
     <!-- application servers -->
     <version.wildfly>42.0.1.Final</version.wildfly>
-    <version.wildfly.core>34.0.0.Final</version.wildfly.core>
+    <version.wildfly.core>34.0.1.Final</version.wildfly.core>
 
     <version.tomcat10>10.1.61</version.tomcat10>
     <!-- 11.0.29 fixes CVE-2026-116600, -116830, -118028, -121649 (Important) and CVE-2026-95517,
