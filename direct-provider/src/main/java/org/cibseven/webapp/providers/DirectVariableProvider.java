@@ -64,6 +64,7 @@ import org.cibseven.webapp.rest.model.Variable;
 import org.cibseven.webapp.rest.model.VariableHistory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpStatusCodeException;
@@ -80,6 +81,19 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class DirectVariableProvider implements IVariableProvider {
+
+	/**
+	 * The MIME type of a file variable, or application/octet-stream when it is missing or cannot be parsed.
+	 * Since Spring Framework 7.1 (Spring Boot 4.2) MIME types are parsed strictly, and a type with a duplicate
+	 * or valueless parameter would otherwise fail the download with an error.
+	 */
+	static MediaType mediaTypeOrOctetStream(String mimeType) {
+		try {
+			return MediaType.parseMediaType(mimeType);
+		} catch (InvalidMediaTypeException e) {
+			return MediaType.APPLICATION_OCTET_STREAM;
+		}
+	}
 
 	public static final String DEFAULT_BINARY_VALUE_TYPE = "Bytes";
 
@@ -704,8 +718,7 @@ public class DirectVariableProvider implements IVariableProvider {
 				byte[] bytes = typedFileValue.getValue() == null ? null : IOUtils.toByteArray(typedFileValue.getValue());
 				// status code if bytes==null?
 				HttpHeaders headers = new HttpHeaders();
-				headers.setContentType(typedFileValue.getMimeType() != null ? MediaType.valueOf(typedFileValue.getMimeType())
-						: MediaType.APPLICATION_OCTET_STREAM);
+				headers.setContentType(mediaTypeOrOctetStream(typedFileValue.getMimeType()));
 				ResponseEntity<byte[]> responseEntity = ResponseEntity.ok().headers(headers).body(bytes);
 				return responseEntity;
 			} catch (IOException e) {
