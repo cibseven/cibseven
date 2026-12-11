@@ -17,12 +17,17 @@
 package org.cibseven.connect.ai.agent.agentic;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParseListener;
 import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.cibseven.bpm.engine.impl.interceptor.CommandExecutor;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.jobexecutor.FailedJobCommandFactory;
 import org.cibseven.bpm.engine.impl.jobexecutor.JobHandler;
 import org.cibseven.bpm.engine.impl.migration.validation.instance.MigratingActivityInstanceValidator;
@@ -77,6 +82,67 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
     addParseListener(processEngineConfiguration);
     addTurnJobHandler(processEngineConfiguration);
     addConversationMigrationValidator(processEngineConfiguration);
+    addCommandStart(processEngineConfiguration);
+  }
+
+  /**
+   * Adds an {@link AgenticCommandStart} as a post interceptor to both chains (CIB7-2438). One
+   * instance per chain, since an interceptor holds its next; a copied list, since the configured
+   * one may be immutable or shared by both chains.
+   */
+  protected void addCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequired(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequired()));
+    processEngineConfiguration.setCustomPostCommandInterceptorsTxRequiresNew(withCommandStart(
+        processEngineConfiguration.getCustomPostCommandInterceptorsTxRequiresNew()));
+  }
+
+  /** A copy of {@code interceptors} with a new {@link AgenticCommandStart} last, in place of all. */
+  protected static List<CommandInterceptor> withCommandStart(List<CommandInterceptor> interceptors) {
+    List<CommandInterceptor> copy = (interceptors == null)
+        ? new ArrayList<CommandInterceptor>() : new ArrayList<CommandInterceptor>(interceptors);
+    // Every one: one left behind would be wired into both chains.
+    copy.removeIf(interceptor -> interceptor instanceof AgenticCommandStart);
+    copy.add(new AgenticCommandStart());
+    return copy;
+  }
+
+  /**
+   * Warns when a command executor the engine runs commands with has no {@link AgenticCommandStart}
+   * in its chain: a later plugin replaced the lists, or a command executor set on the
+   * configuration is built without them or is no chain of interceptors that can be followed.
+   */
+  protected void checkCommandStart(ProcessEngineConfigurationImpl processEngineConfiguration) {
+    if (!runsCommandStart(processEngineConfiguration.getCommandExecutorTxRequired())
+        || !runsCommandStart(processEngineConfiguration.getCommandExecutorTxRequiresNew())) {
+      LOG.warn("Engine '{}' runs commands without {}, or with a command executor in which it"
+          + " cannot be found, so a BPMN error that nothing catches in an"
+          + " agentic ad hoc sub process is attributed to the tool that threw it by the command"
+          + " that runs, not by the operation: one thrown further along a worker's or a person's"
+          + " command, or by a task listener or a signalled delegate, may be lost or put on the"
+          + " wrong activity. A plugin configured after the AI agent"
+          + " connector's may have replaced the custom post command interceptors; add a new {}"
+          + " to each command interceptor chain, after the command context interceptor.",
+          processEngineConfiguration.getProcessEngineName(),
+          AgenticCommandStart.class.getSimpleName(), AgenticCommandStart.class.getName());
+    }
+  }
+
+  /**
+   * Whether {@code executor} is a chain of interceptors with an {@link AgenticCommandStart}; false
+   * for one that cannot be followed.
+   */
+  static boolean runsCommandStart(CommandExecutor executor) {
+    Set<CommandExecutor> seen = Collections.newSetFromMap(
+        new IdentityHashMap<CommandExecutor, Boolean>());
+    CommandExecutor at = executor;
+    while (at instanceof CommandInterceptor && seen.add(at)) {
+      if (at instanceof AgenticCommandStart) {
+        return true;
+      }
+      at = ((CommandInterceptor) at).getNext();
+    }
+    return false;
   }
 
   /**
@@ -110,6 +176,7 @@ public class AgenticAdHocProcessEnginePlugin extends AbstractProcessEnginePlugin
       processEngineConfiguration.setFailedJobCommandFactory(
           new AgenticTurnFailedJobCommandFactory(factory));
     }
+    checkCommandStart(processEngineConfiguration);
     // The function toolParameter (CIB7-2136) is not registered here: the connect plugin does,
     // so a model using it still parses while this plugin is absent.
   }
