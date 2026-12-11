@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -85,6 +86,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
@@ -2559,7 +2561,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * <p>Selects the OpenAI Responses API ({@link OpenAiResponsesChatModel}) when
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
-   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used.
+   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used, and
+   * so are the custom headers: the Responses API builder takes none, so its HTTP client
+   * adds them ({@link HeaderAddingHttpClientBuilder}).
    * By the time {@link #execute} calls this, the request already carries the effective
    * value from {@link #effectiveReasoningEffort} (request value, server default or the
    * built-in {@code none} fallback), so this method only reads it.
@@ -2569,6 +2573,11 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     String modelName = request.getModel();
     String reasoningEffort = request.getReasoningEffort();
     String reasoningSummary = request.getReasoningSummary();
+    // Read first: a wrong value refuses the call before anything is set up. Empty is null and
+    // is not sent at all, so the provider's default applies (newer models refuse a temperature).
+    Integer maxOutputTokens = request.getMaxOutputTokens();
+    Double temperature = request.getTemperature();
+    Duration timeout = request.getTimeout();
     AgentChatListener listener =
         new AgentChatListener(modelName, baseUrl, request.getPersistChatLog());
     // Make the listener reachable to @Tool classes so they can publish
@@ -2576,18 +2585,22 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     ProcessStarterToolContext.setActiveListener(listener);
 
     if (reasoningSummary != null && !reasoningSummary.isEmpty()) {
-      if (customHeaders != null && !customHeaders.isEmpty()) {
-        LOG.warn("'customHeaders' is ignored when 'reasoningSummary' is set: "
-            + "the OpenAI Responses API builder does not yet expose customHeaders.");
-      }
       OpenAiResponsesChatModel.Builder rb = OpenAiResponsesChatModel.builder()
           .apiKey(apiKey)
           .baseUrl(baseUrl)
           .modelName(modelName)
           .listeners(List.of(listener))
-          .reasoningSummary(reasoningSummary);
+          .reasoningSummary(reasoningSummary)
+          // This builder has neither customHeaders nor a timeout: its HTTP client has both.
+          .httpClientBuilder(responsesApiHttpClient(customHeaders, timeout));
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
+      }
+      if (maxOutputTokens != null) {
+        rb.maxOutputTokens(maxOutputTokens);
+      }
+      if (temperature != null) {
+        rb.temperature(temperature);
       }
       return rb.build();
     }
@@ -2608,7 +2621,34 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
       builder.reasoningEffort(reasoningEffort);
     }
+    if (maxOutputTokens != null) {
+      // max_completion_tokens: the older max_tokens is deprecated, and reasoning models refuse it.
+      builder.maxCompletionTokens(maxOutputTokens);
+    }
+    if (temperature != null) {
+      builder.temperature(temperature);
+    }
+    if (timeout != null) {
+      // Per attempt, connecting and reading; empty keeps LangChain4j's 60 seconds.
+      builder.timeout(timeout);
+    }
     return builder.build();
+  }
+
+  /**
+   * The HTTP client of the Responses API model: the custom headers, and the request's timeout for
+   * connecting and reading, or, when it is empty,
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_CONNECT_TIMEOUT} and
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT}: LangChain4j sets no timeout
+   * there, and a stuck call would hold its job past the job's lock.
+   */
+  static HttpClientBuilder responsesApiHttpClient(Map<String, String> customHeaders,
+      Duration timeout) {
+    HttpClientBuilder http = new HeaderAddingHttpClientBuilder(customHeaders);
+    http.connectTimeout(timeout != null
+        ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_CONNECT_TIMEOUT);
+    http.readTimeout(timeout != null ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_TIMEOUT);
+    return http;
   }
 
   /** Internal value object describing one MCP server entry. */

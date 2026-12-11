@@ -1317,6 +1317,25 @@ public class AgentChatListenerTest {
         .containsEntry("reasoningEffort", "medium");
   }
 
+  /** The connector sets the output limit of Chat Completions as max_completion_tokens. */
+  @Test
+  public void shouldRecordMaxCompletionTokensAsMaxTokens() {
+    AgentChatListener listener = new AgentChatListener();
+
+    OpenAiChatRequestParameters params = OpenAiChatRequestParameters.builder()
+        .maxCompletionTokens(800)
+        .build();
+    ChatRequest request = ChatRequest.builder()
+        .messages(Collections.singletonList(UserMessage.from("hi")))
+        .parameters(params)
+        .build();
+    listener.onRequest(new ChatModelRequestContext(request, null, new HashMap<>()));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> modelParams = (Map<String, Object>) listener.events().get(0).get("modelParams");
+    assertThat(modelParams).containsEntry("maxTokens", 800);
+  }
+
   @Test
   public void shouldOmitModelParamsBlockWhenAllValuesAreNull() {
     AgentChatListener listener = new AgentChatListener();
