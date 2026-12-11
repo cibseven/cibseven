@@ -56,6 +56,9 @@ import org.cibseven.connect.spi.Connector;
  *       <camunda:inputParameter name="reasoningEffort">medium</camunda:inputParameter>
  *       <camunda:inputParameter name="reasoningSummary">auto</camunda:inputParameter>
  *
+ *       <!-- Structured answer: JSON, checked against this schema; without it the answer is text -->
+ *       <camunda:inputParameter name="responseSchema">{"type": "object", "properties": {"decision": {"enum": ["approve", "reject"]}}, "required": ["decision"]}</camunda:inputParameter>
+ *
  *       <!-- Tools: Java @Tool classes -->
  *       <camunda:inputParameter name="toolClasses">com.example.WeatherTools,com.example.CalendarTools</camunda:inputParameter>
  *
@@ -91,6 +94,7 @@ import org.cibseven.connect.spi.Connector;
  *       <!-- Output -->
  *       <camunda:outputParameter name="agentOutput">${output}</camunda:outputParameter>
  *       <camunda:outputParameter name="agentOutput_aiMeta">${outputAiMeta}</camunda:outputParameter>
+ *       <camunda:outputParameter name="agentResult">${outputJson}</camunda:outputParameter>
  *       <camunda:outputParameter name="memoryId">${memoryId}</camunda:outputParameter>
  *     </camunda:inputOutput>
  * </camunda:connector>
@@ -406,6 +410,94 @@ public interface AgentConnector extends Connector<AgentRequest> {
    */
   String PARAM_NAME_REASONING_SUMMARY = "reasoningSummary";
 
+  // ── Structured answer input parameter names (CIB7-2170) ──────────────────
+
+  /**
+   * Optional. A JSON Schema (a JSON object, as text) the agent's answer must match. Empty or unset,
+   * the answer is text, as it always was. Set, the model is asked for JSON matching it with every
+   * call — as the provider's structured output under the name {@code response}, and in the system
+   * prompt — and the final answer is parsed and checked against the schema here:
+   * {@link #PARAM_NAME_OUTPUT_JSON} holds it as a value an expression can read,
+   * {@link #PARAM_NAME_OUTPUT} keeps the text. A schema that is no JSON object, or no schema the
+   * validator can read or that breaks the rules of draft 2020-12 (such as a misspelt
+   * {@code type}), or whose length or count ({@code minLength}, {@code maxLength},
+   * {@code minItems}, {@code maxItems}, {@code minContains}, {@code maxContains},
+   * {@code minProperties}, {@code maxProperties}) is no whole number or more than 2147483647,
+   * which the validator cannot check, fails the activity before the model is asked, wherever it
+   * stands (also in {@code default} or {@code examples}, which a {@code $ref} can reach);
+   * so does one whose {@code $ref} leads back to itself at its root. A {@code $ref} cycle met
+   * only inside the answer (below {@code properties} or {@code items}) makes every answer that
+   * reaches it invalid.
+   *
+   * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
+   * refuses most schemas that do not list every property as required. JSON Schema draft 2020-12
+   * only: a {@code $schema} that names another dialect fails the activity. {@code format} is
+   * checked, with or without {@code $schema}, as the validator json-sKema checks it:
+   * {@code date}, {@code date-time} and {@code time} as RFC 3339 has them, a time with its offset
+   * ({@code Z} or {@code +01:00}), but with at most nine digits of a second; {@code duration},
+   * {@code email}, {@code ipv4}, {@code ipv6}, {@code uri} and {@code uuid}. Some of them, leap
+   * seconds included, are checked more loosely or more strictly than their standards. Any other
+   * format, such as {@code hostname}, is not. json-sKema compares {@code minimum},
+   * {@code maximum} and their exclusive forms as doubles: a number in the answer that is the
+   * same double as such a bound without being the same number (an integer beyond ±2^53, a bound
+   * or an answer with more digits than a double holds, or one too small for a double) makes the
+   * answer invalid, as it cannot be checked exactly. A fraction in {@code multipleOf},
+   * {@code const} or {@code enum}, and whether a number with a fraction is an integer, is
+   * checked on the double it rounds to. A {@code $ref} reaches the schema itself only, nothing
+   * is loaded from the network, the class path or a file. The model gets the schema without
+   * {@code $schema}, which some providers refuse.
+   *
+   * <p>{@code pattern} and {@code patternProperties} are matched by Java's regex engine, in the
+   * job's thread and without a time limit. A pattern that backtracks on some strings, such as
+   * {@code ^(a+)+$} with nested quantifiers, can keep that thread busy for a very long time on an
+   * answer the model is led to write; write patterns without nested quantifiers.
+   *
+   * <p>Written into the input parameter, the schema text is an expression: where the schema itself
+   * holds <code>#&#123;</code> or <code>$&#123;</code>, such as in a {@code pattern}, write
+   * <code>\#&#123;</code> or <code>\$&#123;</code>. Backslashes not followed by one of these,
+   * JSON's {@code \\} included, stay as they are.
+   *
+   * <p>Providers take only part of JSON Schema as structured output: OpenAI asks for an object at
+   * the root ({@code "type": "object"}); Anthropic, reached directly or through Bedrock, asks for
+   * {@code "additionalProperties": false} on every object and refuses some keywords. A schema the
+   * provider refuses fails the model call.
+   *
+   * <p>An answer that is no JSON, or does not match the schema, is no incident:
+   * <ul>
+   *   <li>on a service task the connector throws a BPMN error with the code
+   *       {@value #ERROR_CODE_INVALID_RESPONSE}, its message the reason and the start of the
+   *       answer, for an error boundary event to catch. Nothing caught, the engine ends the path
+   *       as for every BPMN error nothing catches and logs its message, the start of the answer
+   *       with it, at INFO. With {@code enableExceptionsAfterUnhandledBpmnError} set it throws
+   *       an exception instead whose message holds the BPMN error's: in a job it is retried, the
+   *       model asked again; the job's failure and incident keep the start of that message, its
+   *       stack trace all of it;</li>
+   *   <li>for the agent of an agentic ad hoc sub process the turn ends with the outcome
+   *       {@code invalidResponse}, the text in {@code output}, {@code outputJson} null and the
+   *       reason in {@code invalidResponseReason}, as in the BPMN error's message: where and why
+   *       the answer does not match the schema, and the start of the answer with it. Without output
+   *       parameters the parsed answer goes to {@code agentOutputJson} and the reason to
+   *       {@code agentInvalidResponseReason}, both written after every turn that answers or reaches
+   *       a limit: the answer null in a turn without a valid one, the reason null unless the
+   *       outcome is {@code invalidResponse}. Only the answer that ends the agent's work is JSON:
+   *       while work it started still runs and it has not called {@code completeScope}, it answers
+   *       in text, unchecked, the outcome is {@code waiting} and {@code outputJson} null.</li>
+   * </ul>
+   * The whole answer is in the chat log either way.
+   *
+   * <p>Example:
+   * {@code {"type":"object","properties":{"decision":{"enum":["approve","reject"]},
+   * "amount":{"type":"number"}},"required":["decision"],"additionalProperties":false}}
+   */
+  String PARAM_NAME_RESPONSE_SCHEMA = "responseSchema";
+
+  /**
+   * The code of the BPMN error a service task throws when the answer is not the JSON that
+   * {@link #PARAM_NAME_RESPONSE_SCHEMA} asked for; also the outcome of an agentic turn in that
+   * case.
+   */
+  String ERROR_CODE_INVALID_RESPONSE = "invalidResponse";
+
   // ── Chat memory input parameter names ─────────────────────────────────────
 
   /**
@@ -546,5 +638,21 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * stored with it.
    */
   String PARAM_NAME_OUTPUT_AI_META = "outputAiMeta";
+
+  /**
+   * The answer parsed as JSON, with {@link #PARAM_NAME_RESPONSE_SCHEMA} set: a
+   * {@code Map} for an object, else a {@code List}, {@code String}, number or {@code Boolean},
+   * nested as in the JSON, so an expression reads its fields, e.g.
+   * {@code ${agentResult.decision == 'approve'}}. {@code null} without a schema. On a service
+   * task an invalid answer throws a BPMN error before the output parameters apply: a variable
+   * mapped from it is not written then, and in a loop back to the task keeps the earlier answer.
+   *
+   * <p>A variable an output parameter maps it to, or a map or list within it (e.g.
+   * {@code ${outputJson.items}}), holds it Java-serialized, as the AI-output marker: stored as JSON,
+   * Spin would name the map's type after its first value, and the variable could not be read back.
+   * It has no size limit. A whole number is an {@code Integer}, a {@code Long} or a
+   * {@code BigInteger}, as large as it is; one with a fraction or an exponent a {@code Double}.
+   */
+  String PARAM_NAME_OUTPUT_JSON = "outputJson";
 
 }
