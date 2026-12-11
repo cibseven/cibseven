@@ -157,8 +157,32 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
+  public AgentRequest maxOutputTokens(String maxOutputTokens) {
+    setRequestParameter(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS, maxOutputTokens);
+    return this;
+  }
+
+  @Override
+  public AgentRequest temperature(String temperature) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TEMPERATURE, temperature);
+    return this;
+  }
+
+  @Override
+  public AgentRequest timeout(String timeout) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT, timeout);
+    return this;
+  }
+
+  @Override
   public AgentRequest responseSchema(String responseSchema) {
     setRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA, responseSchema);
+    return this;
+  }
+
+  @Override
+  public AgentRequest onModelRefusal(String onModelRefusal) {
+    setRequestParameter(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL, onModelRefusal);
     return this;
   }
 
@@ -381,6 +405,124 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
+  public Integer getMaxOutputTokens() {
+    return maxOutputTokensOf(getRequestParameter(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS));
+  }
+
+  @Override
+  public Double getTemperature() {
+    return temperatureOf(getRequestParameter(AgentConnector.PARAM_NAME_TEMPERATURE));
+  }
+
+  @Override
+  public java.time.Duration getTimeout() {
+    return timeoutOf(getRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT));
+  }
+
+  /**
+   * The max output tokens {@code value} gives, as the connector reads its input
+   * {@code maxOutputTokens} when it runs, and the parse listener reads a literal of it when the
+   * model is deployed: {@code null} when it is not set or blank ({@link #settingText(Object)}).
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no whole number of at least 1
+   */
+  public static Integer maxOutputTokensOf(Object value) {
+    String text = settingText(value);
+    if (text == null) {
+      return null;
+    }
+    try {
+      // A decimal of a whole value counts: an expression such as ${1600 / 2} gives 800.0.
+      java.math.BigDecimal number = new java.math.BigDecimal(text);
+      if (number.signum() > 0 && number.stripTrailingZeros().scale() <= 0
+          && number.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
+        return number.intValueExact();
+      }
+    } catch (NumberFormatException | ArithmeticException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS
+        + "' must be a whole number of at least 1, e.g. 800, but is '" + text + "'.");
+  }
+
+  /**
+   * The temperature {@code value} gives, read the same way at run time and at deployment, or
+   * {@code null} when it is not set or blank.
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no number of at least 0
+   */
+  public static Double temperatureOf(Object value) {
+    String text = settingText(value);
+    if (text == null) {
+      return null;
+    }
+    try {
+      double number = Double.parseDouble(text);
+      if (number >= 0 && Double.isFinite(number)) {
+        return number;
+      }
+    } catch (NumberFormatException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TEMPERATURE
+        + "' must be a number of at least 0, e.g. 0.2, but is '" + text + "'.");
+  }
+
+  /**
+   * The timeout {@code value} gives, read the same way at run time and at deployment, or
+   * {@code null} when it is not set or blank.
+   *
+   * @throws AgentConnectorException naming the parameter, when it is no ISO 8601 duration of more
+   *     than zero
+   */
+  public static java.time.Duration timeoutOf(Object value) {
+    String text = settingText(value);
+    if (text == null) {
+      return null;
+    }
+    try {
+      java.time.Duration duration = java.time.Duration.parse(text);
+      if (!duration.isNegative() && !duration.isZero()) {
+        return duration;
+      }
+    } catch (java.time.format.DateTimeParseException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TIMEOUT
+        + "' must be an ISO 8601 duration of more than zero, e.g. PT90S, but is '" + text + "'.");
+  }
+
+  /** The input parameter {@code name} as a setting's text ({@link #settingText(Object)}). */
+  private String parameterText(String name) {
+    return settingText(getRequestParameter(name));
+  }
+
+  /**
+   * A model setting as text, trimmed, or {@code null} when it is not set or blank: the template
+   * writes an empty field as an empty text, and an expression may give a number. White space and
+   * space characters count as blank at either end, a no-break space pasted into the field too.
+   */
+  public static String settingText(Object value) {
+    if (value == null) {
+      return null;
+    }
+    String text = value.toString();
+    int start = 0;
+    int end = text.length();
+    while (start < end && isBlank(text.codePointAt(start))) {
+      start += Character.charCount(text.codePointAt(start));
+    }
+    while (end > start && isBlank(text.codePointBefore(end))) {
+      end -= Character.charCount(text.codePointBefore(end));
+    }
+    return start == end ? null : text.substring(start, end);
+  }
+
+  private static boolean isBlank(int codePoint) {
+    return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint);
+  }
+
+  @Override
   public String getResponseSchema() {
     Object schema = getRequestParameter(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
     if (schema instanceof Map || schema instanceof Collection) {
@@ -392,6 +534,21 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
       }
     }
     return (schema == null) ? null : schema.toString();
+  }
+
+  @Override
+  public String getOnModelRefusal() {
+    String text = parameterText(AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL);
+    if (text == null || AgentConnector.ON_MODEL_REFUSAL_INCIDENT.equalsIgnoreCase(text)) {
+      return AgentConnector.ON_MODEL_REFUSAL_INCIDENT;
+    }
+    if (AgentConnector.ON_MODEL_REFUSAL_ERROR.equalsIgnoreCase(text)) {
+      return AgentConnector.ON_MODEL_REFUSAL_ERROR;
+    }
+    throw new AgentConnectorException("'On a model refusal' ("
+        + AgentConnector.PARAM_NAME_ON_MODEL_REFUSAL + ") must be '"
+        + AgentConnector.ON_MODEL_REFUSAL_INCIDENT + "' or '"
+        + AgentConnector.ON_MODEL_REFUSAL_ERROR + "', but is '" + text + "'.");
   }
 
   // ── Chat memory getters ────────────────────────────────────────────────────

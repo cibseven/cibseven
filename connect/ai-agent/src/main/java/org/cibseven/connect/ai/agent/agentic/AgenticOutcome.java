@@ -20,6 +20,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import org.cibseven.connect.ai.agent.AgentConnector;
+
 /**
  * How a turn ended, for the process to branch on (CIB7-2151).
  *
@@ -32,6 +34,13 @@ import java.util.List;
  * the process goes on. With {@link #ON_LIMIT_PROPERTY} set to {@link #ON_LIMIT_ERROR} the scope
  * ends with a BPMN error instead, its code the outcome, which a boundary event on the scope
  * catches.
+ *
+ * <p>A model call the provider refuses fails the step by default, as any failed model call: the
+ * job is retried and ends in an incident. With {@link #ON_MODEL_REFUSAL_PROPERTY} set to
+ * {@link #ON_MODEL_REFUSAL_OUTCOME} the turn ends instead, its outcome
+ * {@link #RESPONSE_BLOCKED} or {@link #CONTEXT_WINDOW_EXCEEDED}, and the agent is not asked again
+ * in this entry of the scope: work it started still finishes, then the scope ends. These two are
+ * no limits, so {@link #ON_LIMIT_PROPERTY} does not make them a BPMN error.
  */
 public final class AgenticOutcome {
 
@@ -70,6 +79,21 @@ public final class AgenticOutcome {
   public static final String INVALID_RESPONSE =
       org.cibseven.connect.ai.agent.AgentConnector.ERROR_CODE_INVALID_RESPONSE;
 
+  /**
+   * The provider refused a model call of the turn for what it holds: its content filter, a
+   * gateway's guardrail, or the model's own refusal. Only with {@link #ON_MODEL_REFUSAL_OUTCOME};
+   * the reason the provider gave is under {@code modelRefusalReason}. The answer says the agent
+   * was not asked again.
+   */
+  public static final String RESPONSE_BLOCKED = AgentConnector.ERROR_CODE_RESPONSE_BLOCKED;
+
+  /**
+   * A model call of the turn did not fit the model's context window, as the provider said. Only
+   * with {@link #ON_MODEL_REFUSAL_OUTCOME}, as {@link #RESPONSE_BLOCKED}.
+   */
+  public static final String CONTEXT_WINDOW_EXCEEDED =
+      AgentConnector.ERROR_CODE_CONTEXT_WINDOW_EXCEEDED;
+
   /** The outcomes that are a limit, each a BPMN error code with {@link #ON_LIMIT_ERROR}. */
   public static final List<String> LIMITS =
       Collections.unmodifiableList(Arrays.asList(TURN_LIMIT, TOTAL_TURN_LIMIT, CALL_LIMIT));
@@ -83,6 +107,22 @@ public final class AgenticOutcome {
 
   /** The scope ends with a BPMN error whose code is the outcome. */
   public static final String ON_LIMIT_ERROR = "error";
+
+  /** {@code camunda:property} on the scope: what a model call the provider refuses does. */
+  public static final String ON_MODEL_REFUSAL_PROPERTY =
+      AgenticAdHocParseListener.PROPERTY_PREFIX + "onModelRefusal";
+
+  /**
+   * The default: the step fails as any failed model call does, is retried, and ends in an
+   * incident.
+   */
+  public static final String ON_MODEL_REFUSAL_INCIDENT = AgentConnector.ON_MODEL_REFUSAL_INCIDENT;
+
+  /**
+   * The turn ends with the outcome {@link #RESPONSE_BLOCKED} or {@link #CONTEXT_WINDOW_EXCEEDED},
+   * and the scope once nothing runs in it any more.
+   */
+  public static final String ON_MODEL_REFUSAL_OUTCOME = "outcome";
 
   /**
    * Where the last outcome is kept in the step's map, for a turn that ends the scope later: the
