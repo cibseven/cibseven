@@ -406,8 +406,6 @@
     </if>
 
     <bind name="INC_JOIN" value="false" />
-    <bind name="HAI_JOIN" value="false" />
-    <bind name="RU_EXE_JOIN" value="false" />
     <bind name="JOIN_TYPE" value="'inner join'" />
 
     <foreach collection="queries" item="query">
@@ -418,25 +416,10 @@
           <bind name="JOIN_TYPE" value="'left join'" />
         </if>
       </if>
-
-      <if test="query != null &amp;&amp; (query.executedActivityIds != null and query.executedActivityIds.length > 0) || (query.activeActivityIds != null and query.activeActivityIds.length > 0)">
-        <bind name="HAI_JOIN" value="true" />
-      </if>
-
-      <if test="query != null &amp;&amp; (query.activityIds != null and query.activityIds.length > 0)">
-        <bind name="RU_EXE_JOIN" value="true" />
-      </if>
     </foreach>
 
     <if test="INC_JOIN">
       ${JOIN_TYPE} ${prefix}ACT_HI_INCIDENT INC on SELF.PROC_INST_ID_ = INC.PROC_INST_ID_
-    </if>
-    <if test="HAI_JOIN">
-      LEFT JOIN ${prefix}ACT_HI_ACTINST HAI
-      ON HAI.PROC_INST_ID_ = SELF.ID_
-    </if>
-    <if test="RU_EXE_JOIN">
-      LEFT JOIN ${prefix}ACT_RU_EXECUTION EXE on SELF.PROC_INST_ID_ = EXE.PROC_INST_ID_
     </if>
 
     <!-- actual value conditions are checked in the WHERE part;
@@ -663,19 +646,32 @@
               )
             </if>
 
+            <!-- The activity filters are correlated EXISTS sub-queries rather than joins:
+                 joining ACT_HI_ACTINST / ACT_RU_EXECUTION multiplies every process instance by its
+                 activity instances, which must then be removed again by DISTINCT. On large history
+                 tables this materializes (and spills) huge intermediate results. EXISTS checks one
+                 index entry per process instance and also lets each filter match its own activity
+                 instance when several filters are combined with AND. -->
             <if test="query.activityIds != null &amp;&amp; query.activityIds.length > 0">
-              ${queryType} (EXE.IS_EVENT_SCOPE_ = ${falseConstant}
-              and EXE.ACT_ID_ in
-              <foreach item="activityId" index="index" collection="query.activityIds"
-                       open="(" separator="," close=")">
-                #{activityId}
-              </foreach>
+              ${queryType} EXISTS (
+                SELECT 1
+                FROM ${prefix}ACT_RU_EXECUTION EXE
+                WHERE EXE.PROC_INST_ID_ = SELF.PROC_INST_ID_
+                AND EXE.IS_EVENT_SCOPE_ = ${falseConstant}
+                AND EXE.ACT_ID_ in
+                <foreach item="activityId" index="index" collection="query.activityIds"
+                         open="(" separator="," close=")">
+                  #{activityId}
+                </foreach>
               )
             </if>
 
             <if test="query.executedActivityIds != null and query.executedActivityIds.length > 0">
-              ${queryType} (
-                HAI.END_TIME_ IS NOT NULL
+              ${queryType} EXISTS (
+                SELECT 1
+                FROM ${prefix}ACT_HI_ACTINST HAI
+                WHERE HAI.PROC_INST_ID_ = SELF.ID_
+                AND HAI.END_TIME_ IS NOT NULL
                 AND HAI.ACT_ID_ IN
                 <foreach item="activityId" index="index" collection="query.executedActivityIds" open="(" separator="," close=")">
                   #{activityId}
@@ -684,8 +680,11 @@
             </if>
 
             <if test="query.activeActivityIds != null and query.activeActivityIds.length > 0">
-              ${queryType} (
-                HAI.END_TIME_ IS NULL
+              ${queryType} EXISTS (
+                SELECT 1
+                FROM ${prefix}ACT_HI_ACTINST HAI
+                WHERE HAI.PROC_INST_ID_ = SELF.ID_
+                AND HAI.END_TIME_ IS NULL
                 AND HAI.ACT_ID_ IN
                 <foreach item="activityId" index="index" collection="query.activeActivityIds" open="(" separator="," close=")">
                   #{activityId}
