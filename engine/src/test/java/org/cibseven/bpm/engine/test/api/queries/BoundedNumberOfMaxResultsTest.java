@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import org.cibseven.bpm.engine.BadUserRequestException;
@@ -892,6 +893,73 @@ public class BoundedNumberOfMaxResultsTest {
 
     // then
     assertThat(processInstance).isNotNull();
+  }
+
+  @Test
+  public void shouldStreamWithPageSizeWithinLimit() {
+    // given
+    startProcessInstancesWithVariable(25);
+
+    // when
+    long streamedStable = runtimeService.createVariableInstanceQuery()
+        .streamStable(10)
+        .count();
+    long streamed = runtimeService.createVariableInstanceQuery()
+        .orderByVariableId().asc()
+        .stream(10)
+        .count();
+
+    // then
+    assertThat(streamedStable).isEqualTo(25);
+    assertThat(streamed).isEqualTo(25);
+  }
+
+  @Test
+  public void shouldThrowExceptionWhenStreamPageSizeExceedsLimit() {
+    // given
+    startProcessInstancesWithVariable(25);
+
+    // when/then: each page asks for more results than the limit allows
+    assertThatThrownBy(() -> runtimeService.createVariableInstanceQuery().streamStable(11).count())
+      .isInstanceOf(BadUserRequestException.class)
+      .hasMessageContaining("Max results limit of 10 exceeded!");
+
+    assertThatThrownBy(() -> runtimeService.createVariableInstanceQuery().streamStable().count())
+      .isInstanceOf(BadUserRequestException.class)
+      .hasMessageContaining("Max results limit of 10 exceeded!");
+
+    assertThatThrownBy(() -> runtimeService.createVariableInstanceQuery()
+        .orderByVariableId().asc()
+        .stream(11)
+        .count())
+      .isInstanceOf(BadUserRequestException.class)
+      .hasMessageContaining("Max results limit of 10 exceeded!");
+  }
+
+  @RequiredHistoryLevel(ProcessEngineConfiguration.HISTORY_AUDIT)
+  @Test
+  public void shouldStreamHistoricVariablesWithPageSizeWithinLimit() {
+    // given
+    startProcessInstancesWithVariable(25);
+
+    // when
+    long streamed = historyService.createHistoricVariableInstanceQuery()
+        .streamStable(10)
+        .count();
+
+    // then
+    assertThat(streamed).isEqualTo(25);
+
+    assertThatThrownBy(() -> historyService.createHistoricVariableInstanceQuery().streamStable(11).count())
+      .isInstanceOf(BadUserRequestException.class)
+      .hasMessageContaining("Max results limit of 10 exceeded!");
+  }
+
+  protected void startProcessInstancesWithVariable(int numberOfInstances) {
+    testHelper.deploy(simpleProcess);
+    for (int i = 0; i < numberOfInstances; i++) {
+      runtimeService.startProcessInstanceByKey("process", Collections.singletonMap("aVariable", i));
+    }
   }
 
 }

@@ -18,6 +18,7 @@ package org.cibseven.bpm.engine.impl;
 
 import static org.cibseven.bpm.engine.impl.util.EnsureUtil.ensureNotNull;
 import static org.cibseven.bpm.engine.impl.util.EnsureUtil.ensureNull;
+import static org.cibseven.bpm.engine.impl.util.EnsureUtil.ensurePositive;
 
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
@@ -187,6 +188,7 @@ public abstract class AbstractQuery<T extends Query<?,?>, U> extends ListQueryPa
 
   protected Stream<U> streamByKeyset(int pageSize, Function<U, String> idExtractor, Consumer<String> cursorSetter,
       Runnable applyUniqueOrdering) {
+    ensurePositive(NotValidException.class, "pageSize", (long) pageSize);
     cursorSetter.accept(null);
     setOrderingProperties(new ArrayList<QueryOrderingProperty>());
     applyUniqueOrdering.run();
