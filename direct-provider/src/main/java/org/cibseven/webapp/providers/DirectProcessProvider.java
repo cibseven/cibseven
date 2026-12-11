@@ -359,6 +359,41 @@ public class DirectProcessProvider implements IProcessProvider {
 		return process;
 	}
 
+	/**
+	 * The names of the given process definitions, as id → name, in one query like the engine-rest
+	 * provider does it (CIB7-2246). The task list calls it for the definitions of its tasks; without
+	 * this override the interface's default would call {@link #findProcessById} once per id. The query
+	 * only returns the definitions the user may read, so the others are simply missing.
+	 *
+	 * <p>No {@code @Override}: the interface method comes with cibseven-webclient 3.1.0
+	 * (cibseven/cibseven-webclient#1474), and without the annotation this also compiles against an
+	 * interfaces build that doesn't have it yet. A test checks that it does override it.
+	 */
+	public Map<String, String> findProcessDefinitionNames(Collection<String> ids, CIBUser user) {
+		// HashMap, not Collectors.toMap: a nameless definition has a null name
+		Map<String, String> names = new HashMap<>();
+		// processDefinitionIdIn rejects the whole array for one null element
+		String[] idArray = ids == null ? new String[0]
+				: ids.stream().filter(id -> id != null && !id.isEmpty()).distinct().toArray(String[]::new);
+		if (idArray.length == 0) {
+			return names;
+		}
+		List<ProcessDefinition> definitions;
+		try {
+			// a bounded page: with queryMaxResultsLimit set, the engine refuses an unbounded list() for an authenticated user
+			definitions = directProviderUtil.getProcessEngine(user).getRepositoryService()
+					.createProcessDefinitionQuery().processDefinitionIdIn(idArray).listPage(0, idArray.length);
+		} catch (AuthorizationException e) {
+			throw e;
+		} catch (ProcessEngineException e) {
+			throw new SystemException("Could not find the names of the process definitions " + String.join(", ", idArray), e);
+		}
+		for (ProcessDefinition definition : definitions) {
+			names.put(definition.getId(), definition.getName());
+		}
+		return names;
+	}
+
 	@Override
 	public Collection<ProcessInstance> findProcessesInstances(String key, CIBUser user) {
 		List<ProcessInstance> result = new ArrayList<>();
