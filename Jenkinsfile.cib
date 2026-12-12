@@ -211,8 +211,9 @@ pipeline {
             steps {
                 script {
                     withMaven {
+                        // -T2: two modules at a time; only the engine runs its tests in several JVMs (forkCount)
                         sh """
-                            mvn -nsu -f ${pipelineParams.pom} \
+                            mvn -nsu -T2 -f ${pipelineParams.pom} \
                                 -Dbuild.number=${BUILD_NUMBER} \
                                 verify \
                                 -Dmaven.test.failure.ignore=true \
