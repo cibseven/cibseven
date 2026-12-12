@@ -339,7 +339,9 @@ pipeline {
                     when {  expression { params.QA_PERF || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
                         script {
-                            stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2", 'qa/performance-tests-engine') }
+                            // The full benchmark (100 runs, ~12 minutes) only matters when its reports are attached
+                            String benchmarkRuns = params.ATTACH_QA_PERF_REPORTS ? '' : ' -DnumberOfRuns=10'
+                            stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2${benchmarkRuns}", 'qa/performance-tests-engine') }
                             if (params.ATTACH_QA_PERF_REPORTS == true) {
                                 sh "mkdir ./qa/performance-tests-engine/target/perf_benchmark; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_benchmark/"
                                 zip zipFile: 'perf_benchmark.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_benchmark'
