@@ -611,12 +611,18 @@ pipeline {
                     }
                     steps {
                         script {
-                            withMaven() {
-                                sh """
-                                    mvn -nsu org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom \
-                                        -Dlicense.skipDownloadLicenses=true \
-                                        -Dmaven.test.skip=true
-                                """
+                            // The deploy stages write the same aggregate SBOM to target/bom.xml. The Build stage
+                            // cleans target/, so an existing file is from this build: reuse it (saves ~8 minutes).
+                            if (sh(script: 'test -f target/bom.xml', returnStatus: true) == 0) {
+                                echo 'Reusing target/bom.xml from the deploy stage'
+                            } else {
+                                withMaven() {
+                                    sh """
+                                        mvn -nsu org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom \
+                                            -Dlicense.skipDownloadLicenses=true \
+                                            -Dmaven.test.skip=true
+                                    """
+                                }
                             }
 
                             withCredentials([
