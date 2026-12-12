@@ -413,6 +413,8 @@
     <mail.server.port>5025</mail.server.port>
     <authorizationCheckRevokes>auto</authorizationCheckRevokes>
     <jdbcBatchProcessing>true</jdbcBatchProcessing>
+    <!-- engine tests are fork safe (in-memory H2 per JVM), run them in parallel JVMs -->
+    <surefire.forkCount>4</surefire.forkCount>
 
     <cibseven.artifact>
       org.cibseven.bpm
