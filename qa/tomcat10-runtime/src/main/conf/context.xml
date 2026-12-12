@@ -18,6 +18,11 @@
 <!-- The contents of this file will be loaded for each web application -->
 <Context antiResourceLocking="true">
 
+    <!-- Do not scan the ~170 MB of server lib JARs on every deployment (~7 s each). The process
+         application ServletContainerInitializer is still found: Tomcat loads container SCIs
+         via the service loader, and WEB-INF/lib is still scanned. -->
+    <JarScanner scanClassPath="false" />
+
     <!-- Default set of monitored resources. If one of these changes, the    -->
     <!-- web application will be reloaded.                                   -->
     <WatchedResource>WEB-INF/web.xml</WatchedResource>
