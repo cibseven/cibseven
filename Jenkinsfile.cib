@@ -285,111 +285,121 @@ pipeline {
             when {
                 expression { isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'}
             }
-            stages {
-                // The runs of one stage rebuild the same module with "clean", so each run publishes
-                // its own test reports before the next one wipes them (CIB7-2164).
-                stage('Engine Integration') {
-                    when { expression { params.QA_ENG_IT || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        script {
-                            stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
-                            stage('engine-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat10,h2,engine-integration", 'qa/integration-tests-engine') }
-                            stage('engine-IT wildfly') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,h2,engine-integration", 'qa/integration-tests-engine') }
-                            stage('engine-IT wildfly-domain') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly-domain,h2,engine-integration", 'qa/integration-tests-engine') }
-                            stage('engine-IT wildfly-servlet') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration", 'qa/integration-tests-engine') }
-                        }
-                    }
-                }
-                stage('Web Integration') {
-                    when { expression { params.QA_WEB_IT || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
-                        script {
-                            stage('webapp-IT tomcat') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat,h2,webapps-integration", 'qa/integration-tests-webapps') }
-                            stage('webapp-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration", 'qa/integration-tests-webapps') }
-                            stage('webapp-IT wildfly') { mvnWithTestReports("-f qa/pom.xml clean install -Pwildfly,h2,webapps-integration", 'qa/integration-tests-webapps') }
-                        }
-                    }
-                }
-                stage('Run Integration') {
-                    when { expression { params.QA_RUN_IT || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
-                        // The tests run against the legacy webapps, so they are installed locally first; the finally block
-                        // puts the regular webjar and Run back, even when the tests fail. Its "clean" deletes the test
-                        // reports of distro/run, so they are published right after the test run.
-                        script {
-                            withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
-                            withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests -Plegacy-webapps" }
-                            mvnWithTestReports("-f distro/run/pom.xml clean install -Pintegration-test-run", "distro/run")
-                            withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests" }
-                            withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests" }
-                        }
-                    }
-                }
-                stage('Spring Boot Integration') {
-                    when { expression { params.QA_SPRING_IT || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }}
-                        script { withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
-                        script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }}
-                    }
-                }
-                stage('Performance') {
-                    when {  expression { params.QA_PERF || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        script {
-                            // The full benchmark (100 runs, ~12 minutes) only matters when its reports are attached
-                            String benchmarkRuns = params.ATTACH_QA_PERF_REPORTS ? '' : ' -DnumberOfRuns=10'
-                            stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2${benchmarkRuns}", 'qa/performance-tests-engine') }
-                            if (params.ATTACH_QA_PERF_REPORTS == true) {
-                                sh "mkdir ./qa/performance-tests-engine/target/perf_benchmark; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_benchmark/"
-                                zip zipFile: 'perf_benchmark.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_benchmark'
-                                archiveArtifacts artifacts: 'perf_benchmark.zip', fingerprint: true
+            // Run and Spring Boot touch only distro/ and spring-boot-starter/ and no H2 on port 18080, so they run
+            // next to the qa/ stages. They stay one after the other: both install the legacy webjar for a while.
+            parallel {
+                stage('Tomcat & WildFly & DB tests') {
+                    stages {
+                        // The runs of one stage rebuild the same module with "clean", so each run publishes
+                        // its own test reports before the next one wipes them (CIB7-2164).
+                        stage('Engine Integration') {
+                            when { expression { params.QA_ENG_IT || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                script {
+                                    stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
+                                    stage('engine-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat10,h2,engine-integration", 'qa/integration-tests-engine') }
+                                    stage('engine-IT wildfly') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,h2,engine-integration", 'qa/integration-tests-engine') }
+                                    stage('engine-IT wildfly-domain') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly-domain,h2,engine-integration", 'qa/integration-tests-engine') }
+                                    stage('engine-IT wildfly-servlet') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration", 'qa/integration-tests-engine') }
+                                }
                             }
                         }
-                        script {
-                            stage('perf sql-statementlog') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Psql-statementlog,h2", 'qa/performance-tests-engine') }
-                            if (params.ATTACH_QA_PERF_REPORTS == true) {
-                                sh "mkdir ./qa/performance-tests-engine/target/perf_sql_statementlog; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_sql_statementlog/"
-                                zip zipFile: 'perf_sql_statementlog.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_sql_statementlog'
-                                archiveArtifacts artifacts: 'perf_sql_statementlog.zip', fingerprint: true
-	                        }
+                        stage('Web Integration') {
+                            when { expression { params.QA_WEB_IT || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
+                                script {
+                                    stage('webapp-IT tomcat') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                                    stage('webapp-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                                    stage('webapp-IT wildfly') { mvnWithTestReports("-f qa/pom.xml clean install -Pwildfly,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                                }
+                            }
                         }
-                        script {
-                            stage('perf activity-count') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pactivity-count,h2 -DwatchActivities=start,timer,end -Dtest=AsyncStartAndTimerPerformanceTest", 'qa/performance-tests-engine') }
-                            if (params.ATTACH_QA_PERF_REPORTS == true) {
-                                sh "mkdir ./qa/performance-tests-engine/target/perf_activity_count; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_activity_count/"
-                                zip zipFile: 'perf_activity_count.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_activity_count'
-                                archiveArtifacts artifacts: 'perf_activity_count.zip', fingerprint: true
+                        stage('Performance') {
+                            when {  expression { params.QA_PERF || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                script {
+                                    // The full benchmark (100 runs, ~12 minutes) only matters when its reports are attached
+                                    String benchmarkRuns = params.ATTACH_QA_PERF_REPORTS ? '' : ' -DnumberOfRuns=10'
+                                    stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2${benchmarkRuns}", 'qa/performance-tests-engine') }
+                                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                                        sh "mkdir ./qa/performance-tests-engine/target/perf_benchmark; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_benchmark/"
+                                        zip zipFile: 'perf_benchmark.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_benchmark'
+                                        archiveArtifacts artifacts: 'perf_benchmark.zip', fingerprint: true
+                                    }
+                                }
+                                script {
+                                    stage('perf sql-statementlog') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Psql-statementlog,h2", 'qa/performance-tests-engine') }
+                                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                                        sh "mkdir ./qa/performance-tests-engine/target/perf_sql_statementlog; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_sql_statementlog/"
+                                        zip zipFile: 'perf_sql_statementlog.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_sql_statementlog'
+                                        archiveArtifacts artifacts: 'perf_sql_statementlog.zip', fingerprint: true
+        	                        }
+                                }
+                                script {
+                                    stage('perf activity-count') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pactivity-count,h2 -DwatchActivities=start,timer,end -Dtest=AsyncStartAndTimerPerformanceTest", 'qa/performance-tests-engine') }
+                                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                                        sh "mkdir ./qa/performance-tests-engine/target/perf_activity_count; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_activity_count/"
+                                        zip zipFile: 'perf_activity_count.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_activity_count'
+                                        archiveArtifacts artifacts: 'perf_activity_count.zip', fingerprint: true
+                                    }
+                                }
+                            }
+                        }
+                        stage('Large data') {
+                            when { expression { params.QA_LARGE_DATA || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
+                                script { withMaven { sh "mvn -nsu -f qa/pom.xml clean" }}
+                                script { withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }}
+                            }
+                        }
+                        stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
+                            when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
+                            steps { script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
+                        }
+                        stage('Rolling update') {
+                            when { expression { params.QA_ROLL_UPD || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
+                                script { withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }}
+                            }
+                        }
+                        stage('Instanse migration') {
+                            when { expression { params.QA_INST_MIGR || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
+                                script { withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }}
                             }
                         }
                     }
                 }
-                stage('Large data') {
-                    when { expression { params.QA_LARGE_DATA || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
-                        script { withMaven { sh "mvn -nsu -f qa/pom.xml clean" }}
-                        script { withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }}
-                    }
-                }
-                stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
-                    when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
-                    steps { script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
-                }
-                stage('Rolling update') {
-                    when { expression { params.QA_ROLL_UPD || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
-                        script { withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }}
-                    }
-                }
-                stage('Instanse migration') {
-                    when { expression { params.QA_INST_MIGR || params.QA_TEST_SUITE == 'ALL' }}
-                    steps {
-                        script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
-                        script { withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }}
+                stage('Run & Spring Boot') {
+                    stages {
+                        stage('Run Integration') {
+                            when { expression { params.QA_RUN_IT || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
+                                // The tests run against the legacy webapps, so they are installed locally first; the finally block
+                                // puts the regular webjar and Run back, even when the tests fail. Its "clean" deletes the test
+                                // reports of distro/run, so they are published right after the test run.
+                                script {
+                                    withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                                    withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                                    mvnWithTestReports("-f distro/run/pom.xml clean install -Pintegration-test-run", "distro/run")
+                                    withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests" }
+                                    withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests" }
+                                }
+                            }
+                        }
+                        stage('Spring Boot Integration') {
+                            when { expression { params.QA_SPRING_IT || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }}
+                                script { withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
+                                script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }}
+                            }
+                        }
                     }
                 }
             }
