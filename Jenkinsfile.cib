@@ -395,7 +395,7 @@ pipeline {
                             when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
                             steps {
                                 // its own H2 database: the qa/ stages in the other branch use qa/target/h2 on port 18080
-                                script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -Ddatabase.host=${env.WORKSPACE}/qa/test-old-engine/target/h2/ -Ddatabase.port=18095 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
+                                script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -Ddatabase.host=${env.WORKSPACE}/qa/test-old-engine/target/h2/ -Ddatabase.port=18095 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}
                             }
                         }
                     }
