@@ -24,6 +24,8 @@ import groovy.transform.Field
     ]
 ]
 @Field Boolean isAnyCustomTest = false
+// Set when the Build stage ran in this build: its "clean install" left fresh build output in target/
+@Field Boolean isBuildStageDone = false
 
 pipeline {
     agent {
@@ -200,6 +202,7 @@ pipeline {
                     withMaven {
                         sh "mvn -V -U -T4 -Dbuild.number=${BUILD_NUMBER} -f ${pipelineParams.pom} clean install -DskipTests -Pwebapps-integration"
                     }
+                    isBuildStageDone = true
                 }
             }
         }
@@ -277,6 +280,7 @@ pipeline {
             }
             // Run and Spring Boot touch only distro/ and spring-boot-starter/ and no H2 on port 18080, so they run
             // next to the qa/ stages. They stay one after the other: both install the legacy webjar for a while.
+            // Old engine joins them with its own H2 database (folder and port), to even out the two branches.
             parallel {
                 stage('Tomcat & WildFly & DB tests') {
                     stages {
@@ -340,13 +344,10 @@ pipeline {
                             when { expression { params.QA_LARGE_DATA || params.QA_TEST_SUITE == 'ALL' }}
                             steps {
                                 // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
-                                script { withMaven { sh "mvn -nsu -f qa/pom.xml clean" }}
+                                // (-N: only qa/target, not the submodules: Old engine runs in qa/test-old-engine at the same time)
+                                script { withMaven { sh "mvn -nsu -N -f qa/pom.xml clean" }}
                                 script { withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }}
                             }
-                        }
-                        stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
-                            when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
-                            steps { script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
                         }
                         stage('Rolling update') {
                             when { expression { params.QA_ROLL_UPD || params.QA_TEST_SUITE == 'ALL' }}
@@ -364,7 +365,7 @@ pipeline {
                         }
                     }
                 }
-                stage('Run & Spring Boot') {
+                stage('Run & SB & Old engine') {
                     stages {
                         stage('Run Integration') {
                             when { expression { params.QA_RUN_IT || params.QA_TEST_SUITE == 'ALL' }}
@@ -388,6 +389,13 @@ pipeline {
                                 script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }}
                                 script { withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
                                 script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }}
+                            }
+                        }
+                        stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
+                            when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
+                            steps {
+                                // its own H2 database: the qa/ stages in the other branch use qa/target/h2 on port 18080
+                                script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -Ddatabase.host=${env.WORKSPACE}/qa/test-old-engine/target/h2/ -Ddatabase.port=18095 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
                             }
                         }
                     }
@@ -493,6 +501,10 @@ pipeline {
                         }
                     }
 
+                    // Without "clean" after the Build stage: its fresh output in target/ is reused instead of
+                    // building everything again. A deploy without the Build stage still starts from "clean".
+                    String clean = isBuildStageDone ? '' : 'clean'
+
                     // Call cyclonedx directly from the mvn command to avoid adding a new profile to the root pom.xml.
                     // Placed after "clean" to keep the generated files in the target, allowing to deploy them in one step.
                     // Do not add cyclonedx options, like -DoutputDirectory/-DoutputName, as global -D CLI flags, since
@@ -506,7 +518,7 @@ pipeline {
                             mvn -T4 -U \
                                 -DskipTests \
                                 -Pwebapps-integration ${deployment} \
-                                clean ${sbomGenerate} deploy
+                                ${clean} ${sbomGenerate} deploy
                         """
                     }
 
