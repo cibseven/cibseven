@@ -42,6 +42,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.Order;
 
@@ -49,6 +50,9 @@ import org.junit.jupiter.api.Order;
 /**
  * @author Tassilo Weidner
  */
+// The test sometimes hangs when the engine tests run in several JVMs: fail it instead, with a thread dump
+// (junit-platform.properties) in the test output
+@Timeout(120)
 public class CompetingHistoryCleanupAcquisitionTest extends ConcurrencyTestHelper {
 
   @RegisterExtension
@@ -84,6 +88,7 @@ public class CompetingHistoryCleanupAcquisitionTest extends ConcurrencyTestHelpe
   }
 
   @AfterEach
+  @Timeout(60)
   public void tearDown() throws Exception {
     if (jobExecutor.isActive()) {
       jobExecutor.shutdown();
