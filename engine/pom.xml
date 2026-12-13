@@ -413,8 +413,9 @@
     <mail.server.port>5025</mail.server.port>
     <authorizationCheckRevokes>auto</authorizationCheckRevokes>
     <jdbcBatchProcessing>true</jdbcBatchProcessing>
-    <!-- engine tests are fork safe (in-memory H2 per JVM), run them in one JVM per CPU core -->
-    <surefire.forkCount>1C</surefire.forkCount>
+    <!-- engine tests are fork safe (in-memory H2 per JVM), run them in one JVM per two CPU cores
+         (each takes up to 2 GB; one per core exceeded the 16 GiB build pod next to other test JVMs) -->
+    <surefire.forkCount>0.5C</surefire.forkCount>
 
     <cibseven.artifact>
       org.cibseven.bpm
