@@ -247,9 +247,7 @@ pipeline {
                         }
                         stage('engine-UNIT-database-table-prefix') {
                             // Temporary disable postgres test because of access issue for tmp dir on Jenkins
-                            // At most 2 test JVMs, whatever the pom sets: the other MISC branches run tests at the same
-                            // time, and 4 engine JVMs (-Xmx2g each) next to them exceeded the pod memory (OOMKilled)
-                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml test -Pdb-table-prefix -Dsurefire.forkCount=2 -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml test -Pdb-table-prefix -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java" }}}
                         }
                     }
                 }
