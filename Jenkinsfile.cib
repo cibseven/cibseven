@@ -23,7 +23,8 @@ import groovy.transform.Field
         ]
     ]
 ]
-@Field Boolean isAnyCustomTest = false
+@Field Boolean isAnyVerificationTest = false
+@Field Boolean isAnyQaTest = false
 
 pipeline {
     agent {
@@ -58,12 +59,12 @@ pipeline {
 
         booleanParam(
             name: 'TEST_IN_TURBO_MODE',
-            defaultValue: true,
-            description: "  └─ 🚀 Faster tests: engine tests in several JVMs, modules in parallel, QA stages in parallel branches, deploy without rebuild\n\n"
+            defaultValue: false,
+            description: "  └─ 🚀 Faster tests: run in multiple parallel JVMs (may be less stable)\n\n"
         )
 
         booleanParam(
-            name: 'VERIFY_UNIT_AND_IT',
+            name: 'VERIFY_DEFAULT',
             defaultValue: true,
             description: "  └─ ✅ Execute Unit and Integration Tests"
         )
@@ -71,7 +72,7 @@ pipeline {
         booleanParam(
             name: 'VERIFY_ENGINE_MISC',
             defaultValue: true,
-            description: "  └─ ✅ Execute engine MISC tests: API compatibility, database table prefix, engine-rest variants, Quarkus extension\n\n"
+            description: "  └─ ✅ Execute engine MISC tests: API compatibility, Database table prefix, Quarkus extension\n\n"
         )
 
         choice(
@@ -165,7 +166,8 @@ pipeline {
                     // https://stackoverflow.com/questions/72978485/git-submodule-update-failed-with-fatal-detected-dubious-ownership-in-repositor
                     sh "git config --global --add safe.directory \$(pwd)"
 
-                    isAnyCustomTest = params.QA_TEST_SUITE == 'CUSTOM' && (params.QA_ENG_IT || params.QA_WEB_IT || params.QA_RUN_IT || params.QA_SPRING_IT || params.QA_PERF || params.QA_LARGE_DATA || params.QA_OLD_ENG || params.QA_ROLL_UPD || params.QA_INST_MIGR)
+                    isAnyVerificationTest = params.VERIFY_DEFAULT || params.VERIFY_ENGINE_MISC
+                    isAnyQaTest = params.QA_TEST_SUITE == 'CUSTOM' && (params.QA_ENG_IT || params.QA_WEB_IT || params.QA_RUN_IT || params.QA_SPRING_IT || params.QA_PERF || params.QA_LARGE_DATA || params.QA_OLD_ENG || params.QA_ROLL_UPD || params.QA_INST_MIGR)
                 }
                 script {
                     // if use private repo then try to get a repo template from the pool if possible
@@ -204,8 +206,7 @@ pipeline {
                 anyOf {
                     expression { params.BUILD_FEATURE_BRANCH == true }
                     expression { params.SAST_SONARQUBE == true }
-                    expression { params.VERIFY_UNIT_AND_IT == true }
-                    expression { params.VERIFY_ENGINE_MISC == true }
+                    expression { isAnyVerificationTest }
                 }
             }
             steps {
@@ -219,7 +220,7 @@ pipeline {
 
         stage('UNIT & IT') {
             when {
-                expression { params.VERIFY_UNIT_AND_IT == true }
+                expression { params.VERIFY_DEFAULT == true }
             }
             steps {
                 script {
@@ -287,7 +288,7 @@ pipeline {
 
         stage('QA Tests') {
             when {
-                expression { !params.TEST_IN_TURBO_MODE && (isAnyCustomTest || params.QA_TEST_SUITE == 'ALL') }
+                expression { !params.TEST_IN_TURBO_MODE && (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') }
             }
             stages {
                 // The runs of one stage rebuild the same module with "clean", so each run publishes
@@ -400,7 +401,7 @@ pipeline {
         // TEST_IN_TURBO_MODE: the tests of 'QA Tests' in two parallel branches, see runQaTestsTurbo()
         stage('QA Tests Turbo') {
             when {
-                expression { params.TEST_IN_TURBO_MODE && (isAnyCustomTest || params.QA_TEST_SUITE == 'ALL') }
+                expression { params.TEST_IN_TURBO_MODE && (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') }
             }
             steps { script { runQaTestsTurbo() } }
         }
@@ -409,7 +410,7 @@ pipeline {
         // camunda-run-IT (Run Integration), spring-boot-starter-IT (Spring Boot Integration)
         stage('engine UNIT history levels, engine IT PostgreSQL') {
             when {
-                expression { params.VERIFY_UNIT_AND_IT != params.VERIFY_UNIT_AND_IT } // just disable this stage temporary
+                expression { params.VERIFY_DEFAULT != params.VERIFY_DEFAULT } // just disable this stage temporary
             }
             parallel {
                 stage('engine') {
@@ -444,7 +445,7 @@ pipeline {
         stage('JUnit Report') {
             when {
                 expression {
-                    params.VERIFY_UNIT_AND_IT || params.VERIFY_ENGINE_MISC || isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'
+                    isAnyVerificationTest || isAnyQaTest || params.QA_TEST_SUITE == 'ALL'
                 }
             }
             steps {
@@ -466,8 +467,7 @@ pipeline {
                             expression { mavenProjectInformation.version.endsWith("-SNAPSHOT") == true }
                             anyOf {
                                 expression { params.BUILD_FEATURE_BRANCH == true }
-                                expression { params.VERIFY_UNIT_AND_IT == true }
-                                expression { params.VERIFY_ENGINE_MISC == true }
+                                expression { isAnyVerificationTest }
                             }
                         }
                         // force deploy
