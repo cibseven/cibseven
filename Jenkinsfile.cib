@@ -24,8 +24,6 @@ import groovy.transform.Field
     ]
 ]
 @Field Boolean isAnyCustomTest = false
-// Set when the Build stage ran in this build: its "clean install" left fresh build output in the target
-@Field Boolean isBuildStageDone = false
 
 pipeline {
     agent {
@@ -208,7 +206,6 @@ pipeline {
                     withMaven {
                         sh "mvn -V -U -T4 -Dbuild.number=${BUILD_NUMBER} -f ${pipelineParams.pom} clean install -DskipTests -Pwebapps-integration"
                     }
-                    isBuildStageDone = true
                 }
             }
         }
@@ -484,10 +481,6 @@ pipeline {
                         }
                     }
 
-                    // TEST_IN_TURBO_MODE: snapshots skip "clean" after the Build stage, its fresh output in target/ is reused instead
-                    // of building everything again. Releases, and a deploy without the Build stage, still start from "clean".
-                    String clean = (params.TEST_IN_TURBO_MODE && isBuildStageDone && isSNAPSHOTVersion()) ? '' : 'clean'
-
                     // Call cyclonedx directly from the mvn command to avoid adding a new profile to the root pom.xml.
                     // Placed after "clean" to keep the generated files in the target, allowing to deploy them in one step.
                     // Do not add cyclonedx options, like -DoutputDirectory/-DoutputName, as global -D CLI flags, since
@@ -501,7 +494,7 @@ pipeline {
                             mvn -T4 -U \
                                 -DskipTests \
                                 -Pwebapps-integration ${deployment} \
-                                ${clean} ${sbomGenerate} deploy
+                                clean ${sbomGenerate} deploy
                         """
                     }
 
