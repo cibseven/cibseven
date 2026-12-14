@@ -63,9 +63,15 @@ pipeline {
         )
 
         booleanParam(
-            name: 'VERIFY',
+            name: 'VERIFY_UNIT_AND_IT',
             defaultValue: true,
             description: "  └─ ✅ Execute Unit and Integration Tests"
+        )
+
+        booleanParam(
+            name: 'VERIFY_ENGINE_MISC',
+            defaultValue: true,
+            description: "  └─ ✅ Execute engine MISC tests: API compatibility, database table prefix, engine-rest variants, Quarkus extension\n\n"
         )
 
         choice(
@@ -198,7 +204,8 @@ pipeline {
                 anyOf {
                     expression { params.BUILD_FEATURE_BRANCH == true }
                     expression { params.SAST_SONARQUBE == true }
-                    expression { params.VERIFY == true }
+                    expression { params.VERIFY_UNIT_AND_IT == true }
+                    expression { params.VERIFY_ENGINE_MISC == true }
                 }
             }
             steps {
@@ -210,9 +217,9 @@ pipeline {
             }
         }
 
-        stage('engine UNIT & IT') {
+        stage('UNIT & IT') {
             when {
-                expression { params.VERIFY == true }
+                expression { params.VERIFY_UNIT_AND_IT == true }
             }
             steps {
                 script {
@@ -221,10 +228,9 @@ pipeline {
                     String turboModeOpts = params.TEST_IN_TURBO_MODE ? '-T2 -Dcibseven.engine.forkCount=4' : ''
                     withMaven {
                         sh """
-                            mvn -nsu ${turboModeOpts} -f ${pipelineParams.pom} \
+                            mvn -nsu -fae ${turboModeOpts} -f ${pipelineParams.pom} \
                                 -Dbuild.number=${BUILD_NUMBER} \
                                 verify \
-                                -Dmaven.test.failure.ignore=true \
                                 -DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java
                         """
                     }
@@ -232,9 +238,9 @@ pipeline {
             }
         }
 
-        stage('MISC tests') {
+        stage('engine MISC') {
             when {
-                expression { params.VERIFY == true }
+                expression { params.VERIFY_ENGINE_MISC == true }
             }
             parallel {
                 stage('engine') {
@@ -403,7 +409,7 @@ pipeline {
         // camunda-run-IT (Run Integration), spring-boot-starter-IT (Spring Boot Integration)
         stage('engine UNIT history levels, engine IT PostgreSQL') {
             when {
-                expression { params.VERIFY != params.VERIFY } // just disable this stage temporary
+                expression { params.VERIFY_UNIT_AND_IT != params.VERIFY_UNIT_AND_IT } // just disable this stage temporary
             }
             parallel {
                 stage('engine') {
@@ -438,7 +444,7 @@ pipeline {
         stage('JUnit Report') {
             when {
                 expression {
-                    params.VERIFY || isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'
+                    params.VERIFY_UNIT_AND_IT || params.VERIFY_ENGINE_MISC || isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'
                 }
             }
             steps {
@@ -460,7 +466,8 @@ pipeline {
                             expression { mavenProjectInformation.version.endsWith("-SNAPSHOT") == true }
                             anyOf {
                                 expression { params.BUILD_FEATURE_BRANCH == true }
-                                expression { params.VERIFY == true }
+                                expression { params.VERIFY_UNIT_AND_IT == true }
+                                expression { params.VERIFY_ENGINE_MISC == true }
                             }
                         }
                         // force deploy
@@ -776,11 +783,10 @@ def getMavenContainerName(String jdkVersion) {
 // Runs the engine-rest tests with another JAX-RS runtime (Maven profile). 'engine UNIT & IT' has run
 // them before on the default one (Jersey), and the 'JUnit Report' stage publishes those reports from
 // engine-rest/engine-rest/target at the end (CIB7-2582):
-// - No 'clean': it would also delete the Jersey reports. 'engine UNIT & IT' ignores test failures, so
-//   failing Jersey tests would then never be reported and the build could stay green. Everything else
+// - No 'clean': it would also delete the Jersey reports before 'JUnit Report' publishes them. Everything else
 //   in target/ is removed instead, because each profile compiles its own runtime classes and
 //   ContainerSpecifics service into target/test-classes, and leftovers break the next profile.
-// - Failing tests do not fail the stage (-Dmaven.test.failure.ignore, as in 'engine UNIT & IT'): a failed
+// - Failing tests do not fail the stage (-Dmaven.test.failure.ignore): a failed
 //   stage skips all later ones, 'QA Tests' and 'JUnit Report' included. junit marks the build unstable.
 // - The reports get the profile as suffix (TEST-<class>-<profile>.xml, test class "<class>(<profile>)").
 //   They are published right after the run, also when Maven fails, and then deleted, so that 'JUnit
