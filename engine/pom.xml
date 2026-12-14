@@ -413,7 +413,7 @@
     <mail.server.port>5025</mail.server.port>
     <authorizationCheckRevokes>auto</authorizationCheckRevokes>
     <jdbcBatchProcessing>true</jdbcBatchProcessing>
-    <!-- test JVMs of this module only (in-memory H2 per JVM); Jenkins TEST_IN_TURBO_MODE passes 0.5C -->
+    <!-- test JVMs of this module only (in-memory H2 per JVM); Jenkins TEST_IN_TURBO_MODE passes 4 -->
     <cibseven.engine.forkCount>1</cibseven.engine.forkCount>
     <surefire.forkCount>${cibseven.engine.forkCount}</surefire.forkCount>
 

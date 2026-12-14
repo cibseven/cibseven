@@ -219,9 +219,9 @@ pipeline {
             }
             steps {
                 script {
-                    // TEST_IN_TURBO_MODE: two modules at a time (-T2), the engine tests in one JVM per two CPU cores
-                    // (each takes up to 2 GB; one per core exceeded the 16 GiB build pod)
-                    String turboModeOpts = params.TEST_IN_TURBO_MODE ? '-T2 -Dcibseven.engine.forkCount=0.5C' : ''
+                    // TEST_IN_TURBO_MODE: two modules at a time (-T2), the engine tests in 4 JVMs (each takes up to 2 GB;
+                    // not per CPU core: the pod has no CPU limit, so the JVM sees all cores of the node, 8 or 16, and 8 exceeded the 16 GiB pod)
+                    String turboModeOpts = params.TEST_IN_TURBO_MODE ? '-T2 -Dcibseven.engine.forkCount=4' : ''
                     withMaven {
                         sh """
                             mvn -nsu ${turboModeOpts} -f ${pipelineParams.pom} \
@@ -247,7 +247,7 @@ pipeline {
                         }
                         stage('engine-UNIT-database-table-prefix') {
                             // Temporary disable postgres test because of access issue for tmp dir on Jenkins
-                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml test -Pdb-table-prefix -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java ${params.TEST_IN_TURBO_MODE ? '-Dcibseven.engine.forkCount=0.5C' : ''}" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml test -Pdb-table-prefix -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java ${params.TEST_IN_TURBO_MODE ? '-Dcibseven.engine.forkCount=4' : ''}" }}}
                         }
                     }
                 }
