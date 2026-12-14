@@ -395,7 +395,7 @@ pipeline {
         }
 
         // TEST_IN_TURBO_MODE: the tests of 'QA Tests' in two parallel branches, see runQaTestsTurbo()
-        stage('QA Tests: Turbo') {
+        stage('QA Tests Turbo') {
             when {
                 expression { params.TEST_IN_TURBO_MODE && (isAnyCustomTest || params.QA_TEST_SUITE == 'ALL') }
             }
