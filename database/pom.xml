@@ -247,7 +247,10 @@
         <database.password>sa</database.password>
         <database.port>18080</database.port>
         <!-- This url has to consistent for the subprojects: {server}-runtime and webapp-integration-tests -->
-        <database.url>jdbc:h2:${database.host}${database.name};AUTO_SERVER=TRUE;AUTO_SERVER_PORT=${database.port};LOCK_TIMEOUT=10000</database.url>
+        <!-- Use AUTO_COMPACT_FILL_RATE=0 as a workaround for occasional errors in our QA tests,
+             see H2 issue: https://github.com/h2database/h2database/issues/4048
+             Remove it after updating to H2 2.5.250 or newer -->
+        <database.url>jdbc:h2:${database.host}${database.name};AUTO_SERVER=TRUE;AUTO_SERVER_PORT=${database.port};LOCK_TIMEOUT=10000;AUTO_COMPACT_FILL_RATE=0</database.url>
 
         <database.type>h2</database.type>
         <database.driver>org.h2.Driver</database.driver>
