@@ -33,6 +33,10 @@ import tools.jackson.databind.ObjectMapper;
  *
  */
 // EXISTING_PROPERTY: "type" is also a bean property; Jackson 3.2 rejects As.PROPERTY for that (CIB7-2841)
+// With "type" given twice with different values, such as {"type":"startBeforeActivity","type":"cancel"},
+// the first value chooses the class and the last one ends up in the field: a start-before instruction
+// whose getType() says "cancel". It still runs as start-before, because applyTo is the class's. Only an
+// older Java client that called setType with a value not matching its class could have sent such JSON.
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type", visible = true)
 @JsonSubTypes(value = {
     @JsonSubTypes.Type(value = CancellationInstructionDto.class),
