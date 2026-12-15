@@ -1677,6 +1677,53 @@ public class HistoricProcessInstanceTest {
   }
 
   @Test
+  @RequiredHistoryLevel(ProcessEngineConfiguration.HISTORY_FULL)
+  public void shouldQueryByActiveActivityIdInAndExecutedActivityIdIn() {
+    // given
+    deployment(ProcessModels.TWO_TASKS_PROCESS);
+    ProcessInstance waitingInTask2 = runtimeService.startProcessInstanceByKey("Process");
+    runtimeService.startProcessInstanceByKey("Process");
+
+    Task task = taskService.createTaskQuery().processInstanceId(waitingInTask2.getId()).singleResult();
+    taskService.complete(task.getId());
+
+    // when both filters are combined with AND
+    HistoricProcessInstanceQuery query = historyService.createHistoricProcessInstanceQuery()
+        .activeActivityIdIn("userTask2")
+        .executedActivityIdIn("userTask1");
+
+    // then each filter is satisfied by a different activity instance of the same process instance
+    assertThat(query.list()).extracting("id").containsExactly(waitingInTask2.getId());
+    assertThat(query.count()).isEqualTo(1L);
+  }
+
+  @Test
+  @RequiredHistoryLevel(ProcessEngineConfiguration.HISTORY_FULL)
+  public void shouldReturnProcessInstanceOnceWhenMatchingActivityIdInAndExecutedActivityIdInOfOrQuery() {
+    // given
+    deployment(ProcessModels.TWO_TASKS_PROCESS);
+    runtimeService.startProcessInstanceByKey("Process");
+
+    ProcessInstance waitingInTask2 = runtimeService.startProcessInstanceByKey("Process");
+    taskService.complete(taskService.createTaskQuery().processInstanceId(waitingInTask2.getId()).singleResult().getId());
+
+    ProcessInstance completed = runtimeService.startProcessInstanceByKey("Process");
+    taskService.complete(taskService.createTaskQuery().processInstanceId(completed.getId()).singleResult().getId());
+    taskService.complete(taskService.createTaskQuery().processInstanceId(completed.getId()).singleResult().getId());
+
+    // when waitingInTask2 matches both conditions of the or-query and completed only the second one
+    HistoricProcessInstanceQuery query = historyService.createHistoricProcessInstanceQuery()
+        .or()
+          .activityIdIn("userTask2")
+          .executedActivityIdIn("userTask1")
+        .endOr();
+
+    // then every matching process instance is returned exactly once
+    assertThat(query.list()).extracting("id").containsExactlyInAnyOrder(waitingInTask2.getId(), completed.getId());
+    assertThat(query.count()).isEqualTo(2L);
+  }
+
+  @Test
   public void shouldFailWhenQueryByNullActivityId() {
     try {
       historyService.createHistoricProcessInstanceQuery().activityIdIn((String) null);
