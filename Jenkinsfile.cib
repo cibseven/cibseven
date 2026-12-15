@@ -59,7 +59,7 @@ pipeline {
 
         booleanParam(
             name: 'TEST_IN_TURBO_MODE',
-            defaultValue: false,
+            defaultValue: true,
             description: "  └─ 🚀 Faster tests: run in multiple parallel JVMs (may be less stable)\n\n"
         )
 
@@ -77,7 +77,7 @@ pipeline {
 
         choice(
             name: 'QA_TEST_SUITE',
-            choices: ['CUSTOM', 'ALL'],
+            choices: ['ALL', 'CUSTOM'],
             description: '''🧪 QA Test Suite Selection:
             • ALL - Run all QA tests
             • CUSTOM - Select individual tests below'''
