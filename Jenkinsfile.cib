@@ -227,14 +227,8 @@ pipeline {
                     // TEST_IN_TURBO_MODE: two modules at a time (-T2), the engine tests in 4 JVMs (each takes up to 2 GB;
                     // not per CPU core: the pod has no CPU limit, so the JVM sees all cores of the node, 8 or 16, and 8 exceeded the 16 GiB pod)
                     String turboModeOpts = params.TEST_IN_TURBO_MODE ? '-T2 -Dcibseven.engine.forkCount=4' : ''
-                    withMaven {
-                        sh """
-                            mvn -nsu -fae ${turboModeOpts} -f ${pipelineParams.pom} \
-                                -Dbuild.number=${BUILD_NUMBER} \
-                                verify \
-                                -DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java
-                        """
-                    }
+                    mvnWithTestReports("${turboModeOpts} -f ${pipelineParams.pom} -Dbuild.number=${BUILD_NUMBER} verify " +
+                        "-DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java", '')
                 }
             }
         }
@@ -259,14 +253,14 @@ pipeline {
                     steps { script { withMaven { sh "mvn -nsu -f webapps/assembly/pom.xml test -Pdb-table-prefix -Dskip.frontend.build=true" }}}
                 }
                 stage('engine-rest') {
-                    // 'engine UNIT & IT' runs engine-rest on the default runtime (Jersey);
-                    // these stages cover the other JAX-RS runtimes, see engineRestTest().
+                    // 'UNIT & IT' runs engine-rest on the default runtime (Jersey);
+                    // these stages cover the other JAX-RS runtimes. The report suffix keeps their test cases apart.
                     stages {
                         stage('engine-rest-UNIT-resteasy') {
-                            steps { script { engineRestTest('resteasy') }}
+                            steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Presteasy -Dsurefire.reportNameSuffix=resteasy", 'engine-rest/engine-rest') }}
                         }
                         stage('engine-rest-UNIT-ee10-compatibility') {
-                            steps { script { engineRestTest('ee10-compatibility') }}
+                            steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Pee10-compatibility -Dsurefire.reportNameSuffix=ee10-compatibility", 'engine-rest/engine-rest') }}
                         }
                         // Moved here to avoid build conflict with parallel engine-api-compatibility test,
                         // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
@@ -780,29 +774,6 @@ def getMavenContainerName(String jdkVersion) {
     }
 }
 
-// Runs the engine-rest tests with another JAX-RS runtime (Maven profile). 'engine UNIT & IT' has run
-// them before on the default one (Jersey), and the 'JUnit Report' stage publishes those reports from
-// engine-rest/engine-rest/target at the end (CIB7-2582):
-// - No 'clean': it would also delete the Jersey reports before 'JUnit Report' publishes them. Everything else
-//   in target/ is removed instead, because each profile compiles its own runtime classes and
-//   ContainerSpecifics service into target/test-classes, and leftovers break the next profile.
-// - Failing tests do not fail the stage (-Dmaven.test.failure.ignore): a failed
-//   stage skips all later ones, 'QA Tests' and 'JUnit Report' included. junit marks the build unstable.
-// - The reports get the profile as suffix (TEST-<class>-<profile>.xml, test class "<class>(<profile>)").
-//   They are published right after the run, also when Maven fails, and then deleted, so that 'JUnit
-//   Report' does not count them twice. The Jersey reports stay for it.
-def engineRestTest(String profile) {
-    String module = 'engine-rest/engine-rest'
-    String reports = "${module}/target/surefire-reports/TEST-*-${profile}.xml"
-    sh "if [ -d ${module}/target ]; then find ${module}/target -mindepth 1 -maxdepth 1 ! -name '*-reports' -exec rm -rf {} +; fi"
-    try {
-        withMaven { sh "mvn -nsu -f ${module}/pom.xml test -P${profile} -Dsurefire.reportNameSuffix=${profile} -Dmaven.test.failure.ignore=true" }
-    } finally {
-        junit allowEmptyResults: true, testResults: reports
-        sh "rm -f ${reports}"
-    }
-}
-
 // Split in two on purpose: collecting the facts pays the one Maven start-up
 // that resolves the effective pom and warms the local repository, and the branches
 // that follow are pure shell reading those facts.
@@ -865,17 +836,18 @@ def checkDepVersionAlignment() {
     parallel branches
 }
 
-// Runs one Maven call and publishes the test reports below moduleDir right away, also when
-// the call fails. The final 'JUnit Report' stage alone would only see the reports of the last
+// Runs one Maven call and publishes the test reports below moduleDir (empty: the whole workspace) right away,
+// also when the call fails. The final 'JUnit Report' stage alone would only see the reports of the last
 // run, since every "clean" of the same module deletes those of the run before (CIB7-2164).
 // The published reports are deleted afterwards, so that the final stage does not count them twice.
 def mvnWithTestReports(String mvnArgs, String moduleDir) {
+    String prefix = moduleDir ? "${moduleDir}/" : ''
     try {
         withMaven { sh "mvn -nsu ${mvnArgs}" }
     } finally {
-        junit allowEmptyResults: true,
-              testResults: "${moduleDir}/**/target/surefire-reports/*.xml,${moduleDir}/**/target/failsafe-reports/*.xml"
-        sh "find ${moduleDir} -type d \\( -name surefire-reports -o -name failsafe-reports \\) -prune -exec rm -rf {} +"
+        // the same reports as the final 'JUnit Report' stage: MAVEN_TEST_RESULTS = '**/target/*-reports/TEST-*.xml'
+        junit allowEmptyResults: true, testResults: "${prefix}${ConstantsInternal.MAVEN_TEST_RESULTS}"
+        sh "find ${moduleDir ?: '.'} -path '${ConstantsInternal.MAVEN_TEST_RESULTS}' -delete"
     }
 }
 
