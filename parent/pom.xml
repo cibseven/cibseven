@@ -32,6 +32,9 @@
     <version.icu.icu4j>71.1</version.icu.icu4j>
     <version.gson>2.13.2</version.gson>
     <version.commons-lang3>3.20.0</version.commons-lang3>
+    <!-- commons-codec is only transitive (Spring Boot BOM pins 1.21.0). 1.23.0 fixes CVE-2026-119078 (Critical, Blake3)
+         and CVE-2026-124077 (Low, GitIdentifiers). -->
+    <version.commons-codec>1.23.0</version.commons-codec>
     <version.openjpa>2.4.3</version.openjpa>
     <version.hamcrest>3.0</version.hamcrest>
     <version.hibernate>7.0.10.Final</version.hibernate>
@@ -173,6 +176,11 @@
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-lang3</artifactId>
         <version>${version.commons-lang3}</version>
+      </dependency>
+      <dependency>
+        <groupId>commons-codec</groupId>
+        <artifactId>commons-codec</artifactId>
+        <version>${version.commons-codec}</version>
       </dependency>
 
       <!-- temporary override plexus-utils, referenced by org.jboss.shrinkwrap.resolver, to version 3.6.1 to fix CVE-2025-67030 -->
