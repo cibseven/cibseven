@@ -139,6 +139,15 @@ cibseven:
     url: openapi.json
 
   webclient:
+    # A database of their own for the webclient tables (modeler, chat, notifications), instead of
+    # spring.datasource above, the engine's. Create the tables there with the extensions SQL script,
+    # without its ACT_GE_PROPERTY statement, and put the JDBC driver in configuration/userlib.
+    # https://docs.cibseven.org/manual/latest/webapps/database/
+    # persistence:
+    #   datasource:
+    #     url: jdbc:postgresql://localhost:5432/webclient
+    #     username: webclient
+    #     password: webclient
     modeler:
       enabled: true
       templates:
