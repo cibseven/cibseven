@@ -8,6 +8,7 @@
     "name": "CIB seven"
   },
   "description": "Stores text in a PostgreSQL knowledge base (pgvector) for the RAG of the CIB seven - AI Agent template: splits the text into chunks, embeds each chunk and writes it with its source and metadata.",
+  "documentationRef": "https://docs.cibseven.org/manual/latest/reference/connect/ai-agent-connector/rag/",
   "icon": {
     "contents": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTIgMjFWMTBMMTEgMTJWMjNMMiAyMVoiIGZpbGw9IiMwRjIxMzMiLz4KPHBhdGggZD0iTTIyIDIxVjEwTDEzIDEyVjIzTDIyIDIxWiIgZmlsbD0iIzBGMjEzMyIvPgo8cGF0aCBkPSJNMTAuNDI1IDQuNDI1TDEyIDFMMTMuNTYyNSA0LjQyNUwxNyA2TDEzLjU2MjUgNy41NjI1TDEyIDExTDEwLjQyNSA3LjU2MjVMNyA2TDEwLjQyNSA0LjQyNVoiIGZpbGw9IiNFMTFFMTkiLz4KPC9zdmc+Cg=="
   },
