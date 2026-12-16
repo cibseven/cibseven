@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -77,13 +78,21 @@ public class ElementTemplateCategoryTest {
 
   /**
    * A modeler that reads the template's documentationRef shows a link to its page in the manual
-   * next to the template's name.
+   * next to the template's name. Each template links the page that describes it, so a new template
+   * fails here until its page is named. The HTTP and SOAP connector templates (their own modules)
+   * have no link: their pages in the manual describe the connectors, not the templates.
    */
   @Test
   public void everyTemplateLinksItsPageInTheManual() throws IOException {
+    Map<String, String> pages = Map.of(
+        "cibseven-ai-agent-adhoc.json", "user-guide/process-engine/agentic-ad-hoc-subprocess/",
+        "cibseven-ai-agent.json", "reference/connect/ai-agent-connector/configuring-the-agent/",
+        "cibseven-knowledge-ingestor.json", "reference/connect/ai-agent-connector/rag/");
+
     for (String file : templates()) {
+      assertThat(pages).as("the page of " + file).containsKey(file);
       assertThat(read(file).path("documentationRef").asText()).as(file)
-          .startsWith("https://docs.cibseven.org/manual/latest/");
+          .isEqualTo("https://docs.cibseven.org/manual/latest/" + pages.get(file));
     }
   }
 
