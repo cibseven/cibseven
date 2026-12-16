@@ -75,6 +75,18 @@ public class ElementTemplateCategoryTest {
     }
   }
 
+  /**
+   * A modeler that reads the template's documentationRef shows a link to its page in the manual
+   * next to the template's name.
+   */
+  @Test
+  public void everyTemplateLinksItsPageInTheManual() throws IOException {
+    for (String file : templates()) {
+      assertThat(read(file).path("documentationRef").asText()).as(file)
+          .startsWith("https://docs.cibseven.org/manual/latest/");
+    }
+  }
+
   @Test
   public void noDescriptionOnlyNamesTheConnector() throws IOException {
     for (String file : templates()) {
