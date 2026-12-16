@@ -26,6 +26,7 @@ import java.util.stream.StreamSupport;
 
 import org.cibseven.bpm.engine.BadUserRequestException;
 import org.cibseven.bpm.engine.ProcessEngineException;
+import org.cibseven.bpm.engine.exception.NotValidException;
 
 /**
  * Describes basic methods for querying.
@@ -107,12 +108,34 @@ public interface Query<T extends Query< ? , ? >, U extends Object> {
    * consistent snapshot: concurrent modifications happening while the stream is being consumed
    * may or may not be reflected. The stream is sequential and should be consumed once.
    *
+   * <p>Each page holds 100 results. Use {@link #stream(int)} to choose the page size.
+   *
    * @return a lazily evaluated stream of results
    * @throws BadUserRequestException
    *   see {@link #listPage(int, int)}
    */
   default Stream<U> stream() {
-    final int pageSize = 100;
+    return stream(100);
+  }
+
+  /**
+   * Executes the query and returns the results as a lazily evaluated {@link Stream} that fetches
+   * <code>pageSize</code> results per database query.
+   *
+   * <p>Works like {@link #stream()}, including its requirement of a stable total order. A larger
+   * page size means fewer database queries but more results held in memory at once.
+   *
+   * @param pageSize the number of results fetched per page, at least 1
+   * @return a lazily evaluated stream of results
+   * @throws NotValidException
+   *   when <code>pageSize</code> is less than 1
+   * @throws BadUserRequestException
+   *   when <code>pageSize</code> exceeds the maximum results limit, see {@link #listPage(int, int)}
+   */
+  default Stream<U> stream(int pageSize) {
+    if (pageSize <= 0) {
+      throw new NotValidException("pageSize is not greater than 0");
+    }
 
     Iterator<U> iterator = new Iterator<U>() {
 

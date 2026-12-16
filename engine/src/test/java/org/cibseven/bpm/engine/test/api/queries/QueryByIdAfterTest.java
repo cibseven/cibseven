@@ -16,10 +16,12 @@
  */
 package org.cibseven.bpm.engine.test.api.queries;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -29,7 +31,9 @@ import java.util.Set;
 import org.cibseven.bpm.engine.HistoryService;
 import org.cibseven.bpm.engine.ProcessEngineConfiguration;
 import org.cibseven.bpm.engine.RuntimeService;
+import org.cibseven.bpm.engine.exception.NotValidException;
 import org.cibseven.bpm.engine.history.HistoricVariableInstance;
+import org.cibseven.bpm.engine.history.HistoricVariableInstanceQuery;
 import org.cibseven.bpm.engine.impl.HistoricVariableInstanceQueryImpl;
 import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator;
 import org.cibseven.bpm.engine.test.Deployment;
@@ -132,6 +136,97 @@ public class QueryByIdAfterTest {
             "historic variable instance " + historicVariableInstance.getId() + " was not streamed");
       }
     }
+  }
+
+  @Test
+  @Deployment(resources = { "org/cibseven/bpm/engine/test/history/HistoricVariableInstanceTest.testSimple.bpmn20.xml" })
+  public void shouldStreamStableWithPageSizeMatchList() {
+    // given
+    startProcessInstancesByKey("myProc", 13);
+    List<String> listedIds = historicVariableIds(historyService.createHistoricVariableInstanceQuery()
+        .orderByVariableId().asc().list());
+    assertEquals(26, listedIds.size());
+
+    for (int pageSize : new int[] { 1, 7, 26, 2048 }) {
+      // when
+      List<String> streamedIds = new ArrayList<>();
+      historyService.createHistoricVariableInstanceQuery()
+          .streamStable(pageSize)
+          .forEach(historicVariableInstance -> streamedIds.add(historicVariableInstance.getId()));
+
+      // then
+      assertEquals(listedIds, streamedIds, "page size " + pageSize);
+    }
+  }
+
+  @Test
+  @Deployment(resources = { "org/cibseven/bpm/engine/test/history/HistoricVariableInstanceTest.testSimple.bpmn20.xml" })
+  public void shouldStreamStableWithPageSizeBeRobustAgainstConcurrentModifications() {
+    // given
+    int variableCount = 250;
+    int pageSize = 30;
+    startProcessInstancesByKey("myProc", variableCount / 2);
+
+    List<HistoricVariableInstance> before = historyService.createHistoricVariableInstanceQuery()
+        .orderByVariableId().asc().list();
+    assertEquals(variableCount, before.size());
+
+    // when two full pages are consumed
+    Iterator<HistoricVariableInstance> iterator = historyService.createHistoricVariableInstanceQuery()
+        .streamStable(pageSize).iterator();
+
+    Set<String> streamedIds = new HashSet<>();
+    for (int i = 0; i < 2 * pageSize; i++) {
+      assertTrue(iterator.hasNext());
+      streamedIds.add(iterator.next().getId());
+    }
+    assertEquals(2 * pageSize, streamedIds.size());
+
+    // and historic variables change before the next page is fetched
+    String notYetStreamedId = null;
+    for (HistoricVariableInstance historicVariableInstance : before) {
+      if (!streamedIds.contains(historicVariableInstance.getId())) {
+        notYetStreamedId = historicVariableInstance.getId();
+        break;
+      }
+    }
+    assertNotNull(notYetStreamedId);
+    historyService.deleteHistoricVariableInstance(notYetStreamedId);
+
+    startProcessInstancesByKey("myProc", 25);
+
+    // then
+    while (iterator.hasNext()) {
+      HistoricVariableInstance historicVariableInstance = iterator.next();
+      assertTrue(streamedIds.add(historicVariableInstance.getId()),
+          "historic variable instance " + historicVariableInstance.getId() + " was streamed more than once");
+    }
+
+    for (HistoricVariableInstance historicVariableInstance : before) {
+      if (!historicVariableInstance.getId().equals(notYetStreamedId)) {
+        assertTrue(streamedIds.contains(historicVariableInstance.getId()),
+            "historic variable instance " + historicVariableInstance.getId() + " was not streamed");
+      }
+    }
+  }
+
+  @Test
+  public void shouldStreamStableRejectPageSizeBelowOne() {
+    HistoricVariableInstanceQuery query = historyService.createHistoricVariableInstanceQuery();
+
+    for (int pageSize : new int[] { 0, -1 }) {
+      assertThatThrownBy(() -> query.streamStable(pageSize))
+          .isInstanceOf(NotValidException.class)
+          .hasMessageContaining("pageSize is not greater than 0");
+    }
+  }
+
+  private static List<String> historicVariableIds(List<HistoricVariableInstance> historicVariableInstances) {
+    List<String> ids = new ArrayList<>();
+    for (HistoricVariableInstance historicVariableInstance : historicVariableInstances) {
+      ids.add(historicVariableInstance.getId());
+    }
+    return ids;
   }
 
   private void startProcessInstancesByKey(String key, int numberOfInstances) {
