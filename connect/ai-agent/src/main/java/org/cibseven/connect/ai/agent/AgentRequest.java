@@ -123,8 +123,32 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest reasoningSummary(String reasoningSummary);
 
+  /**
+   * Optional. The most tokens the model may write in one answer, e.g. {@code "800"}; empty, nothing
+   * is sent. See {@link AgentConnector#PARAM_NAME_MAX_OUTPUT_TOKENS}.
+   */
+  AgentRequest maxOutputTokens(String maxOutputTokens);
+
+  /**
+   * Optional. The sampling temperature, e.g. {@code "0.2"}; empty, nothing is sent. See
+   * {@link AgentConnector#PARAM_NAME_TEMPERATURE}.
+   */
+  AgentRequest temperature(String temperature);
+
+  /**
+   * Optional. How long one attempt of a model call may take, as an ISO 8601 duration, e.g.
+   * {@code "PT90S"}. See {@link AgentConnector#PARAM_NAME_TIMEOUT}.
+   */
+  AgentRequest timeout(String timeout);
+
   /** Optional. JSON Schema of the answer. See {@link AgentConnector#PARAM_NAME_RESPONSE_SCHEMA}. */
   AgentRequest responseSchema(String responseSchema);
+
+  /**
+   * Optional. What a refused model call does: {@code "incident"}, the default, or {@code "error"}.
+   * See {@link AgentConnector#PARAM_NAME_ON_MODEL_REFUSAL}.
+   */
+  AgentRequest onModelRefusal(String onModelRefusal);
 
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
@@ -213,11 +237,43 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   String getReasoningSummary();
 
   /**
+   * The max output tokens, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a whole number of at least 1, naming the parameter
+   */
+  Integer getMaxOutputTokens();
+
+  /**
+   * The temperature, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a number of at least 0, naming the parameter
+   */
+  Double getTemperature();
+
+  /**
+   * The timeout of one attempt of a model call, or {@code null} when the parameter is not set or
+   * blank.
+   *
+   * @throws RuntimeException when it is not an ISO 8601 duration of more than zero, naming the
+   *     parameter
+   */
+  java.time.Duration getTimeout();
+
+  /**
    * The JSON Schema of the answer as text, or {@code null}. A map or list given instead, e.g. one a
    * script builds, is written as JSON. A {@code camunda:map} holds Strings only, so it cannot carry
    * {@code "additionalProperties": false} or {@code "minimum": 0}: give the schema as JSON text.
    */
   String getResponseSchema();
+
+  /**
+   * What a refused model call does: {@link AgentConnector#ON_MODEL_REFUSAL_INCIDENT} when the
+   * parameter is not set or blank, else {@link AgentConnector#ON_MODEL_REFUSAL_INCIDENT} or
+   * {@link AgentConnector#ON_MODEL_REFUSAL_ERROR} as it says, in any case.
+   *
+   * @throws RuntimeException when it is another value, naming the parameter and the values it takes
+   */
+  String getOnModelRefusal();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 

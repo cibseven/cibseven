@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -87,9 +88,11 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.service.AiServices;
@@ -106,6 +109,7 @@ import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.pgvector.PgVectorEmbeddingStore;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
@@ -239,6 +243,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     checkEndpoints(request);
     // Before anything is built or connected: a format or schema that cannot be used fails here.
     final StructuredAnswer requestedFormat = StructuredAnswer.of(request);
+    // The same for what a refused model call does: a value that is none of the two fails here.
+    final boolean refusalIsABpmnError =
+        AgentConnector.ON_MODEL_REFUSAL_ERROR.equals(request.getOnModelRefusal());
 
     List<Object> tools = resolveToolInstances(request);
     String baseUrl = resolveBaseUrl(request);
@@ -353,7 +360,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         request.reasoningEffort(reasoningEffort);
       }
 
-      ChatModel chatModel = createChatModel(request, apiKey, baseUrl, customHeaders);
+      // A call the provider refuses (blocked, or too long for the context window) fails with its code.
+      RejectionCheckingChatModel chatModel = new RejectionCheckingChatModel(
+          createChatModel(request, apiKey, baseUrl, customHeaders));
       // Taken at once, so the finally block writes the context and documents events recorded
       // below even when the invocation fails before the model is asked (CIB7-2156).
       auditListener = ProcessStarterToolContext.getActiveListener();
@@ -537,6 +546,23 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         });
       }
 
+      // A refusal that does not fail the job: a service task throws it as a BPMN error, and the
+      // agent of an agentic scope whose cibseven.agentic.onModelRefusal is outcome ends its turn
+      // with it. The transaction then commits, and with it what LangChain4j added to the
+      // conversation. The stored conversation is taken here and put back then, only where the
+      // refused call was the first of this invocation: what was added is the task's message, which
+      // nobody answered. Where a call before it was answered, the conversation stays as it is: it
+      // ends with the results of the tools that call ran, whose effects commit too, so a later
+      // call does not run them again. An agentic step makes one call, so its refusal always puts
+      // the conversation back. Otherwise the refusal fails the job, and the rollback takes what was
+      // added with it.
+      final boolean refusalThrown = refusalIsABpmnError && agenticScope == null;
+      final boolean refusalEndsTheTurn =
+          agenticScope != null && AgenticTurnRunner.endsTheTurnOnModelRefusal(agenticScope);
+      final List<ChatMessage> conversationBefore =
+          ((refusalThrown || refusalEndsTheTurn) && memoryId != null)
+              ? AgentChatMemoryStore.getStore().getMessages(memoryId) : null;
+
       Result<String> result;
       try {
         if (asText) {
@@ -569,6 +595,36 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
             availableTools(agenticScope, mcpClients, mcpClientPrefixes));
         Map<String, Object> aiMeta = buildOutputAiMeta();
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
+      } catch (ModelRejectedException e) {
+        if (!e.thrownBy(chatModel)) {
+          // Not this agent's refusal: an AI agent task that this agent ran as a tool, whose own
+          // model call the provider refused. It fails as any failed tool does: the job is retried
+          // and ends in an incident. Taken for this agent's own, it would end the turn or throw
+          // the BPMN error, and commit with the tool half run.
+          throw new AgentConnectorException("A tool failed: the model provider refused the tool's"
+              + " own model call. " + e.getMessage(), e);
+        }
+        // Back as it was only where no call of this invocation was answered before (see above).
+        boolean putBack = memoryId != null && !chatModel.answeredACall();
+        if (refusalEndsTheTurn) {
+          // The turn runner ends the turn with the refusal as its outcome, and logs it.
+          if (putBack) {
+            restoreConversation(memoryId, conversationBefore);
+          }
+          throw e;
+        }
+        if (!refusalThrown) {
+          // An incident, as any failed model call.
+          throw e;
+        }
+        if (putBack) {
+          restoreConversation(memoryId, conversationBefore);
+        }
+        // One line with the code and the provider's reason, as for an answer that is not the JSON
+        // asked for: nothing else in the log says why the process took the error path.
+        LOG.warn("The task throws the BPMN error '{}'{}: {}", e.code(), whereInTheProcess(),
+            e.getMessage());
+        throw new BpmnError(e.code(), e.getMessage());
       }
       String output = result.content();
 
@@ -584,8 +640,19 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         // not answered, and does so in the next step of the turn.
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
+      // The answer ends where the output token limit cut it. LENGTH is that limit only: an answer
+      // the content filter left incomplete, which the Responses API reports the same way, ended
+      // the call already (RejectionCheckingChatModel).
+      String cutAt = result.finishReason() == FinishReason.LENGTH
+          ? outputTokenLimit(request.getMaxOutputTokens()) : null;
       if (answerFormat.isJson()) {
-        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null);
+        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null, cutAt);
+      }
+      if (cutAt != null) {
+        // The text goes on as it is: whether half an answer will do is the process's to say. The
+        // log says why it ends in the middle.
+        LOG.warn("The model's answer was cut at {}: the task gets it as it is{}", cutAt,
+            whereInTheProcess());
       }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
@@ -627,24 +694,63 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@code invalidResponse}; the conversation, with the answer in it, is kept as after any turn. On
    * a service task it is a BPMN error, {@link AgentConnector#ERROR_CODE_INVALID_RESPONSE}, which an
    * error boundary event catches. The answer is in the chat log either way.
+   *
+   * <p>An answer the output token limit cut is seldom whole JSON. Its reason then says so first,
+   * so the modeler sees that the limit is what to change, not the instruction or the schema.
+   *
+   * @param cutAt the limit that cut the answer, as {@link #outputTokenLimit} says it, or
+   *     {@code null} when the answer is whole
    */
   static AgentResponse structured(String output, String memoryId, Map<String, Object> aiMeta,
-      StructuredAnswer answerFormat, boolean agenticTurn) {
+      StructuredAnswer answerFormat, boolean agenticTurn, String cutAt) {
     try {
       return new AgentResponseImpl(output, memoryId, aiMeta, false,
           answerFormat.parse(output), null);
     } catch (StructuredAnswer.InvalidAnswer e) {
+      String cutNote = (cutAt == null) ? "" : "The answer was cut at " + cutAt + ". ";
       // The reason only, without values of the answer: it may hold process data, which the log
       // does not get by default.
-      LOG.warn("{} The {}{}.", e.reason(), agenticTurn
+      LOG.warn("{}{} The {}{}.", cutNote, e.reason(), agenticTurn
           ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
           : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'",
           whereInTheProcess());
       LOG.debug("The invalid answer: {}", e.getMessage());
+      // Within the length the parser keeps a message to, as a String variable holds it.
+      String reason =
+          StructuredAnswer.cut(cutNote + e.getMessage(), StructuredAnswer.MESSAGE_CHARS);
       if (agenticTurn) {
-        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
+        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, reason);
       }
-      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
+      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, reason);
+    }
+  }
+
+  /**
+   * The output token limit that cut an answer, for a message: the field of the element template
+   * that sets it, and its value when it is set. Without one, the model's own limit cut it.
+   */
+  static String outputTokenLimit(Integer maxOutputTokens) {
+    return "the output token limit (Max output tokens"
+        + ((maxOutputTokens == null) ? "" : ": " + maxOutputTokens) + ")";
+  }
+
+  /**
+   * Puts the stored conversation of {@code memoryId} back as it was before this invocation, where
+   * its first model call was refused and the task throws the refusal as a BPMN error or the
+   * agentic turn ends with it. LangChain4j stores the task's message before it asks the model, and
+   * the transaction then commits; the message would stay, unanswered, and go to the model again
+   * with the next call of the conversation. Not called where a call of this invocation was
+   * answered before the refused one: the conversation then ends with the results of the tools
+   * that ran, a sequence the model takes, and keeps them. Done on the store itself, so the
+   * conversation is what the store held, whatever the memory window or the context block make of
+   * it. A conversation that was empty is removed, as there was none.
+   */
+  private static void restoreConversation(String memoryId, List<ChatMessage> before) {
+    ChatMemoryStore store = AgentChatMemoryStore.getStore();
+    if (before == null || before.isEmpty()) {
+      store.deleteMessages(memoryId);
+    } else {
+      store.updateMessages(memoryId, before);
     }
   }
 
@@ -2631,7 +2737,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * <p>Selects the OpenAI Responses API ({@link OpenAiResponsesChatModel}) when
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
-   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used.
+   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used, and
+   * so are the custom headers: the Responses API builder takes none, so its HTTP client
+   * adds them ({@link HeaderAddingHttpClientBuilder}).
    * By the time {@link #execute} calls this, the request already carries the effective
    * value from {@link #effectiveReasoningEffort} (request value, server default or the
    * built-in {@code none} fallback), so this method only reads it.
@@ -2641,6 +2749,11 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     String modelName = request.getModel();
     String reasoningEffort = request.getReasoningEffort();
     String reasoningSummary = request.getReasoningSummary();
+    // Read first: a wrong value refuses the call before anything is set up. Empty is null and
+    // is not sent at all, so the provider's default applies (newer models refuse a temperature).
+    Integer maxOutputTokens = request.getMaxOutputTokens();
+    Double temperature = request.getTemperature();
+    Duration timeout = request.getTimeout();
     AgentChatListener listener =
         new AgentChatListener(modelName, baseUrl, request.getPersistChatLog());
     // Make the listener reachable to @Tool classes so they can publish
@@ -2648,18 +2761,22 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     ProcessStarterToolContext.setActiveListener(listener);
 
     if (reasoningSummary != null && !reasoningSummary.isEmpty()) {
-      if (customHeaders != null && !customHeaders.isEmpty()) {
-        LOG.warn("'customHeaders' is ignored when 'reasoningSummary' is set: "
-            + "the OpenAI Responses API builder does not yet expose customHeaders.");
-      }
       OpenAiResponsesChatModel.Builder rb = OpenAiResponsesChatModel.builder()
           .apiKey(apiKey)
           .baseUrl(baseUrl)
           .modelName(modelName)
           .listeners(List.of(listener))
-          .reasoningSummary(reasoningSummary);
+          .reasoningSummary(reasoningSummary)
+          // This builder has neither customHeaders nor a timeout: its HTTP client has both.
+          .httpClientBuilder(responsesApiHttpClient(customHeaders, timeout));
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
+      }
+      if (maxOutputTokens != null) {
+        rb.maxOutputTokens(maxOutputTokens);
+      }
+      if (temperature != null) {
+        rb.temperature(temperature);
       }
       return rb.build();
     }
@@ -2680,7 +2797,34 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
       builder.reasoningEffort(reasoningEffort);
     }
+    if (maxOutputTokens != null) {
+      // max_completion_tokens: the older max_tokens is deprecated, and reasoning models refuse it.
+      builder.maxCompletionTokens(maxOutputTokens);
+    }
+    if (temperature != null) {
+      builder.temperature(temperature);
+    }
+    if (timeout != null) {
+      // Per attempt, connecting and reading; empty keeps LangChain4j's 60 seconds.
+      builder.timeout(timeout);
+    }
     return builder.build();
+  }
+
+  /**
+   * The HTTP client of the Responses API model: the custom headers, and the request's timeout for
+   * connecting and reading, or, when it is empty,
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_CONNECT_TIMEOUT} and
+   * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT}: LangChain4j sets no timeout
+   * there, and a stuck call would hold its job past the job's lock.
+   */
+  static HttpClientBuilder responsesApiHttpClient(Map<String, String> customHeaders,
+      Duration timeout) {
+    HttpClientBuilder http = new HeaderAddingHttpClientBuilder(customHeaders);
+    http.connectTimeout(timeout != null
+        ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_CONNECT_TIMEOUT);
+    http.readTimeout(timeout != null ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_TIMEOUT);
+    return http;
   }
 
   /** Internal value object describing one MCP server entry. */

@@ -639,6 +639,44 @@ public class AgenticReparseTest {
   }
 
   /**
+   * A literal model setting of the AI agent task that the connector would refuse, in a model
+   * deployed before the deployment checked it (CIB7-2941): parsed again, the task only logs and
+   * loads as it is; a new deployment of the model is refused. The engine that deployed it has the
+   * connectors but not this module's parse listener, as a node with an older build.
+   */
+  @Test
+  public void aWrongModelSettingOfTheAgentTaskOnlyLogsOnAParseAgain(TestInfo test) {
+    ProcessEngine before = engine(test, "before", new ConnectProcessEnginePlugin() {
+      @Override
+      public void preInit(ProcessEngineConfigurationImpl configuration) {
+        super.preInit(configuration);
+        configuration.getCustomPostBPMNParseListeners()
+            .removeIf(listener -> listener instanceof AgenticAdHocParseListener);
+      }
+    });
+    String model = process("agentTask", "<serviceTask id='summarize'><extensionElements>"
+        + connector(MESSAGE + input("temperature", "-1")) + "</extensionElements></serviceTask>");
+    deploy(before, model);
+    String definitionId = before.getRepositoryService().createProcessDefinitionQuery()
+        .singleResult().getId();
+    ProcessEngine on = engineWithTheAgent(test);
+    recordWarnings();
+
+    assertThat(scopeOf(on, definitionId, "summarize")).as("the task loads").isNotNull();
+
+    assertThat(warnings()).anySatisfy(warning -> assertThat(warning)
+        .contains("Process 'agentTask' (version 1, definition '" + definitionId)
+        .contains("is parsed again, not deployed, and a deployment of it would now be refused:"
+            + " Service task 'summarize', field 'Temperature': 'temperature' must be a number of"
+            + " at least 0, e.g. 0.2, but is '-1'.")
+        .contains("so 'summarize' loads as it is, and its model call fails on the setting when it"
+            + " runs."));
+    assertThatThrownBy(() -> deploy(on, model)).as("a new deployment is refused")
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize', field 'Temperature': ");
+  }
+
+  /**
    * Deploys the scope with the agent off and starts two instances; with the agent on, the model
    * loads and logs what a deployment would refuse, one instance is read and goes on, the other is
    * deleted, and a new deployment is still refused.
@@ -694,6 +732,9 @@ public class AgenticReparseTest {
     Consumer<ActivityImpl> withoutTheAgent = withoutTheAgent();
     String leftOutOfOnLimit = AgenticAdHocParseListener.ON_LIMIT + " is left out of 'adHoc', and"
         + " a limit ends it as any turn would";
+    String onModelRefusal = AgenticAdHocParseListener.PROPERTY_PREFIX + "onModelRefusal";
+    String leftOutOfOnModelRefusal = onModelRefusal + " is left out of 'adHoc', and a refused"
+        + " model call fails a step of it as any failed model call";
     String processVariablesLeftOut = AgenticAdHocParseListener.CONTEXT_VARIABLES + " and "
         + AgenticAdHocParseListener.OPTIONAL_CONTEXT_VARIABLES + " are left out of 'adHoc', and"
         + " its agent sees no process variables";
@@ -810,6 +851,11 @@ public class AgenticReparseTest {
             adHoc(properties(AgenticAdHocParseListener.ON_LIMIT, "error") + connector(MESSAGE),
                 "<userTask id='arbeit' />"),
             "no boundary error event on it catches", leftOutOfOnLimit, withoutOnLimit()),
+        Arguments.of("an unknown onModelRefusal",
+            adHoc(properties(onModelRefusal, "sometimes") + connector(MESSAGE),
+                "<userTask id='arbeit' />"),
+            "'sometimes' is not a value of " + onModelRefusal, leftOutOfOnModelRefusal,
+            without(onModelRefusal)),
         Arguments.of("an onLimit error an event sub process inside catches first",
             adHoc(properties(AgenticAdHocParseListener.ON_LIMIT, "error") + connector(MESSAGE),
                 "<userTask id='arbeit' />"
@@ -874,7 +920,13 @@ public class AgenticReparseTest {
                 + AgenticTurnRetry.DEFAULT_RETRY_TIME_CYCLE + "'",
             (Consumer<ActivityImpl>) scope -> assertThat(scope.getProperties()
                 .get(AgenticTurnRetry.RETRY_CONFIGURATION).getRetries()).as("the default's")
-                .isEqualTo(3)));
+                .isEqualTo(3)),
+        Arguments.of("a model setting the connector would refuse",
+            adHoc(connector(MESSAGE + input("timeout", "30s")), "<userTask id='arbeit' />"),
+            "Ad hoc sub process 'adHoc', field 'Timeout': 'timeout' must be an ISO 8601 duration"
+                + " of more than zero, e.g. PT90S, but is '30s'.",
+            "'adHoc' loads as it is, and a step of it fails on the setting when it runs",
+            tools("arbeit")));
   }
 
   /** The scope loads without the agent, as it was deployed. */
@@ -899,6 +951,16 @@ public class AgenticReparseTest {
       Map<String, String> properties =
           scope.getProperties().get(BpmnProperties.EXTENSION_PROPERTIES);
       assertThat(properties).doesNotContainKey(AgenticAdHocParseListener.ON_LIMIT);
+    };
+  }
+
+  /** The scope stays agentic, and its settings no longer carry {@code property}. */
+  protected static Consumer<ActivityImpl> without(String property) {
+    return scope -> {
+      assertThat(scope.getProperties().get(AdHocToolDescriptor.CATALOG)).isNotNull();
+      Map<String, String> properties =
+          scope.getProperties().get(BpmnProperties.EXTENSION_PROPERTIES);
+      assertThat(properties).doesNotContainKey(property);
     };
   }
 
