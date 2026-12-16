@@ -5,8 +5,21 @@
 
   <dependencies>
     <module name="java.base" />
+    <module name="java.logging" />
     <module name="java.management" />
+    <module name="jdk.management" />
     <module name="jdk.unsupported" />
     <module name="org.graalvm.truffle.truffle-api" services="export" export="true" />
+    <!-- The compiler interfaces (com.oracle.truffle.compiler.*) must come from one place only. A GraalVM JDK has its own copy,
+         used by its Graal compiler (jdk.graal.compiler); taking ours instead fails with a ClassCastException when that compiler
+         runs in the heap (-XX:-UseJVMCINativeLibrary). So the JDK's module goes first; on other JDKs it does not exist and ours is used. -->
+    <module name="org.graalvm.truffle.compiler" optional="true" />
+    <module name="org.graalvm.truffle.truffle-compiler" />
+    <!-- required by the module-info of truffle-runtime, although none of its classes uses it in 25.0.1 -->
+    <module name="org.graalvm.sdk.jniutils" />
+    <!-- in the boot layer only with -XX:+EnableJVMCI (or on a GraalVM JDK); otherwise Truffle falls back to its interpreter -->
+    <module name="jdk.internal.vm.ci" optional="true" />
+    <!-- Truffle's JFR events (JFRListener, ProviderImpl); "requires static" in its module-info -->
+    <module name="jdk.jfr" optional="true" />
   </dependencies>
 </module>
