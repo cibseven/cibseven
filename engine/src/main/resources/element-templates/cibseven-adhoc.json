@@ -3,6 +3,10 @@
   "name": "CIB seven - Ad Hoc Sub Process",
   "id": "org.cibseven.bpm.AdHocSubProcess",
   "version": 1,
+  "category": {
+    "id": "cibseven",
+    "name": "CIB seven"
+  },
   "description": "Without an AI agent: starts chosen activities on entry and collects a result from each completed activity.",
   "documentationRef": "https://docs.cibseven.org/manual/latest/reference/bpmn20/subprocesses/ad-hoc-subprocess/#camunda-extensions",
   "icon": {

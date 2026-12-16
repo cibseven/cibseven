@@ -82,6 +82,20 @@ public class AdHocElementTemplateTest extends PluggableProcessEngineTest {
   }
 
   /**
+   * A modeler's template chooser that groups templates by their category lists this template with the other
+   * templates of CIB seven, under "CIB seven".
+   */
+  @Test
+  public void itIsInTheCibSevenCategory() throws IOException {
+    JsonObject template = template();
+
+    assertThat(template.has("category")).as("the template has a category").isTrue();
+    JsonObject category = template.getAsJsonObject("category");
+    assertThat(category.get("id").getAsString()).isEqualTo("cibseven");
+    assertThat(category.get("name").getAsString()).isEqualTo("CIB seven");
+  }
+
+  /**
    * The Modeler shows the reference of the element from the template's header and from the template chooser; the
    * reference explains how to write the result expression, which the field's tooltip only names.
    */
