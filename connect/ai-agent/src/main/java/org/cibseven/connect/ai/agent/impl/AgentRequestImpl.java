@@ -147,6 +147,24 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
     return this;
   }
 
+  @Override
+  public AgentRequest maxOutputTokens(String maxOutputTokens) {
+    setRequestParameter(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS, maxOutputTokens);
+    return this;
+  }
+
+  @Override
+  public AgentRequest temperature(String temperature) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TEMPERATURE, temperature);
+    return this;
+  }
+
+  @Override
+  public AgentRequest timeout(String timeout) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT, timeout);
+    return this;
+  }
+
   // ── Chat memory setters ────────────────────────────────────────────────────
 
   @Override
@@ -363,6 +381,88 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   @Override
   public String getReasoningSummary() {
     return getRequestParameter(AgentConnector.PARAM_NAME_REASONING_SUMMARY);
+  }
+
+  @Override
+  public Integer getMaxOutputTokens() {
+    String text = settingText(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS);
+    if (text == null) {
+      return null;
+    }
+    try {
+      // A decimal of a whole value counts: an expression such as ${1600 / 2} gives 800.0.
+      java.math.BigDecimal value = new java.math.BigDecimal(text);
+      if (value.signum() > 0 && value.stripTrailingZeros().scale() <= 0
+          && value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
+        return value.intValueExact();
+      }
+    } catch (NumberFormatException | ArithmeticException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS
+        + "' must be a whole number of at least 1, e.g. 800, but is '" + text + "'.");
+  }
+
+  @Override
+  public Double getTemperature() {
+    String text = settingText(AgentConnector.PARAM_NAME_TEMPERATURE);
+    if (text == null) {
+      return null;
+    }
+    try {
+      double value = Double.parseDouble(text);
+      if (value >= 0 && Double.isFinite(value)) {
+        return value;
+      }
+    } catch (NumberFormatException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TEMPERATURE
+        + "' must be a number of at least 0, e.g. 0.2, but is '" + text + "'.");
+  }
+
+  @Override
+  public java.time.Duration getTimeout() {
+    String text = settingText(AgentConnector.PARAM_NAME_TIMEOUT);
+    if (text == null) {
+      return null;
+    }
+    try {
+      java.time.Duration value = java.time.Duration.parse(text);
+      if (!value.isNegative() && !value.isZero()) {
+        return value;
+      }
+    } catch (java.time.format.DateTimeParseException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TIMEOUT
+        + "' must be an ISO 8601 duration of more than zero, e.g. PT90S, but is '" + text + "'.");
+  }
+
+  /**
+   * A model setting as text, trimmed, or {@code null} when it is not set or blank: the template
+   * writes an empty field as an empty text, and an expression may give a number. White space and
+   * space characters count as blank at either end, a no-break space pasted into the field too.
+   */
+  private String settingText(String name) {
+    Object value = getRequestParameter(name);
+    if (value == null) {
+      return null;
+    }
+    String text = value.toString();
+    int start = 0;
+    int end = text.length();
+    while (start < end && isBlank(text.codePointAt(start))) {
+      start += Character.charCount(text.codePointAt(start));
+    }
+    while (end > start && isBlank(text.codePointBefore(end))) {
+      end -= Character.charCount(text.codePointBefore(end));
+    }
+    return start == end ? null : text.substring(start, end);
+  }
+
+  private static boolean isBlank(int codePoint) {
+    return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint);
   }
 
   // ── Chat memory getters ────────────────────────────────────────────────────

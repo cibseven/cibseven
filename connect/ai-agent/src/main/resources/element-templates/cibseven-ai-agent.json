@@ -22,7 +22,8 @@
     { "id": "agent",  "label": "Agent"  },
     { "id": "tools",  "label": "Tools"  },
     { "id": "memory", "label": "Memory" },
-    { "id": "rag",    "label": "RAG"    }
+    { "id": "rag",    "label": "RAG"    },
+    { "id": "model",  "label": "Model settings" }
   ],
   "properties": [],
   "scopes": [
@@ -206,7 +207,7 @@
           "label": "Reasoning summary",
           "type": "String",
           "group": "agent",
-          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers, and sends no custom HTTP headers.",
+          "description": "For OpenAI reasoning models: auto, concise or detailed. When set, the agent uses the Responses API, which not every provider offers.",
           "placeholder": "auto",
           "binding": {
             "type": "camunda:inputParameter",
@@ -410,6 +411,39 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "embeddingModelName"
+          }
+        },
+        {
+          "label": "Max output tokens",
+          "type": "String",
+          "group": "model",
+          "description": "The most tokens the model may write in one answer, e.g. 800. A reasoning model's reasoning counts too and can use it all: allow several thousand. Empty: the provider's limit. A longer answer is cut off.",
+          "placeholder": "800",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "maxOutputTokens"
+          }
+        },
+        {
+          "label": "Timeout",
+          "type": "String",
+          "group": "model",
+          "description": "How long one attempt of a model call may wait for the answer to start, as an ISO 8601 duration, e.g. PT90S. Empty: 60 seconds, or 4 minutes with Reasoning summary. Without Reasoning summary a call is tried up to three times. As a job, the whole task, every model and tool call of it, must finish within the job lock time, 5 minutes by default.",
+          "placeholder": "PT90S",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "timeout"
+          }
+        },
+        {
+          "label": "Temperature",
+          "type": "String",
+          "group": "model",
+          "description": "Lower is steadier, e.g. 0.2. Empty: not sent. Many reasoning models, newer Claude models among them, refuse any value but their default: leave it empty for them.",
+          "placeholder": "0.2",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "temperature"
           }
         },
         {
