@@ -18,6 +18,10 @@
 <!-- The contents of this file will be loaded for each web application -->
 <Context antiResourceLocking="true">
 
+    <!-- Overrides Tomcat's default true: scanning the ~170 MB of server lib JARs costs ~7 s per deployment
+         and is not needed, Tomcat loads container SCIs via the service loader and still scans WEB-INF/lib -->
+    <JarScanner scanClassPath="false" />
+
     <!-- Default set of monitored resources. If one of these changes, the    -->
     <!-- web application will be reloaded.                                   -->
     <WatchedResource>WEB-INF/web.xml</WatchedResource>

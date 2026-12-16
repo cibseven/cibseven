@@ -54,6 +54,7 @@ public class DefaultConfigurationTest extends MockedTest {
     verify(clientBuilder, never()).disableAutoFetching();
     verify(clientBuilder, never()).disableBackoffStrategy();
     verify(clientBuilder, never()).lockDuration(anyLong());
+    verify(clientBuilder, never()).customizeHttpClient(any()); // no timeout attributes
     verify(clientBuilder, never()).dateFormat(anyString());
     verify(clientBuilder, never()).defaultSerializationFormat(anyString());
     verify(clientBuilder).build();

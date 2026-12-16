@@ -32,6 +32,10 @@ import org.cibseven.bpm.engine.delegate.VariableScope;
 import org.cibseven.bpm.engine.impl.Condition;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.AdHocSubProcessActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.CallableElementActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ClassDelegateActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.CustomActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ExternalTaskActivityBehavior;
+import org.cibseven.bpm.engine.impl.bpmn.behavior.ServiceTaskDelegateExpressionActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.behavior.ParallelMultiInstanceActivityBehavior;
 import org.cibseven.bpm.engine.impl.bpmn.helper.BpmnProperties;
@@ -186,12 +190,17 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    */
   protected static final AgenticToolEndRecorder RECORDER = new AgenticToolEndRecorder();
 
+  /** Stateless too: records uncaught errors thrown from no operation (CIB7-2438). */
+  protected static final AgenticUncaughtErrorRecorder UNCAUGHT_ERROR_RECORDER =
+      new AgenticUncaughtErrorRecorder();
+
   /**
    * An AI agent service task: records the names of its connector's output parameters
    * ({@link #AGENT_TASK_OUTPUTS}). Nothing else of the task changes.
    */
   @Override
   public void parseServiceTask(Element serviceTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
     Element connector = BpmnParseUtil.findCamundaExtensionElement(serviceTaskElement, "connector");
     if (!AgenticTurnRunner.AGENT_CONNECTOR_ID.equals(connectorId(connector))) {
       return;
@@ -206,6 +215,64 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       names.add(parameter.attribute("name"));
     }
     activity.getProperties().set(AGENT_TASK_OUTPUTS, names);
+  }
+
+  /** A person may end a user task with a BPMN error (see {@link #recordUncaughtErrorsOfWorkers}). */
+  @Override
+  public void parseUserTask(Element userTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    addUncaughtErrorRecorder(activity);
+  }
+
+  @Override
+  public void parseSendTask(Element sendTaskElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  @Override
+  public void parseBusinessRuleTask(Element businessRuleTaskElement, ScopeImpl scope,
+      ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  /** A message intermediate throw event may be an external task, or a delegate, too. */
+  @Override
+  public void parseIntermediateThrowEvent(Element intermediateEventElement, ScopeImpl scope,
+      ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  /** A message end event may be an external task, or a delegate, too. */
+  @Override
+  public void parseEndEvent(Element endEventElement, ScopeImpl scope, ActivityImpl activity) {
+    recordUncaughtErrorsOfWorkers(activity);
+  }
+
+  /**
+   * Adds the recorder to activities that may throw a BPMN error from no operation (CIB7-2438):
+   * external tasks, class and delegate expression delegates, and custom behaviours, the behaviours
+   * that may be signalled.
+   * User tasks get it in {@link #parseUserTask}. In every process: a call activity tool may call
+   * it.
+   */
+  protected static void recordUncaughtErrorsOfWorkers(ActivityImpl activity) {
+    Object behavior = activity.getActivityBehavior();
+    if (behavior instanceof ExternalTaskActivityBehavior
+        || behavior instanceof ClassDelegateActivityBehavior
+        || behavior instanceof ServiceTaskDelegateExpressionActivityBehavior
+        || behavior instanceof CustomActivityBehavior) {
+      addUncaughtErrorRecorder(activity);
+    }
+  }
+
+  /**
+   * The uncaught-error recorder on the end of {@code activity}, once, and first: an end listener
+   * of the model may throw an error that a boundary event catches, which drops the pending note.
+   */
+  protected static void addUncaughtErrorRecorder(ActivityImpl activity) {
+    if (!activity.getBuiltInListeners(ExecutionListener.EVENTNAME_END)
+        .contains(UNCAUGHT_ERROR_RECORDER)) {
+      activity.addBuiltInListener(ExecutionListener.EVENTNAME_END, UNCAUGHT_ERROR_RECORDER, 0);
+    }
   }
 
   @Override
@@ -358,6 +425,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       recordInterruptions(child);
     }
 
+    // Tell the agent when a tool ends in a BPMN error nothing catches (CIB7-2438).
+    recordUncaughtErrors(activity);
+
     // How a failed turn is retried: the scope's cycle, the engine's, or a default that is not
     // immediate (CIB7-2149). A cycle that cannot be read refuses the deployment; on a parse
     // again the next one in that order retries the turns instead (CIB7-2367).
@@ -399,12 +469,16 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
           && !(definition instanceof AgenticCaughtError)) {
         definition = new AgenticCaughtError(definition, attachedTo);
       }
-      watched |= definition instanceof AgenticCaughtError;
+      // The watch on a nested agentic scope is about its own tools, not about it as a tool here.
+      watched |= definition instanceof AgenticCaughtError
+          && !((AgenticCaughtError) definition).isOnScope();
       replaced.add(definition);
     }
     if (!watched) {
-      // Last, since it catches nothing: an error is offered to it only after every handler here.
+      // Last but for a scope's own watch, since it catches nothing: an error is offered to it only
+      // after every handler here. Sorted as the parser sorts, so a scope's watch stays last.
       replaced.add(AgenticCaughtError.watch(attachedTo, child));
+      Collections.sort(replaced, ErrorEventDefinition.comparator);
     }
     attachedTo.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, replaced);
     if (!AgenticToolEndRecorder.ERROR.equals(kind)) {
@@ -412,6 +486,45 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     }
     // Records an error where it cancels, and forgets any interruption once the activity completes.
     addRecorder(attachedTo, ExecutionListener.EVENTNAME_END);
+  }
+
+  /**
+   * Adds the watch ({@link AgenticCaughtError#watchScope}) as the last error definition of the
+   * agentic scope {@code scope}, so every real handler catches first.
+   */
+  protected static void recordUncaughtErrors(ActivityImpl scope) {
+    ActivityImpl leaf = firstLeaf(scope);
+    if (leaf == null) {
+      return;
+    }
+    List<ErrorEventDefinition> definitions = new ArrayList<ErrorEventDefinition>();
+    for (ErrorEventDefinition definition : scope.getProperties()
+        .get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+      // Parsed again: the watch from before is replaced, not added a second time.
+      if (!(definition instanceof AgenticCaughtError
+          && ((AgenticCaughtError) definition).isOnScope())) {
+        definitions.add(definition);
+      }
+    }
+    definitions.add(AgenticCaughtError.watchScope(scope, leaf));
+    // Sorted as the parser sorts: the watch's precedence puts it last.
+    Collections.sort(definitions, ErrorEventDefinition.comparator);
+    scope.getProperties().set(BpmnProperties.ERROR_EVENT_DEFINITIONS, definitions);
+  }
+
+  /**
+   * The first activity inside {@code scope}, depth first, that contains none and has an id, or
+   * null. An id: the engine looks the handler up by it, and fails the propagation without one.
+   */
+  protected static ActivityImpl firstLeaf(ScopeImpl scope) {
+    for (ActivityImpl child : scope.getActivities()) {
+      ActivityImpl leaf = !child.getActivities().isEmpty() ? firstLeaf(child)
+          : (child.getId() == null) ? null : child;
+      if (leaf != null) {
+        return leaf;
+      }
+    }
+    return null;
   }
 
   /** The recorder on {@code activity} for {@code event}, once, however many events need it. */
