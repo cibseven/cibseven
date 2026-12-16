@@ -27,16 +27,16 @@ import java.util.Optional;
 public interface CamundaEngineConfig {
 
   /**
-   * The Camunda ProcessEngineConfiguration properties. For more details,
-   * @see <a href="https://docs.camunda.org/manual/latest/reference/deployment-descriptors/tags/process-engine/#configuration-properties">Process Engine Configuration Properties</a>.
+   * The CIB seven ProcessEngineConfiguration properties. For more details,
+   * @see <a href="https://docs.cibseven.org/manual/latest/reference/deployment-descriptors/tags/process-engine/#configuration-properties">Process Engine Configuration Properties</a>.
    */
   Map<String, String> genericConfig();
 
   /**
-   * The Camunda JobExecutor config. It provides available job acquisition thread configuration
+   * The CIB seven JobExecutor config. It provides available job acquisition thread configuration
    * properties. These properties only take effect in a Quarkus environment.
    *
-   * The JobExecutor is responsible for running Camunda jobs.
+   * The JobExecutor is responsible for running CIB seven jobs.
    */
   CamundaJobExecutorConfig jobExecutor();
 
