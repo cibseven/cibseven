@@ -234,7 +234,7 @@
           "label": "Tool classes",
           "type": "Text",
           "group": "tools",
-          "description": "Class names of @Tool beans the agent may call, separated by commas. Built in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool starts a process by its key, polls until it ends or its retries run out (about 10 seconds by default) and returns its variables and whether it ended; without read access to that process it reports ended too early. On an ad hoc sub process use the template \"CIB seven AI Agent (ad hoc sub process)\": its activities become the agent's tools.",
+          "description": "Class names of @Tool beans the agent may call, separated by commas. Built in: org.cibseven.connect.ai.agent.impl.ProcessStarterTool starts a process by its key, polls until it ends or its retries run out (about 10 seconds by default) and returns its variables and whether it ended; without read access to that process it reports ended too early. On an ad hoc sub process use the template \"CIB seven - AI Agent Ad Hoc Sub Process\": its activities become the agent's tools.",
           "placeholder": "org.cibseven.connect.ai.agent.impl.ProcessStarterTool,com.example.MyTool,com.example.AnotherTool",
           "binding": {
             "type": "camunda:inputParameter",

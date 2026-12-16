@@ -36,6 +36,9 @@ import static org.cibseven.bpm.client.spring.annotation.ExternalTaskSubscription
     disableAutoFetching = true,
     disableBackoffStrategy = true,
     lockDuration = 4444,
+    connectTimeout = 3333,
+    responseTimeout = 16666, // above asyncResponseTimeout, as required
+    connectionRequestTimeout = 7777,
     dateFormat = "date-format",
     defaultSerializationFormat = "default-serialization-format"
 )

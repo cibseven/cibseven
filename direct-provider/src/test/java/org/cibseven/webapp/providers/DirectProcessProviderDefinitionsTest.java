@@ -26,9 +26,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayInputStream;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -38,6 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.cibseven.bpm.engine.AuthorizationException;
+import org.cibseven.bpm.engine.BadUserRequestException;
 import org.cibseven.bpm.engine.HistoryService;
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.runtime.Incident;
@@ -363,6 +367,107 @@ public class DirectProcessProviderDefinitionsTest {
 		when(repositoryService.getProcessDefinition("id-1")).thenThrow(denied);
 
 		assertThatThrownBy(() -> processProvider.findProcessById("id-1", Optional.empty(), user)).isSameAs(denied);
+	}
+
+	@Test
+	void findProcessDefinitionNames_asksForAllIdsInOneQuery() {
+		// two versions of a short key and a long key, whose id is a plain UUID (CIB7-2246)
+		ProcessDefinition v1 = mockDefinition("order:1:aaa", "order", "Order (v1)", 1);
+		ProcessDefinition v2 = mockDefinition("order:2:bbb", "order", "Order (v2)", 2);
+		ProcessDefinition longKey = mockDefinition("0f8e2c4a-uuid", "a-very-long-key", "Long (v1)", 1);
+		when(definitionQuery.listPage(0, 3)).thenReturn(List.of(v1, v2, longKey));
+
+		Map<String, String> names = processProvider.findProcessDefinitionNames(
+			List.of("order:1:aaa", "order:2:bbb", "0f8e2c4a-uuid"), user);
+
+		assertThat(names).isEqualTo(Map.of(
+			"order:1:aaa", "Order (v1)", "order:2:bbb", "Order (v2)", "0f8e2c4a-uuid", "Long (v1)"));
+		verify(repositoryService).createProcessDefinitionQuery();
+		verify(definitionQuery).processDefinitionIdIn("order:1:aaa", "order:2:bbb", "0f8e2c4a-uuid");
+		verify(repositoryService, never()).getProcessDefinition(any());
+	}
+
+	@Test
+	void findProcessDefinitionNames_asksForABoundedPage() {
+		// with queryMaxResultsLimit set, the engine refuses an unbounded list() for an authenticated user
+		when(definitionQuery.list()).thenThrow(new BadUserRequestException("An unbound number of results is forbidden!"));
+		ProcessDefinition v1 = mockDefinition("order:1:aaa", "order", "Order (v1)", 1);
+		when(definitionQuery.listPage(0, 2)).thenReturn(List.of(v1));
+
+		assertThat(processProvider.findProcessDefinitionNames(List.of("order:1:aaa", "order:2:bbb"), user))
+			.containsOnlyKeys("order:1:aaa");
+		verify(definitionQuery, never()).list();
+	}
+
+	@Test
+	void findProcessDefinitionNames_leavesOutWhatTheQueryDoesNotReturn() {
+		// the engine filters out the definitions the user may not read, and deleted ones
+		ProcessDefinition readable = mockDefinition("order:1:aaa", "order", "Order (v1)", 1);
+		when(definitionQuery.listPage(0, 2)).thenReturn(List.of(readable));
+
+		assertThat(processProvider.findProcessDefinitionNames(List.of("order:1:aaa", "secret:1:ccc"), user))
+			.containsOnlyKeys("order:1:aaa");
+	}
+
+	@Test
+	void findProcessDefinitionNames_keepsANamelessDefinitionWithANullName() {
+		ProcessDefinition nameless = mockDefinition("order:1:aaa", "order", null, 1);
+		when(definitionQuery.listPage(0, 1)).thenReturn(List.of(nameless));
+
+		assertThat(processProvider.findProcessDefinitionNames(List.of("order:1:aaa"), user))
+			.containsOnlyKeys("order:1:aaa").containsEntry("order:1:aaa", null);
+	}
+
+	@Test
+	void findProcessDefinitionNames_dropsNullEmptyAndRepeatedIds() {
+		// processDefinitionIdIn would reject the whole array for one null element
+		ProcessDefinition v1 = mockDefinition("order:1:aaa", "order", "Order (v1)", 1);
+		when(definitionQuery.listPage(0, 1)).thenReturn(List.of(v1));
+
+		assertThat(processProvider.findProcessDefinitionNames(Arrays.asList("order:1:aaa", null, "", "order:1:aaa"), user))
+			.containsOnlyKeys("order:1:aaa");
+		verify(definitionQuery).processDefinitionIdIn("order:1:aaa");
+	}
+
+	@Test
+	void findProcessDefinitionNames_skipsTheQueryForNoIds() {
+		assertThat(processProvider.findProcessDefinitionNames(List.of(), user)).isEmpty();
+		assertThat(processProvider.findProcessDefinitionNames(null, user)).isEmpty();
+		assertThat(processProvider.findProcessDefinitionNames(Arrays.asList(null, ""), user)).isEmpty();
+
+		verify(repositoryService, never()).createProcessDefinitionQuery();
+	}
+
+	@Test
+	void findProcessDefinitionNames_wrapsEngineFailureInSystemException() {
+		when(definitionQuery.listPage(0, 1)).thenThrow(new ProcessEngineException("database down"));
+
+		assertThatThrownBy(() -> processProvider.findProcessDefinitionNames(List.of("order:1:aaa"), user))
+			.isInstanceOf(SystemException.class)
+			.hasMessageContaining("order:1:aaa")
+			.hasCauseInstanceOf(ProcessEngineException.class);
+	}
+
+	@Test
+	void findProcessDefinitionNames_passesAMissingPermissionOn() {
+		AuthorizationException denied = new AuthorizationException("denied");
+		when(definitionQuery.listPage(0, 1)).thenThrow(denied);
+
+		assertThatThrownBy(() -> processProvider.findProcessDefinitionNames(List.of("order:1:aaa"), user)).isSameAs(denied);
+	}
+
+	@Test
+	void findProcessDefinitionNames_overridesTheInterfaceMethod() throws Exception {
+		// the method has no @Override, so a signature change in cibseven-interfaces would silently bring back
+		// the interface's default, one findProcessById per id
+		Method declared = Arrays.stream(IProcessProvider.class.getMethods())
+			.filter(method -> method.getName().equals("findProcessDefinitionNames"))
+			.findFirst().orElse(null);
+		assumeTrue(declared != null, "this cibseven-interfaces build has no findProcessDefinitionNames yet");
+
+		Method implemented = DirectProcessProvider.class.getMethod(declared.getName(), declared.getParameterTypes());
+		assertThat(implemented.getDeclaringClass()).isEqualTo(DirectProcessProvider.class);
+		assertThat(implemented.getReturnType()).isEqualTo(declared.getReturnType());
 	}
 
 	@Test

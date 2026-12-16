@@ -29,7 +29,7 @@
     <license.includeTransitiveDependencies>false</license.includeTransitiveDependencies>
 
     <!-- These properties are used in both the BOM as well as camunda-parent and subprojects -->
-    <version.mybatis>3.5.15</version.mybatis>
+    <version.mybatis>3.5.20</version.mybatis>
     <version.joda-time>2.12.5</version.joda-time>
     <version.uuid-generator>4.3.0</version.uuid-generator>
     <!-- json-path 3.0.0 is the first release with the Jackson 3 providers Spin JSON uses
@@ -42,7 +42,7 @@
     <!-- Version for cibseven-webclient-web and cibseven-interfaces -->
     <cibseven-webapp.version>${project.version}</cibseven-webapp.version>
     <!-- Version for cibseven-mcp-restapi -->
-    <cibseven-mcp-restapi.version>0.0.6</cibseven-mcp-restapi.version>
+    <cibseven-mcp-restapi.version>0.0.7</cibseven-mcp-restapi.version>
     <!-- swagger-core-jakarta (and -models, -annotations) of springdoc in cibseven-webclient (springdoc 3.1.0).
          Run ships it in internal/webapps/ (webclient) and in configuration/userlib-ai/ (MCP REST API, and the
          annotations for Spring AI); both folders must have the same version, because userlib-ai/ comes first

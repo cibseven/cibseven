@@ -24,8 +24,10 @@ import org.cibseven.bpm.engine.cdi.impl.util.ProgrammaticBeanLookup;
 
 
 /**
- * Resolver wrapping an instance of jakarta.el.ELResolver obtained from the
- * {@link BeanManager}. Allows the process engine to resolve Cdi-Beans.
+ * Resolves CDI beans by name for the first member of an expression, e.g. the bean in
+ * {@code ${bean.method()}}. Everything else is left to the other resolvers of the composite
+ * resolver: the resolver of {@link BeanManager#getELResolver()} resolves nothing beyond bean
+ * names in Weld and OpenWebBeans, and Quarkus ArC does not implement that method (CIB7-3041).
  *
  * @author Daniel Meyer
  */
@@ -35,23 +37,14 @@ public class CdiResolver extends ELResolver {
     return BeanManagerLookup.getBeanManager();
   }
 
-  // BeanManager#getELResolver is deprecated for removal since CDI 4.1 (Jakarta EE 11) in favour of
-  // ELAwareBeanManager (jakarta.enterprise.cdi-el-api). It still works on CDI 4.0 and 4.1 containers.
-  @SuppressWarnings("removal")
-  protected jakarta.el.ELResolver getWrappedResolver() {
-    BeanManager beanManager = getBeanManager();
-    jakarta.el.ELResolver resolver = beanManager.getELResolver();
-    return resolver;
-  }
-
   @Override
   public Class< ? > getCommonPropertyType(ELContext context, Object base) {
-    return getWrappedResolver().getCommonPropertyType(wrapContext(context), base);
+    return null;
   }
 
   @Override
   public Class< ? > getType(ELContext context, Object base, Object property) {
-    return getWrappedResolver().getType(wrapContext(context), base, property);
+    return null;
   }
 
   @Override
@@ -70,19 +63,34 @@ public class CdiResolver extends ELResolver {
 
   @Override
   public boolean isReadOnly(ELContext context, Object base, Object property) {
-    return getWrappedResolver().isReadOnly(wrapContext(context), base, property);
+    return false;
   }
 
   @Override
   public void setValue(ELContext context, Object base, Object property, Object value) {
-    getWrappedResolver().setValue(wrapContext(context), base, property, value);
+    // not resolved here, same as in Weld and OpenWebBeans
   }
 
   @Override
   public Object invoke(ELContext context, Object base, Object method, java.lang.Class< ? >[] paramTypes, Object[] params) {
-    return getWrappedResolver().invoke(wrapContext(context), base, method, paramTypes, params);
+    // not resolved here; JuelBeanELResolver performs the call
+    return null;
   }
 
+  /**
+   * @deprecated no longer used by this class; Quarkus ArC does not implement
+   *             {@link BeanManager#getELResolver()} and CDI 4.1 deprecates it for removal.
+   */
+  @Deprecated(forRemoval = true)
+  @SuppressWarnings("removal")
+  protected jakarta.el.ELResolver getWrappedResolver() {
+    BeanManager beanManager = getBeanManager();
+    jakarta.el.ELResolver resolver = beanManager.getELResolver();
+    return resolver;
+  }
+
+  /** @deprecated no longer used by this class, see {@link #getWrappedResolver()}. */
+  @Deprecated(forRemoval = true)
   protected jakarta.el.ELContext wrapContext(ELContext context) {
     return new ElContextDelegate(context, getWrappedResolver());
   }

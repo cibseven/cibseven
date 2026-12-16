@@ -16,6 +16,9 @@
  */
 package org.cibseven.bpm.engine.test.bpmn.mail;
 
+import java.io.IOException;
+import java.net.ServerSocket;
+
 import org.cibseven.bpm.engine.impl.test.TestLogger;
 import org.cibseven.bpm.engine.test.util.PluggableProcessEngineTest;
 import org.junit.jupiter.api.AfterEach;
@@ -33,38 +36,33 @@ public abstract class EmailTestCase extends PluggableProcessEngineTest {
 
   protected Wiser wiser;
 
+  protected int originalMailServerPort;
+
   @BeforeEach
   public void setUp() throws Exception {
+    // A free port of its own instead of the configured one: test JVMs that run in parallel
+    // would otherwise wait for each other's mail server on the same port.
+    originalMailServerPort = processEngineConfiguration.getMailServerPort();
+    int port = findFreePort();
+    processEngineConfiguration.setMailServerPort(port);
 
-
-    int port = processEngineConfiguration.getMailServerPort();
-
-    boolean serverUpAndRunning = false;
-    while (!serverUpAndRunning) {
-      wiser = new Wiser();
-      wiser.setPort(port);
-
-      try {
-        LOG.info("Starting Wiser mail server on port: " + port);
-        wiser.start();
-        serverUpAndRunning = true;
-        LOG.info("Wiser mail server listening on port: " + port);
-      } catch (RuntimeException e) { // Fix for slow port-closing Jenkins
-        if (e.getMessage().toLowerCase().contains("BindException")) {
-          Thread.sleep(250L);
-        }
-      }
-    }
+    wiser = new Wiser();
+    wiser.setPort(port);
+    LOG.info("Starting Wiser mail server on port: " + port);
+    wiser.start();
+    LOG.info("Wiser mail server listening on port: " + port);
   }
 
   @AfterEach
   public void tearDown() throws Exception {
     wiser.stop();
+    processEngineConfiguration.setMailServerPort(originalMailServerPort);
+  }
 
-    // Fix for slow Jenkins
-    Thread.sleep(250L);
-
-
+  protected static int findFreePort() throws IOException {
+    try (ServerSocket socket = new ServerSocket(0)) {
+      return socket.getLocalPort();
+    }
   }
 
 }
