@@ -2648,10 +2648,10 @@ url: https://jspecify.dev/
 license: Apache-2.0
 license url: https://opensource.org/licenses/Apache-2.0
 ========================================================================
-org.mybatis:mybatis:3.5.20
+org.mybatis:mybatis:3.5.15
 name: mybatis
 description: The MyBatis SQL mapper framework makes it easier to use a relational database with object-oriented applications. MyBatis couples objects with stored procedures or SQL statements using a XML descriptor or annotations. Simplicity is the biggest advantage of the MyBatis data mapper over object relational mapping tools.
-url: https://www.mybatis.org/mybatis-3/
+url: https://www.mybatis.org/mybatis-3
 license: Apache-2.0
 license url: https://opensource.org/licenses/Apache-2.0
 ========================================================================
