@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@camunda/element-templates-json-schema/resources/schema.json",
   "name": "CIB seven - AI Agent Ad Hoc Sub Process",
   "id": "org.cibseven.connect.ai.agent.AdHocSubProcess",
-  "version": 1,
+  "version": 2,
   "category": {
     "id": "cibseven",
     "name": "CIB seven"
