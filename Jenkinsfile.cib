@@ -83,6 +83,12 @@ pipeline {
             • CUSTOM - Select individual tests below'''
         )
 
+        booleanParam(
+            name: 'QA_SKIP_UNCHANGED_MODULES',
+            defaultValue: true,
+            description: "  └─ Skip unchanged modules in QA tests when run on feature branches (on main branch all modules are tested)"
+        )
+
         // Only used when QA_TEST_SUITE = 'CUSTOM'
         booleanParam(name: 'QA_ENG_IT', defaultValue: false, description: "  └─ Engine Integration")
         booleanParam(name: 'QA_WEB_IT', defaultValue: false, description: "  └─ Web Integration")
@@ -794,7 +800,7 @@ def hasChangesIn(List<String> paths) {
     if (env.BRANCH_NAME.startsWith('main')) {
         return true
     }
-    if (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') {
+    if (!params.QA_SKIP_UNCHANGED_MODULES) {
         return true
     }
     // For pull requests compare against the target branch, otherwise against main.
