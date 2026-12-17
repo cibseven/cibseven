@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@camunda/element-templates-json-schema/resources/schema.json",
   "name": "CIB seven - AI Agent Ad Hoc Sub Process",
   "id": "org.cibseven.connect.ai.agent.AdHocSubProcess",
-  "version": 3,
+  "version": 4,
   "category": {
     "id": "cibseven",
     "name": "CIB seven"
@@ -591,6 +591,7 @@
           "label": "Output variable for why the model call was refused",
           "description": "Process variable for the reason the provider gave when it refused a model call (${modelRefusalReason}), with On a model refusal set to end the turn and the outcome responseBlocked or contextWindowExceeded. Null in every other turn. Leave the field unset to skip this output.",
           "type": "String",
+          "value": "agentOutput_refusalReason",
           "binding": {
             "type": "camunda:outputParameter",
             "source": "${modelRefusalReason}"

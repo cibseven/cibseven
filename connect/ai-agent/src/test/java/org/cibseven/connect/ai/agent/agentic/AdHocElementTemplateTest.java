@@ -146,7 +146,8 @@ public class AdHocElementTemplateTest {
     JsonNode reason = outputs.get("camunda:outputParameter:${modelRefusalReason}");
     assertThat(reason).as("an output field for the reason").isNotNull();
     assertThat(text(reason, "type")).isEqualTo("String");
-    assertThat(reason.has("value")).as("unset by default, as the invalid answer's reason").isFalse();
+    assertThat(text(reason, "value")).as("a default, as the invalid answer's reason has")
+        .isEqualTo("agentOutput_refusalReason");
     assertThat(text(reason, "description")).contains("Null in every other turn");
     JsonNode outcome = outputs.get("camunda:outputParameter:${outcome}");
     assertThat(text(outcome, "description"))

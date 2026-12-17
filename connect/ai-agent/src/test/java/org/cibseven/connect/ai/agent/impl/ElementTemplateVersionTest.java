@@ -43,7 +43,7 @@ public class ElementTemplateVersionTest {
   }
 
   private static final List<Expected> TEMPLATES = List.of(
-      new Expected("cibseven-ai-agent.json", 4, List.of(
+      new Expected("cibseven-ai-agent.json", 5, List.of(
           "camunda:Connector/camunda:inputParameter:agentDescription",
           "camunda:Connector/camunda:inputParameter:agentName",
           "camunda:Connector/camunda:inputParameter:apiKey",
@@ -65,6 +65,7 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:inputParameter:message",
           "camunda:Connector/camunda:inputParameter:minRagScore",
           "camunda:Connector/camunda:inputParameter:model",
+          "camunda:Connector/camunda:inputParameter:onModelRefusal",
           "camunda:Connector/camunda:inputParameter:optionalContextVariables",
           "camunda:Connector/camunda:inputParameter:persistChatLog",
           "camunda:Connector/camunda:inputParameter:pgDatabase",
@@ -86,7 +87,7 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:outputParameter:${output}",
           "camunda:Connector/property:connectorId",
           "camunda:property:cibseven.agent.invalidResponse")),
-      new Expected("cibseven-ai-agent-adhoc.json", 3, List.of(
+      new Expected("cibseven-ai-agent-adhoc.json", 4, List.of(
           "camunda:Connector/camunda:inputParameter:agentDescription",
           "camunda:Connector/camunda:inputParameter:agentName",
           "camunda:Connector/camunda:inputParameter:apiKey",
@@ -118,6 +119,7 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:inputParameter:temperature",
           "camunda:Connector/camunda:inputParameter:timeout",
           "camunda:Connector/camunda:outputParameter:${invalidResponseReason}",
+          "camunda:Connector/camunda:outputParameter:${modelRefusalReason}",
           "camunda:Connector/camunda:outputParameter:${outcome}",
           "camunda:Connector/camunda:outputParameter:${outputAiMeta}",
           "camunda:Connector/camunda:outputParameter:${outputJson}",
@@ -127,7 +129,8 @@ public class ElementTemplateVersionTest {
           "camunda:property:cibseven.agentic.maxModelCalls",
           "camunda:property:cibseven.agentic.maxTurns",
           "camunda:property:cibseven.agentic.maxTurnsTotal",
-          "camunda:property:cibseven.agentic.onLimit")),
+          "camunda:property:cibseven.agentic.onLimit",
+          "camunda:property:cibseven.agentic.onModelRefusal")),
       new Expected("cibseven-knowledge-ingestor.json", 1, List.of(
           "camunda:Connector/camunda:inputParameter:apiKey",
           "camunda:Connector/camunda:inputParameter:chunkOverlap",
