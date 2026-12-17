@@ -820,8 +820,19 @@ def hasChangesIn(List<String> paths) {
     if (!changesBase) {
         return true
     }
-    List<String> checkedPaths = paths + ['engine', 'engine-dmn', 'model-api', 'commons', 'juel', 'internal-dependencies',
-        'bom', 'parent', 'database', 'pom.xml', 'Jenkinsfile.cib']
+    List<String> checkedPaths = paths + [
+        'engine',
+        'engine-dmn',
+        'model-api',
+        'commons',
+        'juel',
+        'internal-dependencies',
+        'bom',
+        'parent',
+        'database',
+        'pom.xml',
+        'Jenkinsfile.cib'
+    ]
     // git diff --quiet exits with 0 for no differences, 1 for differences and >1 on errors
     return sh(script: "git diff --quiet ${changesBase} HEAD -- '${checkedPaths.join("' '")}'", returnStatus: true) != 0
 }
@@ -836,12 +847,39 @@ def isQaTestEnabled(String qaTest) {
         return false
     }
     // part of the distributions and the Spring Boot starters
-    List<String> libraries = ['connect', 'distro/license-book', 'engine-cdi', 'engine-plugins', 'engine-rest/assembly', 'engine-rest/engine-rest',
-        'engine-rest/engine-rest-openapi', 'engine-rest/engine-rest-openapi-generator', 'engine-rest/pom.xml', 'engine-spring',
-        'freemarker-template-engine', 'javaee', 'spin', 'qa/pom.xml']
-    List<String> servers = ['distro/tomcat', 'distro/wildfly', 'qa/ensure-clean-db-plugin', 'qa/test-db-indexes-in-scripts',
-        'qa/tomcat-runtime', 'qa/tomcat10-runtime', 'qa/wildfly-runtime']
-    List<String> webapps = ['direct-provider', 'distro/cibseven-welcome', 'distro/webjar', 'examples', 'qa/integration-tests-webapps', 'spring-boot-starter']
+    List<String> libraries = [
+        'connect',
+        'distro/license-book',
+        'engine-cdi',
+        'engine-plugins',
+        'engine-rest/assembly',
+        'engine-rest/engine-rest',
+        'engine-rest/engine-rest-openapi',
+        'engine-rest/engine-rest-openapi-generator',
+        'engine-rest/pom.xml',
+        'engine-spring',
+        'freemarker-template-engine',
+        'javaee',
+        'spin',
+        'qa/pom.xml'
+    ]
+    List<String> servers = [
+        'distro/tomcat',
+        'distro/wildfly',
+        'qa/ensure-clean-db-plugin',
+        'qa/test-db-indexes-in-scripts',
+        'qa/tomcat-runtime',
+        'qa/tomcat10-runtime',
+        'qa/wildfly-runtime'
+    ]
+    List<String> webapps = [
+        'direct-provider',
+        'distro/cibseven-welcome',
+        'distro/webjar',
+        'examples',
+        'qa/integration-tests-webapps',
+        'spring-boot-starter'
+    ]
     Map<String, List<String>> paths = [
         QA_ENG_IT    : libraries + servers + ['qa/integration-tests-engine'],
         QA_WEB_IT    : libraries + servers + ['examples', 'qa/integration-tests-webapps'],
