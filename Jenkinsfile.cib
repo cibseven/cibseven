@@ -25,6 +25,7 @@ import groovy.transform.Field
 ]
 @Field Boolean isAnyVerificationTest = false
 @Field Boolean isAnyQaTest = false
+@Field String changesBase = ''
 
 pipeline {
     agent {
@@ -81,6 +82,12 @@ pipeline {
             description: '''🧪 QA Test Suite Selection:
             • ALL - Run all QA tests
             • CUSTOM - Select individual tests below'''
+        )
+
+        booleanParam(
+            name: 'QA_SKIP_UNCHANGED_MODULES',
+            defaultValue: true,
+            description: "  └─ Skip unchanged modules in QA tests when run on feature branches\n(on main branch all modules are tested)\nWith QA_TEST_SUITE=CUSTOM, all ticked stages will be executed regardless of changes"
         )
 
         // Only used when QA_TEST_SUITE = 'CUSTOM'
@@ -168,6 +175,7 @@ pipeline {
 
                     isAnyVerificationTest = params.VERIFY_DEFAULT || params.VERIFY_ENGINE_MISC
                     isAnyQaTest = params.QA_TEST_SUITE == 'CUSTOM' && (params.QA_ENG_IT || params.QA_WEB_IT || params.QA_RUN_IT || params.QA_SPRING_IT || params.QA_PERF || params.QA_LARGE_DATA || params.QA_OLD_ENG || params.QA_ROLL_UPD || params.QA_INST_MIGR)
+                    changesBase = findChangesBase()
                 }
                 script {
                     // if use private repo then try to get a repo template from the pool if possible
@@ -239,6 +247,9 @@ pipeline {
             }
             parallel {
                 stage('engine') {
+                    when {
+                        expression { hasChangesIn(['engine', 'test-utils']) }
+                    }
                     stages {
                         stage('engine-api-compatibility') {
                             steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml verify -Pcheck-api-compatibility" }}}
@@ -250,21 +261,32 @@ pipeline {
                     }
                 }
                 stage('webapp-UNIT-database-table-prefix') {
+                    when {
+                        expression { hasChangesIn(['webapps', 'engine-rest/engine-rest', 'engine-rest/pom.xml']) }
+                    }
                     steps { script { withMaven { sh "mvn -nsu -f webapps/assembly/pom.xml test -Pdb-table-prefix -Dskip.frontend.build=true" }}}
                 }
                 stage('engine-rest') {
                     // 'UNIT & IT' runs engine-rest on the default runtime (Jersey);
                     // these stages cover the other JAX-RS runtimes. The report suffix keeps their test cases apart.
+                    // They check test-utils only because the stage 'engine' does: they have to run whenever it runs, as they
+                    // keep quarkus-extension from reading the engine jar while engine-api-compatibility rewrites it.
                     stages {
                         stage('engine-rest-UNIT-resteasy') {
+                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml', 'test-utils']) } }
                             steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Presteasy -Dsurefire.reportNameSuffix=resteasy", 'engine-rest/engine-rest') }}
                         }
                         stage('engine-rest-UNIT-ee10-compatibility') {
+                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml', 'test-utils']) } }
                             steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Pee10-compatibility -Dsurefire.reportNameSuffix=ee10-compatibility", 'engine-rest/engine-rest') }}
                         }
                         // Moved here to avoid build conflict with parallel engine-api-compatibility test,
                         // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
                         stage('quarkus-extension') {
+                            // The only place where a PR build runs the Quarkus tests, which also use Spin.
+                            when {
+                                expression { hasChangesIn(['quarkus-extension', 'engine-cdi', 'spin', 'engine-plugins/spin-plugin', 'engine-plugins/pom.xml']) }
+                            }
                             steps {
                                 script { withMaven {
                                     // need to cleanup JUEL when running: https://github.com/camunda/camunda-bpm-platform/issues/3419#issuecomment-1720916174
@@ -288,7 +310,7 @@ pipeline {
                 // The runs of one stage rebuild the same module with "clean", so each run publishes
                 // its own test reports before the next one wipes them (CIB7-2164).
                 stage('Engine Integration') {
-                    when { expression { params.QA_ENG_IT || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_ENG_IT') }}
                     steps {
                         script {
                             stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
@@ -300,7 +322,7 @@ pipeline {
                     }
                 }
                 stage('Web Integration') {
-                    when { expression { params.QA_WEB_IT || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_WEB_IT') }}
                     steps {
                         // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
                         script {
@@ -311,7 +333,7 @@ pipeline {
                     }
                 }
                 stage('Run Integration') {
-                    when { expression { params.QA_RUN_IT || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_RUN_IT') }}
                     steps {
                         // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
                         // The tests run against the legacy webapps, so they are installed locally first; the finally block
@@ -327,7 +349,7 @@ pipeline {
                     }
                 }
                 stage('Spring Boot Integration') {
-                    when { expression { params.QA_SPRING_IT || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_SPRING_IT') }}
                     steps {
                         script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }}
                         script { withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
@@ -335,7 +357,7 @@ pipeline {
                     }
                 }
                 stage('Performance') {
-                    when {  expression { params.QA_PERF || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_PERF') }}
                     steps {
                         script {
                             stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2", 'qa/performance-tests-engine') }
@@ -364,7 +386,7 @@ pipeline {
                     }
                 }
                 stage('Large data') {
-                    when { expression { params.QA_LARGE_DATA || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_LARGE_DATA') }}
                     steps {
                         // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
                         script { withMaven { sh "mvn -nsu -f qa/pom.xml clean" }}
@@ -372,18 +394,18 @@ pipeline {
                     }
                 }
                 stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
-                    when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_OLD_ENG') }}
                     steps { script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
                 }
                 stage('Rolling update') {
-                    when { expression { params.QA_ROLL_UPD || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_ROLL_UPD') }}
                     steps {
                         script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
                         script { withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }}
                     }
                 }
                 stage('Instanse migration') {
-                    when { expression { params.QA_INST_MIGR || params.QA_TEST_SUITE == 'ALL' }}
+                    when { expression { isQaTestEnabled('QA_INST_MIGR') }}
                     steps {
                         script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
                         script { withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }}
@@ -774,6 +796,116 @@ def getMavenContainerName(String jdkVersion) {
     }
 }
 
+// The commit where the branch diverged from the target branch of the pull request, otherwise from main: the changes since
+// then decide which test stages can be skipped. Empty when nothing may be skipped: on main branches, in jobs without a branch
+// name, without QA_SKIP_UNCHANGED_MODULES, with a JDK other than the default 17 (which main is built with), when the built
+// commit is already in the target branch (e.g. a new release branch or a tag, which has no changes of its own), and when the
+// commit cannot be determined (e.g. no common ancestor in a shallow clone).
+def findChangesBase() {
+    if (!env.BRANCH_NAME || env.BRANCH_NAME.startsWith('main') || !params.QA_SKIP_UNCHANGED_MODULES || (params.JDK_VERSION ?: '17') != '17') {
+        return ''
+    }
+    String target = env.CHANGE_TARGET ?: 'main'
+    String base = sh(
+        script: """
+            git fetch --no-tags --quiet origin '+refs/heads/${target}:refs/remotes/origin/${target}' \\
+                && git merge-base 'origin/${target}' HEAD || true
+        """,
+        returnStdout: true
+    ).trim()
+    if (base && base == sh(script: 'git rev-parse HEAD', returnStdout: true).trim()) {
+        echo("The built commit is already in '${target}', running all test stages")
+        return ''
+    }
+    echo(base ? "Test stages without changes since ${base} (${target}) are skipped" : "Could not determine the changes against '${target}', running all test stages")
+    return base
+}
+
+// Check if there are any changes in the specified paths (folders or files, relative to the repository root) since
+// the branch diverged, see findChangesBase(). In doubt it returns true, so that a stage is run rather than silently skipped.
+// Always checked, as all tests depend on them: the engine, the modules it consists of, the BOM, the parent POMs and this pipeline.
+def hasChangesIn(List<String> paths) {
+    if (!changesBase) {
+        return true
+    }
+    List<String> checkedPaths = paths + [
+        'engine',
+        'engine-dmn',
+        'model-api',
+        'commons',
+        'juel',
+        'internal-dependencies',
+        'bom',
+        'parent',
+        'database',
+        'pom.xml',
+        'Jenkinsfile.cib'
+    ]
+    // git diff --quiet exits with 0 for no differences, 1 for differences and >1 on errors
+    return sh(script: "git diff --quiet ${changesBase} HEAD -- '${checkedPaths.join("' '")}'", returnStatus: true) != 0
+}
+
+// A QA test runs when it is selected explicitly, or with QA_TEST_SUITE = 'ALL' when the branch changes something it depends on.
+// The paths are the modules that the tests depend on according to the POMs, in addition to those in hasChangesIn().
+def isQaTestEnabled(String qaTest) {
+    if (params[qaTest]) {
+        return true
+    }
+    if (params.QA_TEST_SUITE != 'ALL') {
+        return false
+    }
+    // the reports are requested explicitly, so the tests that create them have to run
+    if (qaTest == 'QA_PERF' && params.ATTACH_QA_PERF_REPORTS) {
+        return true
+    }
+    // part of the distributions and the Spring Boot starters
+    List<String> libraries = [
+        'connect',
+        'distro/license-book',
+        'engine-cdi',
+        'engine-plugins',
+        'engine-rest/assembly',
+        'engine-rest/engine-rest',
+        'engine-rest/engine-rest-openapi',
+        'engine-rest/engine-rest-openapi-generator',
+        'engine-rest/pom.xml',
+        'engine-spring',
+        'freemarker-template-engine',
+        'javaee',
+        'spin',
+        'qa/pom.xml'
+    ]
+    List<String> servers = [
+        'distro/tomcat',
+        'distro/wildfly',
+        'qa/ensure-clean-db-plugin',
+        'qa/test-db-indexes-in-scripts',
+        'qa/tomcat-runtime',
+        'qa/tomcat10-runtime',
+        'qa/wildfly-runtime'
+    ]
+    List<String> webapps = [
+        'direct-provider',
+        'distro/cibseven-welcome',
+        'distro/webjar',
+        'examples',
+        'qa/integration-tests-webapps',
+        'spring-boot-starter'
+    ]
+    Map<String, List<String>> paths = [
+        QA_ENG_IT    : libraries + servers + ['qa/integration-tests-engine'],
+        QA_WEB_IT    : libraries + servers + ['examples', 'qa/integration-tests-webapps'],
+        QA_RUN_IT    : libraries + webapps + ['distro/run', 'distro/sql-script'],
+        QA_SPRING_IT : libraries + webapps + ['clients', 'distro/tomcat', 'test-utils'],
+        QA_PERF      : ['qa/pom.xml', 'qa/performance-tests-engine'],
+        QA_LARGE_DATA: ['qa/pom.xml', 'qa/large-data-tests'],
+        QA_OLD_ENG   : ['qa/pom.xml', 'qa/test-old-engine', 'distro/sql-script'],
+        QA_ROLL_UPD  : ['qa/pom.xml', 'qa/test-db-util', 'qa/test-db-rolling-update', 'distro/sql-script'],
+        QA_INST_MIGR : ['qa/pom.xml', 'qa/test-db-util', 'qa/test-db-instance-migration', 'distro/sql-script', 'engine-plugins', 'spin']
+    ]
+    return hasChangesIn(paths[qaTest])
+}
+
 // Split in two on purpose: collecting the facts pays the one Maven start-up
 // that resolves the effective pom and warms the local repository, and the branches
 // that follow are pure shell reading those facts.
@@ -856,12 +988,11 @@ def mvnWithTestReports(String mvnArgs, String moduleDir) {
 // to the qa/ stages. Run and Spring Boot stay one after the other: both install the legacy webjar for a while.
 // A function and not declarative stages: the pipeline block is compiled into one method, which is at the JVM size limit.
 def runQaTestsTurbo() {
-    boolean all = params.QA_TEST_SUITE == 'ALL'
     parallel(
         'Tomcat & WildFly & DB tests': {
             // The runs of one stage rebuild the same module with "clean", so each run publishes
             // its own test reports before the next one wipes them (CIB7-2164).
-            if (params.QA_ENG_IT || all) {
+            if (isQaTestEnabled('QA_ENG_IT')) {
                 stage('Engine Integration') {
                     stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
                     stage('engine-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat10,h2,engine-integration", 'qa/integration-tests-engine') }
@@ -870,7 +1001,7 @@ def runQaTestsTurbo() {
                     stage('engine-IT wildfly-servlet') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration", 'qa/integration-tests-engine') }
                 }
             }
-            if (params.QA_WEB_IT || all) {
+            if (isQaTestEnabled('QA_WEB_IT')) {
                 stage('Web Integration') {
                     // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
                     stage('webapp-IT tomcat') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat,h2,webapps-integration", 'qa/integration-tests-webapps') }
@@ -878,7 +1009,7 @@ def runQaTestsTurbo() {
                     stage('webapp-IT wildfly') { mvnWithTestReports("-f qa/pom.xml clean install -Pwildfly,h2,webapps-integration", 'qa/integration-tests-webapps') }
                 }
             }
-            if (params.QA_PERF || all) {
+            if (isQaTestEnabled('QA_PERF')) {
                 stage('Performance') {
                     // The full benchmark (100 runs, ~12 minutes) only when its reports are attached
                     String benchmarkRuns = params.ATTACH_QA_PERF_REPORTS ? '' : ' -DnumberOfRuns=10'
@@ -902,7 +1033,7 @@ def runQaTestsTurbo() {
                     }
                 }
             }
-            if (params.QA_LARGE_DATA || all) {
+            if (isQaTestEnabled('QA_LARGE_DATA')) {
                 stage('Large data') {
                     // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
                     // (-N: only qa/target, not the submodules: Old engine runs in qa/test-old-engine at the same time)
@@ -910,13 +1041,13 @@ def runQaTestsTurbo() {
                     withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }
                 }
             }
-            if (params.QA_ROLL_UPD || all) {
+            if (isQaTestEnabled('QA_ROLL_UPD')) {
                 stage('Rolling update') {
                     withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }
                     withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }
                 }
             }
-            if (params.QA_INST_MIGR || all) {
+            if (isQaTestEnabled('QA_INST_MIGR')) {
                 stage('Instanse migration') {
                     withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }
                     withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }
@@ -924,7 +1055,7 @@ def runQaTestsTurbo() {
             }
         },
         'Run & SB & Old engine': {
-            if (params.QA_RUN_IT || all) {
+            if (isQaTestEnabled('QA_RUN_IT')) {
                 stage('Run Integration') {
                     // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
                     // The tests run against the legacy webapps, so they are installed locally first; the finally block
@@ -937,14 +1068,14 @@ def runQaTestsTurbo() {
                     withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests" }
                 }
             }
-            if (params.QA_SPRING_IT || all) {
+            if (isQaTestEnabled('QA_SPRING_IT')) {
                 stage('Spring Boot Integration') {
                     withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
                     withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }
                     withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }
                 }
             }
-            if (params.QA_OLD_ENG || all) {
+            if (isQaTestEnabled('QA_OLD_ENG')) {
                 stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
                     // its own H2 database: the qa/ stages in the other branch use qa/target/h2 on port 18080
                     withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -Ddatabase.host=${env.WORKSPACE}/qa/test-old-engine/target/h2/ -Ddatabase.port=18095 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }
