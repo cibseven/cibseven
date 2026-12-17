@@ -797,10 +797,12 @@ def getMavenContainerName(String jdkVersion) {
 }
 
 // The commit where the branch diverged from the target branch of the pull request, otherwise from main: the changes since
-// then decide which test stages can be skipped. Empty when nothing may be skipped: on main branches, without
-// QA_SKIP_UNCHANGED_MODULES, and when the commit cannot be determined (e.g. no common ancestor in a shallow clone).
+// then decide which test stages can be skipped. Empty when nothing may be skipped: on main branches, in jobs without a branch
+// name, without QA_SKIP_UNCHANGED_MODULES, with a JDK other than the default 17 (which main is built with), when the built
+// commit is already in the target branch (e.g. a new release branch or a tag, which has no changes of its own), and when the
+// commit cannot be determined (e.g. no common ancestor in a shallow clone).
 def findChangesBase() {
-    if (env.BRANCH_NAME.startsWith('main') || !params.QA_SKIP_UNCHANGED_MODULES) {
+    if (!env.BRANCH_NAME || env.BRANCH_NAME.startsWith('main') || !params.QA_SKIP_UNCHANGED_MODULES || (params.JDK_VERSION ?: '17') != '17') {
         return ''
     }
     String target = env.CHANGE_TARGET ?: 'main'
@@ -811,6 +813,10 @@ def findChangesBase() {
         """,
         returnStdout: true
     ).trim()
+    if (base && base == sh(script: 'git rev-parse HEAD', returnStdout: true).trim()) {
+        echo("The built commit is already in '${target}', running all test stages")
+        return ''
+    }
     echo(base ? "Test stages without changes since ${base} (${target}) are skipped" : "Could not determine the changes against '${target}', running all test stages")
     return base
 }
