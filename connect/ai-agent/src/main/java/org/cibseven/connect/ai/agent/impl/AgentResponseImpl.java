@@ -60,7 +60,8 @@ public class AgentResponseImpl extends AbstractConnectorResponse
   private final Object outputJson;
 
   /**
-   * Why the answer of an agentic turn is not the JSON asked for (CIB7-2170), for the turn runner,
+   * Why the answer of an agentic turn is not the JSON asked for, or that the model cut it off
+   * (CIB7-2170), for the turn runner,
    * which ends the turn with the outcome {@code invalidResponse}. Never set for a service task:
    * there the connector throws a BPMN error instead.
    */
@@ -91,7 +92,8 @@ public class AgentResponseImpl extends AbstractConnectorResponse
 
   /**
    * An answer in the JSON format (CIB7-2170): {@code outputJson} the parsed answer, or
-   * {@code invalidResponseReason} the reason it could not be parsed or checked, in an agentic turn.
+   * {@code invalidResponseReason} the reason it is not the JSON asked for (unparsable, not
+   * matching, or cut off by the model), in an agentic turn.
    */
   public AgentResponseImpl(String output, String memoryId, Map<String, Object> outputAiMeta,
       boolean stepCalledTools, Object outputJson, String invalidResponseReason) {
@@ -258,7 +260,7 @@ public class AgentResponseImpl extends AbstractConnectorResponse
     return outputJson;
   }
 
-  /** Why the answer of an agentic turn is not the JSON asked for, or null. */
+  /** Why the answer of an agentic turn is not the JSON asked for or was cut off, or null. */
   public String getInvalidResponseReason() {
     return invalidResponseReason;
   }

@@ -417,6 +417,127 @@ public class StructuredAnswerTest {
   }
 
   /**
+   * Draft 2020-12 has numbers of the same value equal, however written: {@code uniqueItems} refuses
+   * {@code [1, 1.0]}, which json-sKema takes for two values. A number with a fraction or an
+   * exponent is checked as the {@code Double} the process gets: two that are the same
+   * {@code Double} are the same item.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"[1, 1.0]", "[1.0, 1]", "[[1], [1.0]]", "[{\"a\": 1}, {\"a\": 1.00}]",
+      "[1e2, 100]", "[1.5e1, 15]", "[-0.0, 0]",
+      "[9007199254740993.0, 9007199254740992.0]", "[{\"a\": [1e20]}, {\"a\": [1.00000000000000001e20]}]"})
+  public void uniqueItemsTakesAWholeNumberWithAFractionForTheInteger(String answer) {
+    StructuredAnswer format = json("{\"type\": \"array\", \"uniqueItems\": true}");
+
+    assertThatThrownBy(() -> format.parse(answer))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class)
+        .hasMessageContaining("the same array element occurs");
+  }
+
+  /**
+   * {@code 9007199254740993.0} is the {@code Double} 9007199254740992, which the process gets: a
+   * {@code const} or {@code enum} of 9007199254740993 refuses it.
+   */
+  @Test
+  public void constAndEnumCheckTheDoubleTheProcessGets() {
+    assertThatThrownBy(() -> json("{\"const\": 9007199254740993}").parse("9007199254740993.0"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class).hasMessageContaining("const");
+    assertThatThrownBy(() -> json("{\"enum\": [9007199254740993]}").parse("9007199254740993.0"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class).hasMessageContaining("enum");
+    assertThatThrownBy(() -> json("{\"type\": \"array\", \"uniqueItems\": true,"
+        + " \"items\": {\"const\": 9007199254740993}}").parse("[9007199254740993.0]"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class).hasMessageContaining("const");
+    assertThatThrownBy(() -> json("{\"type\": \"array\", \"uniqueItems\": true,"
+        + " \"items\": {\"enum\": [9007199254740993]}}").parse("[9007199254740993.0]"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class).hasMessageContaining("enum");
+  }
+
+  /**
+   * With the answer's whole numbers written as integers, const, enum and multipleOf check it as
+   * written, past 2^53 too, written the same way as the schema or another; uniqueItems elsewhere
+   * in the schema changes nothing.
+   */
+  @ParameterizedTest(name = "{0} with {1}")
+  @org.junit.jupiter.params.provider.CsvSource(value = {
+      "\"const\": 1e23|1e23", "\"const\": 1e23|100000000000000000000000",
+      "\"const\": 100000000000000000000000|1e23", "\"enum\": [1e23, 5]|1e23",
+      "\"multipleOf\": 1e23|1e23", "\"multipleOf\": 1e23|3e23", "\"const\": 1e300|1e300",
+      "\"const\": 1.0|1", "\"const\": 1|1.0", "\"multipleOf\": 0.5|3.0"}, delimiter = '|')
+  public void withUniqueItemsOtherKeywordsCheckAsWithout(String keyword, String number)
+      throws Exception {
+    assertThat(json("{" + keyword + "}").parse(number)).as("without uniqueItems").isNotNull();
+    assertThat(json("{\"$defs\": {\"u\": {\"uniqueItems\": true}}, " + keyword + "}")
+        .parse(number)).isNotNull();
+    assertThat(json("{\"type\": \"array\", \"uniqueItems\": true, \"items\": {" + keyword
+        + "}}").parse("[" + number + "]")).isInstanceOf(List.class);
+  }
+
+  /** uniqueItems takes 1 and 1.0 for the same item wherever it stands in the schema. */
+  @ParameterizedTest(name = "{0} with {1}")
+  @org.junit.jupiter.params.provider.CsvSource(value = {
+      "{\"type\": \"array\", \"contains\": {\"type\": \"array\", \"uniqueItems\": true}}|[[1, 1.0]]|false",
+      "{\"type\": \"array\", \"if\": {\"uniqueItems\": true}, \"else\": {\"maxItems\": 0}}|[1, 1.0]|false",
+      "{\"not\": {\"not\": {\"uniqueItems\": true}}}|[1, 1.0]|false",
+      "{\"not\": {\"uniqueItems\": true}}|[1, 1.0]|true",
+      "{\"oneOf\": [{\"uniqueItems\": true}, {\"maxItems\": 5}]}|[1, 1.0]|true",
+      "{\"anyOf\": [{\"uniqueItems\": true}, {\"items\": {\"const\": 100000000000000000000000}}]}|[1e23, 1e23]|true"},
+      delimiter = '|')
+  public void uniqueItemsHoldsUnderEveryKeyword(String schema, String answer, boolean matches)
+      throws Exception {
+    if (matches) {
+      assertThat(json(schema).parse(answer)).isInstanceOf(List.class);
+    } else {
+      assertThatThrownBy(() -> json(schema).parse(answer))
+          .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+    }
+  }
+
+  /**
+   * A known limit: past 2^53 a whole number with an exponent stays a {@code Double} for
+   * json-sKema, and uniqueItems takes it for a different value than the same integer written out.
+   */
+  @Test
+  public void pastTwoToTheFiftyThreeUniqueItemsComparesAsJsonSkemaDoes() throws Exception {
+    assertThat(json("{\"type\": \"array\", \"uniqueItems\": true}")
+        .parse("[100000000000000000000, 1e20]")).isInstanceOf(List.class);
+  }
+
+  /**
+   * A whole number is an integer however written, up to 2^53: {@code 1e9} as well as {@code 3.0},
+   * though json-sKema reads the one as a Double it writes with an exponent. Past 2^53 a number
+   * with an exponent stays no integer for json-sKema. Nothing else in the schema changes this.
+   */
+  @Test
+  public void typeIntegerTakesAWholeNumberWithAnExponent() throws Exception {
+    for (String schema : new String[] {"{\"type\": \"integer\"}",
+        "{\"$defs\": {\"u\": {\"uniqueItems\": true}}, \"type\": \"integer\"}"}) {
+      for (String number : new String[] {"3.0", "1e9", "10000000.0", "-1e7",
+          "9007199254740992.0"}) {
+        assertThat(json(schema).parse(number)).as(schema + " " + number).isNotNull();
+      }
+      assertThatThrownBy(() -> json(schema).parse("1e20")).as(schema)
+          .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+    }
+    assertThatThrownBy(() -> json("{\"not\": {\"type\": \"integer\"}}").parse("1e9"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+    assertThat(json("{\"properties\": {\"n\": {\"type\": \"integer\"}}}")
+        .parse("{\"n\": 1e9}")).isInstanceOf(Map.class);
+  }
+
+  @Test
+  public void uniqueItemsKeepsDistinctNumbersApart() throws Exception {
+    StructuredAnswer format = json("{\"type\": \"array\", \"uniqueItems\": true}");
+
+    assertThat(format.parse("[1, 1.5, 2.0, 9007199254740992.0, 9007199254740993,"
+        + " 9007199254740993.5e0]"))
+        .isEqualTo(Arrays.asList(1, 1.5, 2.0, 9.007199254740992E15, 9007199254740993L,
+            9.007199254740994E15));
+    assertThat(format.parse("[0.1, 0.25]")).isEqualTo(Arrays.asList(0.1, 0.25));
+    assertThatThrownBy(() -> format.parse("[1.5, 1.50]"))
+        .isInstanceOf(StructuredAnswer.InvalidAnswer.class);
+  }
+
+  /**
    * json-sKema compares a bound as a double: an integer that is the same double as a bound without
    * being the same number cannot be checked exactly and is refused. Past 2^53, a bound a double
    * does not hold exactly, and a fraction a double rounds are such cases; any other integer is
@@ -511,6 +632,60 @@ public class StructuredAnswerTest {
         .contains("\"decision\"");
     assertThat(chat.messages()).hasSize(1);
     assertThat(format.instruction()).contains("JSON").contains("\"$defs\"");
+  }
+
+  /**
+   * With a reasoning summary the connector talks to OpenAI's Responses API. As in production, the
+   * request AiServices hands the transformer carries the common parameters only, the tools among
+   * them; the reasoning settings are the model's defaults, which the model merges with the request
+   * after the transformer ran. The merged parameters the model's client gets carry all of them:
+   * the format, the tools, the reasoning settings, and strict unset, which LangChain4j's
+   * OpenAiResponsesClient (1.16.3) sends as false. The request body itself is not built here.
+   */
+  @Test
+  public void theResponsesApiGetsTheSchemaTheToolsAndItsReasoningSettings() {
+    StructuredAnswer format = json(SCHEMA);
+    dev.langchain4j.agent.tool.ToolSpecification tool =
+        dev.langchain4j.agent.tool.ToolSpecification.builder().name("lookUp").build();
+    ChatRequest request = ChatRequest.builder().messages(UserMessage.from("hi"))
+        .parameters(dev.langchain4j.model.chat.request.ChatRequestParameters.builder()
+            .toolSpecifications(tool).build())
+        .build();
+    dev.langchain4j.model.openai.OpenAiResponsesChatModel model =
+        dev.langchain4j.model.openai.OpenAiResponsesChatModel.builder().apiKey("stub")
+            .modelName("stub").reasoningSummary("auto").reasoningEffort("low").build();
+
+    ChatRequest chat = format.applyTo(request);
+    // What ChatModel.chat (LangChain4j 1.16.3) does before doChat.
+    dev.langchain4j.model.chat.request.ChatRequestParameters merged =
+        model.defaultRequestParameters().overrideWith(chat.parameters());
+
+    assertThat(merged)
+        .isInstanceOf(dev.langchain4j.model.openai.OpenAiResponsesChatRequestParameters.class);
+    dev.langchain4j.model.openai.OpenAiResponsesChatRequestParameters parameters =
+        (dev.langchain4j.model.openai.OpenAiResponsesChatRequestParameters) merged;
+    assertThat(parameters.reasoningSummary()).isEqualTo("auto");
+    assertThat(parameters.reasoningEffort()).isEqualTo("low");
+    assertThat(parameters.strictJsonSchema()).as("unset").isNull();
+    assertThat(parameters.toolSpecifications()).containsExactly(tool);
+    assertThat(parameters.responseFormat().type()).isEqualTo(ResponseFormatType.JSON);
+    assertThat(parameters.responseFormat().jsonSchema().name()).isEqualTo("response");
+    assertThat(((JsonRawSchema) parameters.responseFormat().jsonSchema().rootElement()).schema())
+        .contains("\"decision\"");
+  }
+
+  /**
+   * Only a stop at the output token limit or by a content filter cuts an answer off; any other
+   * finish reason, or none, leaves it to the check against the schema.
+   */
+  @Test
+  public void onlyLengthAndContentFilterCutAnAnswerOff() {
+    for (dev.langchain4j.model.output.FinishReason reason
+        : dev.langchain4j.model.output.FinishReason.values()) {
+      assertThat(AgentConnectorImpl.cutOff(reason)).as(reason.name())
+          .isEqualTo(java.util.Set.of("LENGTH", "CONTENT_FILTER").contains(reason.name()));
+    }
+    assertThat(AgentConnectorImpl.cutOff(null)).isFalse();
   }
 
   /** The model gets the schema without $schema, which some providers refuse; it is checked with. */

@@ -74,9 +74,9 @@ public final class AgenticTurnRunner {
   public static final String DEFAULT_JSON_RESULT_VARIABLE = "agentOutputJson";
 
   /**
-   * Where the reason the answer is not the JSON asked for goes when the agent's connector has no
-   * output parameters (CIB7-2170): written with {@link #DEFAULT_JSON_RESULT_VARIABLE}, null unless
-   * the outcome is
+   * Where the reason the answer is not the JSON asked for, or was cut off, goes when the agent's
+   * connector has no output parameters (CIB7-2170): written with
+   * {@link #DEFAULT_JSON_RESULT_VARIABLE}, null unless the outcome is
    * {@link AgenticOutcome#INVALID_RESPONSE}, so it never outlives the turn it explains.
    */
   public static final String DEFAULT_INVALID_RESPONSE_REASON_VARIABLE =
@@ -84,8 +84,8 @@ public final class AgenticTurnRunner {
 
   /**
    * The response parameter that says the answer is not the JSON the connector's
-   * {@code responseSchema} asked for, and why (CIB7-2170). The turn ends with the outcome
-   * {@link AgenticOutcome#INVALID_RESPONSE}.
+   * {@code responseSchema} asked for, or the model cut it off, and why (CIB7-2170). The turn ends
+   * with the outcome {@link AgenticOutcome#INVALID_RESPONSE}.
    */
   public static final String INVALID_RESPONSE_REASON = "invalidResponseReason";
 

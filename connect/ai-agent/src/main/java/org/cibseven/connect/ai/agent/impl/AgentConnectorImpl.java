@@ -585,7 +585,8 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
       if (answerFormat.isJson()) {
-        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null);
+        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null,
+            cutOff(result.finishReason()));
       }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
@@ -627,10 +628,19 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@code invalidResponse}; the conversation, with the answer in it, is kept as after any turn. On
    * a service task it is a BPMN error, {@link AgentConnector#ERROR_CODE_INVALID_RESPONSE}, which an
    * error boundary event catches. The answer is in the chat log either way.
+   *
+   * <p>{@code cutOff} says the model stopped before it finished. Such an answer is
+   * incomplete, also where what came back happens to parse and match, such as a number cut short:
+   * it is invalid, and the reason says it was cut off, so nobody looks for the fault in the schema.
    */
   static AgentResponse structured(String output, String memoryId, Map<String, Object> aiMeta,
-      StructuredAnswer answerFormat, boolean agenticTurn) {
+      StructuredAnswer answerFormat, boolean agenticTurn, boolean cutOff) {
     try {
+      if (cutOff) {
+        // An empty answer has no excerpt: a reasoning model may spend the whole limit thinking.
+        throw new StructuredAnswer.InvalidAnswer(CUT_OFF, null,
+            (output == null || output.trim().isEmpty()) ? null : output);
+      }
       return new AgentResponseImpl(output, memoryId, aiMeta, false,
           answerFormat.parse(output), null);
     } catch (StructuredAnswer.InvalidAnswer e) {
@@ -647,6 +657,27 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
     }
   }
+
+  /**
+   * Whether the model cut its answer off, by the finish reason LangChain4j reports: see
+   * {@link #CUT_OFF}.
+   */
+  static boolean cutOff(dev.langchain4j.model.output.FinishReason finishReason) {
+    return finishReason == dev.langchain4j.model.output.FinishReason.LENGTH
+        || finishReason == dev.langchain4j.model.output.FinishReason.CONTENT_FILTER;
+  }
+
+  /**
+   * Why an answer the model cut off is invalid: one that stopped at the output token limit
+   * (LENGTH) or by a content filter (CONTENT_FILTER). For OpenAI's Responses API LangChain4j
+   * 1.16.3 reports the status incomplete as LENGTH, one a content filter stopped included; a
+   * failed or unknown status is OTHER, and no finish reason at all, as some OpenAI-compatible
+   * servers send, null: neither counts, since such a server's every answer would be invalid. A
+   * finish reason the OpenAI client does not know, such as a compatible server's own
+   * {@code max_tokens}, is null as well: such an answer is checked as it is.
+   */
+  static final String CUT_OFF = "The model stopped before it finished its answer, at its output"
+      + " token limit or by a content filter of the provider: the answer is incomplete.";
 
   /**
    * What a tool's exception is, and who it is for.

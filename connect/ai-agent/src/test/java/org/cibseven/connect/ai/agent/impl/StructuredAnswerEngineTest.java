@@ -78,13 +78,18 @@ public class StructuredAnswerEngineTest {
 
   private HttpServer stub;
   private ProcessEngine engine;
-  /** What the stub model answers. */
-  private String answer = "{\"decision\": \"approve\", \"amount\": 120}";
+  /** What the stub model answers; read by the stub's thread. */
+  private volatile String answer = "{\"decision\": \"approve\", \"amount\": 120}";
   /**
    * What the stub model answers first, one reply per request, before {@link #answer}: a
    * {@code tool:<name>} reply is a call of that tool.
    */
   private final Deque<String> replies = new ArrayDeque<String>();
+  /**
+   * Why the stub model stopped answering in text: "stop", "length" at its token limit, or
+   * "content_filter".
+   */
+  private volatile String finishReason = "stop";
   /** The request bodies the stub received. */
   private final List<JsonNode> requests = Collections.synchronizedList(new ArrayList<JsonNode>());
 
@@ -238,7 +243,8 @@ public class StructuredAnswerEngineTest {
         ? process("<serviceTask id='agent' name='Agent'>" + connector(schema, false).replace(
             "</camunda:inputOutput>",
             "<camunda:outputParameter name='agentResult'>${outputJson}</camunda:outputParameter>"
-            + "</camunda:inputOutput>") + "</serviceTask>", "${agentResult == 'approve'}")
+            + "</camunda:inputOutput>") + "</serviceTask>" + INVALID_ANSWER_CAUGHT,
+            "${agentResult == 'approve'}")
         : process("<adHocSubProcess id='agent' name='Agent'>" + connector(schema, false)
             + "<userTask id='worker' name='Worker' /></adHocSubProcess>",
             "${agentOutputJson == 'approve'}"));
@@ -249,6 +255,34 @@ public class StructuredAnswerEngineTest {
     assertWaitsIn(pi, "approved");
     assertThat(engine.getRuntimeService().getVariableTyped(pi.getId(), variable, false)
         .getType()).isEqualTo(org.cibseven.bpm.engine.variable.type.ValueType.STRING);
+  }
+
+  /**
+   * A string answer longer than a String variable's column holds is stored as an object in an
+   * agentic turn (AgenticTurnRunner.storable), and reads back as the String.
+   */
+  @Test
+  public void aLongAnswerOfAStringFitsTheAgentsVariable() throws IOException {
+    String schema = jsonInputs("{\"type\": \"string\"}");
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < 5000; i++) {
+      text.append('x');
+    }
+    answer = "\"" + text + "\"";
+    start("java", () -> process("<adHocSubProcess id='agent' name='Agent'>"
+        + connector(schema, false) + "<userTask id='worker' name='Worker' /></adHocSubProcess>",
+        "${agentOutputJson.length() == 5000}"));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "approved");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutputJson"))
+        .isEqualTo(text.toString());
+    assertThat(engine.getRuntimeService().getVariableTyped(pi.getId(), "agentOutputJson", false)
+        .getType()).as("not a String, whose column holds 4000 characters at most")
+        .isEqualTo(org.cibseven.bpm.engine.variable.type.ValueType.OBJECT);
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
   /** So is an answer that is no JSON at all. */
@@ -346,6 +380,8 @@ public class StructuredAnswerEngineTest {
     assertThat(requests).hasSize(2);
     for (JsonNode request : requests) {
       assertThat(request.get("response_format").get("type").asText()).isEqualTo("json_schema");
+      assertThat(toolNames(request)).as("the tools stay offered with the format")
+          .contains("lookUp");
     }
     assertThat(requests.get(1).toString()).as("the second call carries the tool's result")
         .contains("record 42");
@@ -378,6 +414,181 @@ public class StructuredAnswerEngineTest {
         .isEqualTo("json_schema");
     assertThat(engine.getRuntimeService().getVariables(pi.getId())).containsKey("why");
     assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
+  }
+
+  /**
+   * An invalid answer is in the chat log all the same, as the javadoc of
+   * {@code PARAM_NAME_RESPONSE_SCHEMA} says: the BPMN error of a service task and the outcome
+   * invalidResponse of an agentic turn leave the record of the answer that failed the check.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"service task", "ad hoc sub process"})
+  public void anInvalidAnswerIsInTheChatLog(String where) throws IOException {
+    answer = "{\"decision\": \"maybe-in-the-log\"}";
+    start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    if (!where.equals("service task")) {
+      TurnSteps.runToTheEnd(engine, pi.getId());
+    }
+
+    assertWaitsIn(pi, "invalid");
+    List<org.cibseven.bpm.engine.history.HistoricVariableInstance> chunks = engine
+        .getHistoryService().createHistoricVariableInstanceQuery().processInstanceId(pi.getId())
+        .variableNameLike(org.cibseven.connect.ai.agent.AgentConnectorConstants
+            .AGENT_CONNECTOR_LOG_PREFIX + "agent%")
+        .orderByVariableName().asc()
+        .list();
+    assertThat(chunks).as("the activity's chat log").isNotEmpty();
+    StringBuilder log = new StringBuilder();
+    for (org.cibseven.bpm.engine.history.HistoricVariableInstance variable : chunks) {
+      log.append(variable.getValue());
+    }
+    assertThat(log.toString()).as("the chat log").contains("maybe-in-the-log");
+  }
+
+  /**
+   * An answer the model cut off at its output token limit is incomplete JSON: the reason says it
+   * was cut off, so nobody looks for the fault in the schema.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"service task", "ad hoc sub process"})
+  public void anAnswerCutOffAtTheTokenLimitSaysSo(String where) throws IOException {
+    answer = "{\"decision\": \"appr";
+    finishReason = "length";
+    start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .startsWith(AgentConnectorImpl.CUT_OFF)
+        .as("the start of the answer, as for any invalid one")
+        .contains("Answer: " + answer);
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /**
+   * A cut-off answer is incomplete even where what came back parses and matches the schema: it
+   * is invalid all the same, and the process does not get it as the answer. On a service task the
+   * BPMN error says so; in an agentic turn the outcome is invalidResponse, and the agent's answer
+   * variable stays empty.
+   */
+  @ParameterizedTest(name = "finish reason {0}, {1}")
+  @org.junit.jupiter.params.provider.CsvSource({"length, service task",
+      "content_filter, service task", "length, ad hoc sub process",
+      "content_filter, ad hoc sub process"})
+  public void anAnswerCutOffIsInvalidEvenWhereItMatches(String reason, String where)
+      throws IOException {
+    answer = "{\"decision\": \"approve\", \"amount\": 120}";
+    finishReason = reason;
+    boolean serviceTask = where.equals("service task");
+    start("java", () -> serviceTask ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .startsWith(AgentConnectorImpl.CUT_OFF).contains("Answer: " + answer);
+    if (serviceTask) {
+      assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+          .as("no answer reached the process").doesNotContainKey("agentResult");
+    } else {
+      assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+      assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+          .isEqualTo("invalidResponse");
+      assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
+          .as("the text stays available").isEqualTo(answer);
+    }
+  }
+
+  /**
+   * Only a stop at the token limit or by a content filter counts as cut off: no finish reason, as
+   * some OpenAI-compatible servers send, leaves a matching answer valid. (LangChain4j reads a
+   * finish reason it does not know as none as well.)
+   */
+  @ParameterizedTest(name = "finish reason {0}")
+  @org.junit.jupiter.params.provider.NullSource
+  @ValueSource(strings = {"max_tokens", "eos"})
+  public void noFinishReasonLeavesAMatchingAnswerValid(String reason) throws IOException {
+    finishReason = reason;
+    start("java", () -> serviceTask(jsonInputs(SCHEMA)));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+
+    assertWaitsIn(pi, "approved");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
+  }
+
+  /**
+   * An answer while work runs is text, unchecked: cut off, it ends the turn waiting all the same,
+   * not with invalidResponse.
+   */
+  @Test
+  public void anAnswerWhileWorkRunsCutOffStillWaits() throws IOException {
+    replies.add("tool:worker");
+    replies.add("The worker looks");
+    finishReason = "length";
+    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
+        .isEqualTo("waiting");
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "why")).isNull();
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentResult")).isNull();
+    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutput"))
+        .as("the cut-off text reached the turn").isEqualTo("The worker looks");
+    assertThat(requests).hasSize(2);
+    assertThat(requests.get(1).has("response_format")).as("the worker runs").isFalse();
+  }
+
+  /** A model that used the whole limit before it answered gives no answer to quote. */
+  @ParameterizedTest(name = "{0}, answer \"{1}\"")
+  @org.junit.jupiter.params.provider.CsvSource(value = {"service task|", "service task|'  '",
+      "ad hoc sub process|", "ad hoc sub process|'  '"}, delimiter = '|')
+  public void anEmptyAnswerCutOffAtTheTokenLimitSaysSo(String where, String blank)
+      throws IOException {
+    answer = (blank == null) ? "" : blank;
+    finishReason = "length";
+    start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .isEqualTo(AgentConnectorImpl.CUT_OFF);
+  }
+
+  /**
+   * A content filter that stops the answer usually leaves no content at all, {@code "content":
+   * null}: the reason says it was cut off, with no answer to quote.
+   */
+  @ParameterizedTest(name = "finish reason {0}, {1}")
+  @org.junit.jupiter.params.provider.CsvSource({"content_filter, service task",
+      "length, service task", "content_filter, ad hoc sub process",
+      "length, ad hoc sub process"})
+  public void anAnswerWithoutContentCutOffSaysSo(String reason, String where) throws IOException {
+    answer = null;
+    finishReason = reason;
+    start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+    TurnSteps.runToTheEnd(engine, pi.getId());
+
+    assertWaitsIn(pi, "invalid");
+    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
+        .isEqualTo(AgentConnectorImpl.CUT_OFF);
+    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
   /** An answer that does not match ends the turn with the outcome invalidResponse, no incident. */
@@ -573,6 +784,8 @@ public class StructuredAnswerEngineTest {
     assertThat(requests).hasSize(2);
     assertThat(requests.get(0).has("response_format"))
         .as("nothing ran yet: the answer could end the work").isTrue();
+    assertThat(toolNames(requests.get(0))).as("the scope's tools stay offered with the format")
+        .contains("worker");
     assertThat(requests.get(1).has("response_format")).as("the worker runs").isFalse();
     assertThat(systemMessage(requests.get(1))).doesNotContain("Give your final answer as JSON");
     // The system message changes with the format, and stays first: a chat template such as
@@ -738,6 +951,13 @@ public class StructuredAnswerEngineTest {
         + "</camunda:connector></extensionElements>";
   }
 
+  /** The boundary event on the service task that catches invalidResponse, to the task Invalid. */
+  private static final String INVALID_ANSWER_CAUGHT =
+      "<boundaryEvent id='invalidAnswer' attachedToRef='agent'>"
+      + "<errorEventDefinition errorRef='invalidResponse' camunda:errorMessageVariable='why' />"
+      + "</boundaryEvent>"
+      + "<sequenceFlow id='f9' sourceRef='invalidAnswer' targetRef='invalid' />";
+
   /** A service task, a boundary event for invalidResponse, and a gateway on the decision. */
   private String serviceTask(String moreInputs) {
     String connector = connector(moreInputs, false).replace("</camunda:inputOutput>",
@@ -745,10 +965,7 @@ public class StructuredAnswerEngineTest {
         + "<camunda:outputParameter name='agentResult'>${outputJson}</camunda:outputParameter>"
         + "</camunda:inputOutput>");
     return process("<serviceTask id='agent' name='Agent'>" + connector + "</serviceTask>"
-        + "<boundaryEvent id='invalidAnswer' attachedToRef='agent'>"
-        + "<errorEventDefinition errorRef='invalidResponse' camunda:errorMessageVariable='why' />"
-        + "</boundaryEvent>"
-        + "<sequenceFlow id='f9' sourceRef='invalidAnswer' targetRef='invalid' />",
+        + INVALID_ANSWER_CAUGHT,
         "${agentResult == null ? agentOutput == 'Approve.' : agentResult.decision == 'approve'}");
   }
 
@@ -802,6 +1019,15 @@ public class StructuredAnswerEngineTest {
         .singleResult().getTaskDefinitionKey()).isEqualTo(taskKey);
   }
 
+  /** The names of the tools a request to the chat completions endpoint offers. */
+  private static List<String> toolNames(JsonNode request) {
+    List<String> names = new ArrayList<String>();
+    for (JsonNode tool : request.path("tools")) {
+      names.add(tool.path("function").path("name").asText());
+    }
+    return names;
+  }
+
   private static String systemMessage(JsonNode request) {
     for (JsonNode message : request.get("messages")) {
       if ("system".equals(message.get("role").asText())) {
@@ -847,7 +1073,7 @@ public class StructuredAnswerEngineTest {
     message.put("role", "assistant");
     Map<String, Object> choice = new LinkedHashMap<String, Object>();
     choice.put("index", 0);
-    if (reply.startsWith("tool:")) {
+    if (reply != null && reply.startsWith("tool:")) {
       Map<String, Object> function = new LinkedHashMap<String, Object>();
       function.put("name", reply.substring("tool:".length()));
       function.put("arguments", "{}");
@@ -860,7 +1086,7 @@ public class StructuredAnswerEngineTest {
       choice.put("finish_reason", "tool_calls");
     } else {
       message.put("content", reply);
-      choice.put("finish_reason", "stop");
+      choice.put("finish_reason", finishReason);
     }
     choice.put("message", message);
     Map<String, Object> usage = new LinkedHashMap<String, Object>();

@@ -53,6 +53,7 @@ import org.cibseven.bpm.engine.impl.pvm.process.ProcessDefinitionImpl;
 import org.cibseven.bpm.engine.impl.pvm.process.ScopeImpl;
 import org.cibseven.bpm.engine.impl.util.xml.Element;
 import org.cibseven.bpm.impl.juel.TreeBuilderException;
+import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,8 +78,10 @@ import org.slf4j.LoggerFactory;
  * {@code toolParameter} that no agentic scope reads (CIB7-2136): the function resolves on every
  * engine, and such a call would deploy and fail when it runs.
  *
- * <p>Of an AI agent service task it only records the names of the connector's output parameters,
- * for the agent's response to find the AI-output marker among them (CIB7-2819).
+ * <p>Of an AI agent service task it records the names of the connector's output parameters, for
+ * the agent's response to find the AI-output marker among them (CIB7-2819). With a
+ * {@code responseSchema} it refuses the task when nothing catches its BPMN error
+ * {@code invalidResponse} (CIB7-2170).
  *
  * <p>Each of these refuses a new deployment only. A definition parsed again from a deployment
  * made while the agent was off, after a restart, a cache eviction or on another node, is not
@@ -177,6 +180,28 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
   public static final PropertyKey<List<String>> AGENT_TASK_OUTPUTS =
       new PropertyKey<List<String>>("agentTaskOutputs");
 
+  /**
+   * On an AI agent service task with a {@code responseSchema}: what the
+   * {@link #INVALID_RESPONSE} property says, blank when the task has none. Absent on every other
+   * task. Read once the whole process is parsed, to check that something catches the task's
+   * BPMN error {@code invalidResponse}.
+   */
+  public static final PropertyKey<String> INVALID_RESPONSE_HANDLING =
+      new PropertyKey<String>("agentInvalidResponseHandling");
+
+  /**
+   * A property of an AI agent service task with a {@code responseSchema}: {@value #CAUGHT_BY_CALLER}
+   * when a process that calls this one catches the BPMN error {@code invalidResponse}, through a
+   * boundary event on its call activity, which the check at deployment cannot see.
+   */
+  public static final String INVALID_RESPONSE = "cibseven.agent.invalidResponse";
+
+  /** The one value of {@link #INVALID_RESPONSE}. */
+  public static final String CAUGHT_BY_CALLER = "caughtByCaller";
+
+  /** The connector's input parameter that asks for an answer in JSON. */
+  protected static final String RESPONSE_SCHEMA = "responseSchema";
+
   /** Stateless, so one serves every tool of every scope. */
   protected static final AgenticToolResultCarrier RESULT_CARRIER = new AgenticToolResultCarrier();
 
@@ -188,7 +213,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
 
   /**
    * An AI agent service task: records the names of its connector's output parameters
-   * ({@link #AGENT_TASK_OUTPUTS}). Nothing else of the task changes.
+   * ({@link #AGENT_TASK_OUTPUTS}), and with a {@code responseSchema} the task's
+   * {@link #INVALID_RESPONSE} property ({@link #INVALID_RESPONSE_HANDLING}). Nothing else of the
+   * task changes.
    */
   @Override
   public void parseServiceTask(Element serviceTaskElement, ScopeImpl scope, ActivityImpl activity) {
@@ -206,6 +233,30 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
       names.add(parameter.attribute("name"));
     }
     activity.getProperties().set(AGENT_TASK_OUTPUTS, names);
+    if (asksForJson(inputOutput)) {
+      Map<String, String> properties =
+          BpmnParseUtil.parseCamundaExtensionProperties(serviceTaskElement);
+      String handling = (properties == null) ? null : properties.get(INVALID_RESPONSE);
+      activity.getProperties().set(INVALID_RESPONSE_HANDLING,
+          (handling == null) ? "" : handling.trim());
+    }
+  }
+
+  /**
+   * Whether the connector has a {@code responseSchema} with something in it: text, an expression
+   * among it, or a script, list or map. An empty one asks for no schema. An expression counts
+   * even though it may give no schema at run time: when it gives one, the task throws the error.
+   */
+  protected static boolean asksForJson(Element inputOutput) {
+    for (Element parameter : inputOutput.elementsNS(BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS,
+        "inputParameter")) {
+      if (RESPONSE_SCHEMA.equals(parameter.attribute("name"))
+          && (!parameter.elements().isEmpty()
+              || (parameter.getText() != null && !parameter.getText().trim().isEmpty()))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
@@ -984,7 +1035,9 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    * then ends it as any turn would.
    *
    * <p>Also here: a tool parameter declared where no agentic scope reads it, outside every agentic
-   * scope, refuses the deployment (CIB7-2136), since the function resolves on every engine.
+   * scope, refuses the deployment (CIB7-2136), since the function resolves on every engine; and
+   * so does an AI agent service task with a {@code responseSchema} whose BPMN error
+   * {@code invalidResponse} nothing catches (CIB7-2170, see {@link #refuseUncaughtInvalidResponses}).
    */
   @Override
   public void parseProcess(final Element processElement,
@@ -993,6 +1046,91 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
     parsing.check(() -> AgenticToolCatalogParser.refuseCallsOutsideAgents(processElement));
     refuseUncaughtLimits(processElement, processDefinition, processDefinition.getActivities(),
         parsing);
+    refuseUncaughtInvalidResponses(processElement, processDefinition.getActivities(), parsing);
+  }
+
+  /**
+   * An AI agent service task with a {@code responseSchema} throws the BPMN error
+   * {@code invalidResponse} for an answer that is no JSON, does not match the schema or was cut
+   * off. Nothing caught, the engine ends the path as if the task had completed, with only a line
+   * in the log, and the instance looks completed,
+   * so the deployment is refused unless something in the process catches the code: a boundary
+   * error event on the task or on a scope around it, or an error event sub process, for this code
+   * or every error. A process whose caller catches it, on its call activity, says so with
+   * {@link #INVALID_RESPONSE} {@value #CAUGHT_BY_CALLER}. With
+   * {@code enableExceptionsAfterUnhandledBpmnError} set an error nothing catches is an exception,
+   * and no handler is required; an unknown value of the property is still refused. On a parse
+   * again the refusal is only logged.
+   */
+  protected void refuseUncaughtInvalidResponses(Element processElement,
+      List<ActivityImpl> activities, AgenticToolCatalogParser.Parsing parsing) {
+    for (ActivityImpl activity : activities) {
+      refuseUncaughtInvalidResponses(processElement, activity.getActivities(), parsing);
+      String handling = activity.getProperties().get(INVALID_RESPONSE_HANDLING);
+      if (handling == null || CAUGHT_BY_CALLER.equals(handling)) {
+        continue;
+      }
+      String problem;
+      if (!handling.isEmpty()) {
+        problem = "'" + handling + "' is not a value of " + INVALID_RESPONSE + ": the only one is '"
+            + CAUGHT_BY_CALLER + "', for a process whose caller catches the BPMN error "
+            + AgentConnector.ERROR_CODE_INVALID_RESPONSE + " on its call activity.";
+      } else if (exceptionsAfterUnhandledBpmnError()
+          || catchesInvalidResponse(activity)) {
+        continue;
+      } else {
+        problem = "it has a " + RESPONSE_SCHEMA + ", but nothing catches the BPMN error "
+            + AgentConnector.ERROR_CODE_INVALID_RESPONSE + " it throws for an answer"
+            + " that is no JSON, does not match the schema or was cut off: the engine would end"
+            + " the path as if the task had completed, with only a line in the log. Attach a"
+            + " boundary error event for "
+            + AgentConnector.ERROR_CODE_INVALID_RESPONSE + ", or one that catches every"
+            + " error, to the task or a sub process around it, or add an error event sub process"
+            + " for it. If a calling process catches it on its call activity, set the property "
+            + INVALID_RESPONSE + " of the task to '" + CAUGHT_BY_CALLER + "'.";
+      }
+      Element taskElement = elementWithId(processElement, activity.getId());
+      parsing.refuse(new BpmnParseException("Service task '" + activity.getId() + "': " + problem,
+          taskElement == null ? processElement : taskElement),
+          "an invalid answer of '" + activity.getId() + "' nothing catches ends its path as if"
+              + " the task had completed");
+    }
+  }
+
+  /** Whether the engine turns a BPMN error nothing catches into an exception. */
+  protected static boolean exceptionsAfterUnhandledBpmnError() {
+    org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl configuration =
+        Context.getProcessEngineConfiguration();
+    return configuration != null && configuration.isEnableExceptionsAfterUnhandledBpmnError();
+  }
+
+  /**
+   * Whether an error handler of the task, or of a scope around it up to the process, catches
+   * {@code invalidResponse}, as the engine looks for one: the boundary error events on each scope
+   * and the error event sub processes in it. As the engine does
+   * ({@code ErrorDeclarationForProcessInstanceFinder}), an error event sub process the task is
+   * inside of does not catch it: it would catch its own error.
+   */
+  protected static boolean catchesInvalidResponse(ActivityImpl task) {
+    String code = AgentConnector.ERROR_CODE_INVALID_RESPONSE;
+    ScopeImpl scope = task;
+    while (scope != null) {
+      for (ErrorEventDefinition errorDefinition
+          : scope.getProperties().get(BpmnProperties.ERROR_EVENT_DEFINITIONS)) {
+        ActivityImpl handler =
+            task.getProcessDefinition().findActivity(errorDefinition.getHandlerActivityId());
+        if (handler != null && handler.isAncestorFlowScopeOf(task)) {
+          continue;
+        }
+        if (errorDefinition instanceof AgenticCaughtError
+            ? ((AgenticCaughtError) errorDefinition).matches(code)
+            : errorDefinition.catchesError(code)) {
+          return true;
+        }
+      }
+      scope = (scope instanceof ActivityImpl) ? ((ActivityImpl) scope).getFlowScope() : null;
+    }
+    return false;
   }
 
   protected void refuseUncaughtLimits(Element processElement, ProcessDefinitionEntity definition,

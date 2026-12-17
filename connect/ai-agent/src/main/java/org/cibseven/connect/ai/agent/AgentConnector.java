@@ -426,8 +426,9 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * which the validator cannot check, fails the activity before the model is asked, wherever it
    * stands (also in {@code default} or {@code examples}, which a {@code $ref} can reach);
    * so does one whose {@code $ref} leads back to itself at its root. A {@code $ref} cycle met
-   * only inside the answer (below {@code properties} or {@code items}) makes every answer that
-   * reaches it invalid.
+   * only for some answers (below {@code properties} or {@code items}, or behind a branch such as
+   * {@code then}, {@code anyOf} or {@code dependentSchemas}) makes every answer that reaches it
+   * invalid.
    *
    * <p>Checked here because no provider guarantees it: OpenAI's strict mode is not used, since it
    * refuses most schemas that do not list every property as required. JSON Schema draft 2020-12
@@ -442,8 +443,12 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * same double as such a bound without being the same number (an integer beyond ±2^53, a bound
    * or an answer with more digits than a double holds, or one too small for a double) makes the
    * answer invalid, as it cannot be checked exactly. A fraction in {@code multipleOf},
-   * {@code const} or {@code enum}, and whether a number with a fraction is an integer, is
-   * checked on the double it rounds to. A {@code $ref} reaches the schema itself only, nothing
+   * {@code const} or {@code enum} is checked on the double it rounds to. A number in the answer
+   * written with a fraction or an exponent is checked as the double it rounds to: up to 2^53 a
+   * whole one is that integer, for {@code "type": "integer"} and {@code uniqueItems} too
+   * ({@code 1e9} is an integer, and {@code [1, 1.0]} holds the same item twice). Past 2^53 such a
+   * number is no integer, and {@code uniqueItems} takes {@code 1e20} and
+   * {@code 100000000000000000000} for different items. A {@code $ref} reaches the schema itself only, nothing
    * is loaded from the network, the class path or a file. The model gets the schema without
    * {@code $schema}, which some providers refuse.
    *
@@ -462,21 +467,33 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * {@code "additionalProperties": false} on every object and refuses some keywords. A schema the
    * provider refuses fails the model call.
    *
-   * <p>An answer that is no JSON, or does not match the schema, is no incident:
+   * <p>An answer that is no JSON, does not match the schema, or that the model cut off (it stopped
+   * at its output token limit or by a content filter, also where what came back matches) is no
+   * incident:
    * <ul>
    *   <li>on a service task the connector throws a BPMN error with the code
    *       {@value #ERROR_CODE_INVALID_RESPONSE}, its message the reason and the start of the
-   *       answer, for an error boundary event to catch. Nothing caught, the engine ends the path
-   *       as for every BPMN error nothing catches and logs its message, the start of the answer
-   *       with it, at INFO. With {@code enableExceptionsAfterUnhandledBpmnError} set it throws
-   *       an exception instead whose message holds the BPMN error's: in a job it is retried, the
-   *       model asked again; the job's failure and incident keep the start of that message, its
-   *       stack trace all of it;</li>
+   *       answer, if there is any, for an error boundary event to catch. For a BPMN error nothing
+   *       catches the engine ends the path as if the task had completed, with only a line in the
+   *       log at INFO, and the instance looks completed; so a model is refused at deployment
+   *       unless a boundary error event on the task or on a scope around it, or an error event
+   *       sub process, catches this code or every error; an error event sub process the task is
+   *       inside of does not count, the engine skips it. A process whose caller catches it on its
+   *       call activity, which the check cannot see, sets the task's property
+   *       {@code cibseven.agent.invalidResponse} to {@code caughtByCaller} (in the element
+   *       template "Invalid answer caught by"). The check is made for this connector on a service
+   *       task, for a {@code responseSchema} given as an expression too, since it may hold a schema
+   *       at run time; code that calls the connector itself is not checked. With
+   *       {@code enableExceptionsAfterUnhandledBpmnError} set no handler is required (an unknown
+   *       value of the property is still refused): an error nothing catches is an exception whose message holds the BPMN error's; in a job it is retried,
+   *       the model asked again, and the job's failure and incident keep the start of that
+   *       message, its stack trace all of it;</li>
    *   <li>for the agent of an agentic ad hoc sub process the turn ends with the outcome
    *       {@code invalidResponse}, the text in {@code output}, {@code outputJson} null and the
-   *       reason in {@code invalidResponseReason}, as in the BPMN error's message: where and why
-   *       the answer does not match the schema, and the start of the answer with it. Without output
-   *       parameters the parsed answer goes to {@code agentOutputJson} and the reason to
+   *       reason in {@code invalidResponseReason}, as in the BPMN error's message: that the
+   *       answer is no JSON, where and why it does not match the schema, or that it was cut off,
+   *       and the start of the answer with it, if there is any. Without output parameters the
+   *       parsed answer goes to {@code agentOutputJson} and the reason to
    *       {@code agentInvalidResponseReason}, both written after every turn that answers or reaches
    *       a limit: the answer null in a turn without a valid one, the reason null unless the
    *       outcome is {@code invalidResponse}. Only the answer that ends the agent's work is JSON:
@@ -493,8 +510,8 @@ public interface AgentConnector extends Connector<AgentRequest> {
 
   /**
    * The code of the BPMN error a service task throws when the answer is not the JSON that
-   * {@link #PARAM_NAME_RESPONSE_SCHEMA} asked for; also the outcome of an agentic turn in that
-   * case.
+   * {@link #PARAM_NAME_RESPONSE_SCHEMA} asked for, or the model cut it off, also where what came
+   * back matches; also the outcome of an agentic turn in that case.
    */
   String ERROR_CODE_INVALID_RESPONSE = "invalidResponse";
 
@@ -650,7 +667,10 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * <p>A variable an output parameter maps it to, or a map or list within it (e.g.
    * {@code ${outputJson.items}}), holds it Java-serialized, as the AI-output marker: stored as JSON,
    * Spin would name the map's type after its first value, and the variable could not be read back.
-   * It has no size limit. A whole number is an {@code Integer}, a {@code Long} or a
+   * A map or list so has no size limit. An answer that is a string, for a schema such as
+   * {@code {"type": "string"}}, is a {@code String}: an agentic turn stores one too long for a
+   * String variable as an object, but on a service task the engine writes it as it is, and one
+   * longer than a String variable's column (4000 characters, 2000 on Oracle) fails. A whole number is an {@code Integer}, a {@code Long} or a
    * {@code BigInteger}, as large as it is; one with a fraction or an exponent a {@code Double}.
    */
   String PARAM_NAME_OUTPUT_JSON = "outputJson";

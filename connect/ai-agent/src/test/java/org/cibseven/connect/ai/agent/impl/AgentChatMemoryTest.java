@@ -474,6 +474,23 @@ public class AgentChatMemoryTest {
         UserMessage.from("hi"), AiMessage.from("hello"));
   }
 
+  /**
+   * A system message that is first already stays first: one stored further back as well is not
+   * moved in front of it, which would swap their order.
+   */
+  @Test
+  public void shouldLeaveASystemMessageThatIsFirstAlreadyWhereItIs() {
+    InMemoryChatMemoryStore store = new InMemoryChatMemoryStore();
+    store.updateMessages("two-system", List.of(SystemMessage.from("A"), UserMessage.from("hi"),
+        SystemMessage.from("B")));
+    ChatMemory memory = new SystemMessageFirstChatMemory(
+        dev.langchain4j.memory.chat.MessageWindowChatMemory.builder().id("two-system")
+            .maxMessages(10).chatMemoryStore(store).build());
+
+    assertThat(memory.messages()).containsExactly(SystemMessage.from("A"),
+        UserMessage.from("hi"), SystemMessage.from("B"));
+  }
+
   @Test
   public void shouldIsolateConversationsAcrossProcessInstances() {
     String memoryId = "same-id-both-instances";

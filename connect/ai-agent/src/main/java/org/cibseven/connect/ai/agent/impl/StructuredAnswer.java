@@ -36,6 +36,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.erosb.jsonsKema.FormatValidationPolicy;
 import com.github.erosb.jsonsKema.JsonParser;
@@ -501,7 +503,7 @@ final class StructuredAnswer {
           "The agent's answer holds a number too large to be read, at "
               + cut(outOfRange, ERROR_CHARS) + ".", answer);
     }
-    String inexact = bounds.isEmpty() ? null : numberLikeABoundAt(json, answer);
+    String inexact = bounds.isEmpty() ? null : numberLikeABoundAt(exactly(json, answer));
     if (inexact != null) {
       // json-sKema would compare it with a bound as a double, and may let one past it through.
       throw new InvalidAnswer("The agent's answer holds a number that cannot be checked"
@@ -509,9 +511,13 @@ final class StructuredAnswer {
           "The agent's answer holds a number that cannot be checked exactly against a bound of"
               + " the JSON Schema, at " + cut(inexact, ERROR_CHARS) + ".", answer);
     }
-    ValidationFailure failure;
+    List<ValidationFailure> leaves = new ArrayList<ValidationFailure>();
     try {
-      failure = Validator.create(schema, CHECKS).validate(new JsonParser(json).parse());
+      ValidationFailure failure = Validator.create(schema, CHECKS)
+          .validate(new JsonParser(wholeNumbersAsIntegers(node, json)).parse());
+      if (failure != null) {
+        collectLeaves(failure, leaves);
+      }
     } catch (StackOverflowError | IllegalStateException e) {
       if (!ranOutOfStack(e)) {
         throw cannotCheck(e, answer);
@@ -535,9 +541,7 @@ final class StructuredAnswer {
       }
       throw cannotCheck(e, answer);
     }
-    if (failure != null) {
-      List<ValidationFailure> leaves = new ArrayList<ValidationFailure>();
-      collectLeaves(failure, leaves);
+    if (!leaves.isEmpty()) {
       String head = "The agent's answer does not match the JSON Schema:";
       StringBuilder reason = new StringBuilder(head);
       StringBuilder details = new StringBuilder(head);
@@ -1022,17 +1026,12 @@ final class StructuredAnswer {
   }
 
   /**
-   * Where the answer holds a number that is the same {@code double} as one of
-   * the schema's {@link #bounds} but not the same number, as a JSON pointer, or null. Rounding to a
-   * {@code double} keeps the order or makes two numbers equal, never turns it round: compared
-   * as doubles, only such a number can be put on the wrong side of a bound. Read again, as
-   * written: {@code 1.0} is the same number as {@code 1}, and {@code 0.1} as a bound of
-   * {@code 0.1}, which the {@code Double} the process gets is not.
+   * The answer read again with every number as written ({@link #EXACT_JSON}), for the
+   * {@link #bounds}.
    */
-  private String numberLikeABoundAt(String json, String answer) throws InvalidAnswer {
-    JsonNode written;
+  private static JsonNode exactly(String json, String answer) throws InvalidAnswer {
     try {
-      written = EXACT_JSON.readTree(json);
+      return EXACT_JSON.readTree(json);
     } catch (JsonProcessingException | NumberFormatException e) {
       // Read once already, the same way but for the numbers: one with an exponent beyond what a
       // BigDecimal holds, such as 1e-2147483649, which a double reads as 0.
@@ -1041,6 +1040,17 @@ final class StructuredAnswer {
     } catch (IOException e) {
       throw new UncheckedIOException("Reading the agent's answer failed", e);
     }
+  }
+
+  /**
+   * Where the answer, read as {@code written} ({@link #exactly}), holds a number that is the same
+   * {@code double} as one of the schema's {@link #bounds} but not the same number, as a JSON
+   * pointer, or null. Rounding to a {@code double} keeps the order or makes two numbers equal,
+   * never turns it round: compared as doubles, only such a number can be put on the wrong side of
+   * a bound. Read as written: {@code 1.0} is the same number as {@code 1}, and {@code 0.1} as a
+   * bound of {@code 0.1}, which the {@code Double} the process gets is not.
+   */
+  private String numberLikeABoundAt(JsonNode written) {
     return numberAt(written, "#", n -> {
       BigDecimal exact = n.decimalValue();
       double asDouble = exact.doubleValue();
@@ -1052,6 +1062,82 @@ final class StructuredAnswer {
       return false;
     });
   }
+
+  /**
+   * The answer for json-sKema to check: {@code json} itself, or the answer written again from
+   * {@code read}, the answer as the process gets it, where every number read as a {@code Double}
+   * that is whole and at most 2^53 is an integer, and {@code -0.0} is {@code 0}. Draft 2020-12
+   * has {@code 1.0} and {@code 1} for the same number, and json-sKema does not always:
+   * {@code uniqueItems} takes a {@code Double} and an {@code Integer} for different values, so
+   * {@code [1, 1.0]} would match; and {@code "type": "integer"} takes a {@code Double} for no
+   * integer once Java writes it with an exponent, from 10^7 on, so {@code 3.0} would be an integer
+   * and {@code 1e9} not. Up to 2^53 a whole {@code Double} and the integer are the same number,
+   * which {@code const}, {@code enum}, {@code multipleOf} and the bounds already take for equal.
+   * Past 2^53 a number stays as written: {@code uniqueItems} takes {@code 1e20} and
+   * {@code 100000000000000000000} for different values, and {@code "type": "integer"} refuses
+   * {@code 1e20}, as json-sKema does. The same places, so a failure names the same JSON pointer;
+   * its message may show such a number as the integer, {@code 3} for {@code 3.0}, and name its
+   * type integer.
+   */
+  private static String wholeNumbersAsIntegers(JsonNode read, String json) {
+    JsonNode integral = wholeAsIntegers(read);
+    if (integral == read) {
+      return json;
+    }
+    try {
+      return ANSWER_JSON.writeValueAsString(integral);
+    } catch (JsonProcessingException e) {
+      // Written from a tree Jackson read just now: not expected.
+      throw new IllegalStateException("Writing the agent's answer failed", e);
+    }
+  }
+
+  /**
+   * {@code node}, or a copy of it where each number with a fraction or an exponent whose
+   * {@code double} is whole and at most 2^53 is that integer.
+   */
+  private static JsonNode wholeAsIntegers(JsonNode node) {
+    if (node.isFloatingPointNumber()) {
+      double number = node.doubleValue();
+      if (number == 0) {
+        return JsonNodeFactory.instance.numberNode(0);
+      }
+      return (Math.abs(number) <= MAX_EXACT_DOUBLE && number == Math.rint(number))
+          ? JsonNodeFactory.instance.numberNode((long) number)
+          : node;
+    }
+    if (node.isArray()) {
+      ArrayNode copy = null;
+      for (int i = 0; i < node.size(); i++) {
+        JsonNode item = wholeAsIntegers(node.get(i));
+        if (item != node.get(i) && copy == null) {
+          copy = ((ArrayNode) node).deepCopy();
+        }
+        if (copy != null) {
+          copy.set(i, item);
+        }
+      }
+      return (copy == null) ? node : copy;
+    }
+    if (node.isObject()) {
+      ObjectNode copy = null;
+      for (Iterator<Map.Entry<String, JsonNode>> fields = node.fields(); fields.hasNext();) {
+        Map.Entry<String, JsonNode> field = fields.next();
+        JsonNode value = wholeAsIntegers(field.getValue());
+        if (value != field.getValue() && copy == null) {
+          copy = ((ObjectNode) node).deepCopy();
+        }
+        if (copy != null) {
+          copy.set(field.getKey(), value);
+        }
+      }
+      return (copy == null) ? node : copy;
+    }
+    return node;
+  }
+
+  /** 2^53: up to it every whole number is a {@code double} of its own. */
+  private static final double MAX_EXACT_DOUBLE = 9007199254740992d;
 
   /** Where the first number {@code wrong} is true for is, as a JSON pointer, or null. */
   private static String numberAt(JsonNode node, String pointer,
@@ -1127,9 +1213,10 @@ final class StructuredAnswer {
   }
 
   /**
-   * An answer that is no JSON, or none that matches the schema. The message says where and why,
-   * in json-sKema's words, which may quote the answer's values, and shows the start of the answer,
-   * both of which may be process data. The reason says it without them, for the log.
+   * An answer that is no JSON, none that matches the schema, or one the model cut off
+   * ({@code AgentConnectorImpl.CUT_OFF}). The message says where and why, in json-sKema's words,
+   * which may quote the answer's values, and shows the start of the answer if there is one, both
+   * of which may be process data. The reason says it without them, for the log.
    */
   static final class InvalidAnswer extends Exception {
 

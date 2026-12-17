@@ -30,9 +30,13 @@ import dev.langchain4j.memory.ChatMemory;
  * system message that differs from the stored one at the start, but leaves an equal
  * one where it is. A conversation stored before that flag was set may hold its system
  * message after other messages, and a chat template such as Llama's or Mistral's
- * refuses a request that sends it there. Reading does not change the store; a later
- * {@link #set} writes the order it is given, which after a read of these messages is
- * the system message first.
+ * refuses a request that sends it there. Where the first message is a system message, nothing is
+ * moved. Otherwise the first system message found is moved to the front. Any further one stays
+ * where it is, so a template that refuses a system message after other messages still refuses
+ * such a request; {@code MessageWindowChatMemory.add} replaces the first and adds no second,
+ * {@code set} stores the list it is given. Reading does not change the store; a later
+ * {@link #set} writes the order it is given, which after a read of these messages is the system
+ * message first.
  */
 final class SystemMessageFirstChatMemory implements ChatMemory {
 
@@ -61,6 +65,10 @@ final class SystemMessageFirstChatMemory implements ChatMemory {
   @Override
   public List<ChatMessage> messages() {
     List<ChatMessage> messages = new ArrayList<>(delegate.messages());
+    if (!messages.isEmpty() && messages.get(0) instanceof SystemMessage) {
+      // Already first: another one further back is not moved in front of it.
+      return messages;
+    }
     for (int i = 1; i < messages.size(); i++) {
       if (messages.get(i) instanceof SystemMessage) {
         messages.add(0, messages.remove(i));

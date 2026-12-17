@@ -61,7 +61,8 @@ public interface AgentResponse extends ConnectorResponse {
    * Returns the answer parsed as JSON when the request set a {@code responseSchema}, or
    * {@code null}: without one, after a step that only called tools, and in an agentic turn while
    * work the agent started still runs (the answer is text then) or for an answer that is not the
-   * JSON asked for. On a service task such an answer throws the BPMN error
+   * JSON asked for or that the model cut off, at its output token limit or by a content filter,
+   * also where what came back matches. On a service task such an answer throws the BPMN error
    * {@code invalidResponse} instead.
    */
   Object getOutputJson();
