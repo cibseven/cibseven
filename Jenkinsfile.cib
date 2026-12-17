@@ -269,13 +269,15 @@ pipeline {
                 stage('engine-rest') {
                     // 'UNIT & IT' runs engine-rest on the default runtime (Jersey);
                     // these stages cover the other JAX-RS runtimes. The report suffix keeps their test cases apart.
+                    // They check test-utils only because the stage 'engine' does: they have to run whenever it runs, as they
+                    // keep quarkus-extension from reading the engine jar while engine-api-compatibility rewrites it.
                     stages {
                         stage('engine-rest-UNIT-resteasy') {
-                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml']) } }
+                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml', 'test-utils']) } }
                             steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Presteasy -Dsurefire.reportNameSuffix=resteasy", 'engine-rest/engine-rest') }}
                         }
                         stage('engine-rest-UNIT-ee10-compatibility') {
-                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml']) } }
+                            when { expression { hasChangesIn(['engine-rest/engine-rest', 'engine-rest/pom.xml', 'test-utils']) } }
                             steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Pee10-compatibility -Dsurefire.reportNameSuffix=ee10-compatibility", 'engine-rest/engine-rest') }}
                         }
                         // Moved here to avoid build conflict with parallel engine-api-compatibility test,
@@ -845,6 +847,10 @@ def isQaTestEnabled(String qaTest) {
     }
     if (params.QA_TEST_SUITE != 'ALL') {
         return false
+    }
+    // the reports are requested explicitly, so the tests that create them have to run
+    if (qaTest == 'QA_PERF' && params.ATTACH_QA_PERF_REPORTS) {
+        return true
     }
     // part of the distributions and the Spring Boot starters
     List<String> libraries = [
