@@ -12,13 +12,6 @@
   // "cib-renovate". PRs are never merged automatically: every update is reviewed and merged by
   // a person.
   "automerge": false,
-  // Every PR title and commit carries the Jira key, e.g.
-  // "fix(deps): update dependency org.postgresql:postgresql to v42.7.15 (CIB7-1614)".
-  // commitMessageLowerCase "never" keeps the key upper case; commitMessageAction "update"
-  // keeps the lower-case verb of the semantic commit.
-  "commitMessageSuffix": "(CIB7-1614)",
-  "commitMessageLowerCase": "never",
-  "commitMessageAction": "update",
   "branchPrefix": "renovate/",
   "addLabels": [
     "dependencies"
