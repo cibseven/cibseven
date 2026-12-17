@@ -137,7 +137,10 @@ public class CompetingHistoryCleanupAcquisitionTest extends ConcurrencyTestHelpe
 
     lockEverLivingJob(jobId);
 
-    cleanupThread = executeControllableCommand(new CleanupThread(jobId));
+    // set the static monitor before the thread starts: its command interceptor syncs on it
+    CleanupThread cleanup = new CleanupThread(jobId);
+    cleanupThread = cleanup.getMonitor();
+    executeControllableCommand(cleanup);
 
     cleanupThread.waitForSync(); // wait before flush of execution
     cleanupThread.makeContinueAndWaitForSync(); // flush execution and wait before flush of rescheduler
@@ -181,7 +184,10 @@ public class CompetingHistoryCleanupAcquisitionTest extends ConcurrencyTestHelpe
 
     lockEverLivingJob(jobId);
 
-    cleanupThread = executeControllableCommand(new CleanupThread(jobId));
+    // set the static monitor before the thread starts: its command interceptor syncs on it
+    CleanupThread cleanup = new CleanupThread(jobId);
+    cleanupThread = cleanup.getMonitor();
+    executeControllableCommand(cleanup);
 
     cleanupThread.waitForSync(); // wait before flush of execution
     cleanupThread.makeContinueAndWaitForSync(); // flush execution and wait before flush of rescheduler

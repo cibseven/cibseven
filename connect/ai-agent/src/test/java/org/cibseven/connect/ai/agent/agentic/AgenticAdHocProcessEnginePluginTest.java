@@ -18,10 +18,18 @@ package org.cibseven.connect.ai.agent.agentic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.cfg.AbstractProcessEnginePlugin;
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEnginePlugin;
+import org.cibseven.bpm.engine.impl.interceptor.Command;
+import org.cibseven.bpm.engine.impl.interceptor.CommandExecutor;
+import org.cibseven.bpm.engine.impl.interceptor.CommandInterceptor;
 import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.junit.jupiter.api.Test;
@@ -70,6 +78,137 @@ public class AgenticAdHocProcessEnginePluginTest {
         .as("its retry of a failed turn, set after the engine's init")
         .isInstanceOf(AgenticTurnFailedJobCommandFactory.class);
     assertThat(log.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+  }
+
+  /**
+   * Interceptor lists set before, which take no additions and are one list for both chains: the
+   * engine starts, and each chain has its own command start, once (CIB7-2438).
+   */
+  @Test
+  public void anEngineWithFixedInterceptorListsStartsWithOneCommandStartPerChain() {
+    StandaloneInMemProcessEngineConfiguration configuration =
+        configuration(new ConnectProcessEnginePlugin(), "agentic-plugin-fixed-lists");
+    List<CommandInterceptor> fixed = Collections.emptyList();
+    configuration.setCustomPostCommandInterceptorsTxRequired(fixed);
+    configuration.setCustomPostCommandInterceptorsTxRequiresNew(fixed);
+    ListAppender<ILoggingEvent> log = errorsDuring(configuration);
+
+    List<CommandInterceptor> required = configuration.getCommandInterceptorsTxRequired();
+    List<CommandInterceptor> requiresNew = configuration.getCommandInterceptorsTxRequiresNew();
+    assertThat(required).filteredOn(AgenticCommandStart.class::isInstance).hasSize(1);
+    assertThat(requiresNew).filteredOn(AgenticCommandStart.class::isInstance).hasSize(1);
+    assertThat(required.stream().filter(AgenticCommandStart.class::isInstance).findFirst().get())
+        .isNotSameAs(requiresNew.stream().filter(AgenticCommandStart.class::isInstance)
+            .findFirst().get());
+    assertThat(log.list).noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN));
+  }
+
+  /** Every command start already in a list is replaced: one left would sit in both chains. */
+  @Test
+  public void everyCommandStartInAListIsReplaced() {
+    AgenticCommandStart first = new AgenticCommandStart();
+    AgenticCommandStart second = new AgenticCommandStart();
+    List<CommandInterceptor> both = Arrays.<CommandInterceptor>asList(first, second);
+
+    List<CommandInterceptor> chain = AgenticAdHocProcessEnginePlugin.withCommandStart(both);
+
+    assertThat(chain).singleElement().isInstanceOf(AgenticCommandStart.class)
+        .isNotSameAs(first).isNotSameAs(second);
+  }
+
+  /**
+   * A plugin after this one that replaces the interceptor lists: the engine says so at start,
+   * since BPMN errors are then attributed less precisely (CIB7-2438).
+   */
+  @Test
+  public void anEngineWhoseCommandStartALaterPluginDroppedSaysSo() {
+    StandaloneInMemProcessEngineConfiguration configuration =
+        configuration(new ConnectProcessEnginePlugin(), "agentic-plugin-dropped-start");
+    configuration.setProcessEnginePlugins(Arrays.<ProcessEnginePlugin>asList(
+        new ConnectProcessEnginePlugin(), new AbstractProcessEnginePlugin() {
+          @Override
+          public void preInit(ProcessEngineConfigurationImpl c) {
+            c.setCustomPostCommandInterceptorsTxRequired(new ArrayList<CommandInterceptor>());
+          }
+        }));
+    ListAppender<ILoggingEvent> log = errorsDuring(configuration);
+
+    assertThat(log.list).anySatisfy(event -> {
+      assertThat(event.getLevel()).isEqualTo(Level.WARN);
+      assertThat(event.getFormattedMessage()).contains("without AgenticCommandStart")
+          .contains("by a task listener or a signalled delegate, may be lost or put on the wrong")
+          .contains("add a new " + AgenticCommandStart.class.getName());
+    });
+  }
+
+  /**
+   * A command executor of its own, set on the configuration: the engine builds the lists but not
+   * the chain, so the command start cannot be found and the engine says so (CIB7-2438).
+   */
+  @Test
+  public void anEngineWithACommandExecutorOfItsOwnSaysSo() {
+    StandaloneInMemProcessEngineConfiguration configuration =
+        configuration(new ConnectProcessEnginePlugin(), "agentic-plugin-own-executor");
+    configuration.setProcessEnginePlugins(Arrays.<ProcessEnginePlugin>asList(
+        new ConnectProcessEnginePlugin(), new AbstractProcessEnginePlugin() {
+          @Override
+          public void preInit(ProcessEngineConfigurationImpl c) {
+            c.setCommandExecutorTxRequired(new OwnCommandExecutor(c, true));
+            c.setCommandExecutorTxRequiresNew(new OwnCommandExecutor(c, false));
+          }
+        }));
+    ListAppender<ILoggingEvent> log = errorsDuring(configuration);
+
+    assertThat(log.list).anySatisfy(event -> {
+      assertThat(event.getLevel()).isEqualTo(Level.WARN);
+      assertThat(event.getFormattedMessage())
+          .contains("without AgenticCommandStart, or with a command executor in which it cannot"
+              + " be found");
+    });
+  }
+
+  /** The chain is followed to the command start; one that cannot be followed has none. */
+  @Test
+  public void theCommandStartIsLookedForAlongTheChain() {
+    CommandInterceptor first = new CommandInterceptor() {
+      @Override
+      public <T> T execute(Command<T> command) {
+        return next.execute(command);
+      }
+    };
+    first.setNext(new AgenticCommandStart());
+    assertThat(AgenticAdHocProcessEnginePlugin.runsCommandStart(first)).isTrue();
+
+    first.setNext(first);
+    assertThat(AgenticAdHocProcessEnginePlugin.runsCommandStart(first))
+        .as("a loop ends the walk").isFalse();
+    assertThat(AgenticAdHocProcessEnginePlugin.runsCommandStart(null)).isFalse();
+  }
+
+  /** Runs commands through the configured lists, linked only when first used. */
+  protected static class OwnCommandExecutor implements CommandExecutor {
+    private final ProcessEngineConfigurationImpl configuration;
+    private final boolean required;
+    private CommandExecutor chain;
+
+    OwnCommandExecutor(ProcessEngineConfigurationImpl configuration, boolean required) {
+      this.configuration = configuration;
+      this.required = required;
+    }
+
+    @Override
+    public synchronized <T> T execute(Command<T> command) {
+      if (chain == null) {
+        List<CommandInterceptor> interceptors = required
+            ? configuration.getCommandInterceptorsTxRequired()
+            : configuration.getCommandInterceptorsTxRequiresNew();
+        for (int i = 0; i < interceptors.size() - 1; i++) {
+          interceptors.get(i).setNext(interceptors.get(i + 1));
+        }
+        chain = interceptors.get(0);
+      }
+      return chain.execute(command);
+    }
   }
 
   /** What this plugin logs while an engine with the given plugin is built. */

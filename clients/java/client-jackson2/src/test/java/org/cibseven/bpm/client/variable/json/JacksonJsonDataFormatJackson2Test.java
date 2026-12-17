@@ -84,7 +84,7 @@ public class JacksonJsonDataFormatJackson2Test {
 
     // then
     assertThat(dataFormat.writeValue(new FixtureItem("A-1", 2)))
-        .isEqualTo("{\n  \"sku\" : \"A-1\",\n  \"qty\" : 2\n}");
+        .isEqualToNormalizingNewlines("{\n  \"sku\" : \"A-1\",\n  \"qty\" : 2\n}");
     assertThat((Object) dataFormat.readValue("{\"sku\":\"A-1\",\"qty\":2,\"extra\":1}", FixtureItem.class.getName()))
         .isEqualTo(new FixtureItem("A-1", 2));
   }
