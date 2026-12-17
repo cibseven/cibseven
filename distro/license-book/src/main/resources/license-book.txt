@@ -1066,6 +1066,13 @@ url: https://github.com/ben-manes/caffeine
 license: Apache-2.0
 license url: https://opensource.org/licenses/Apache-2.0
 ========================================================================
+com.github.erosb:json-sKema:0.33.0
+name: json-sKema
+description: JSON Schema validator library for the JVM
+url: https://github.com/erosb/json-sKema
+license: MIT
+license url: https://opensource.org/license/mit/
+========================================================================
 com.github.stephenc.jcip:jcip-annotations:1.0-1
 name: jcip-annotations
 description: A clean room implementation of the JCIP Annotations based entirely on the specification provided by the javadocs.
@@ -1191,6 +1198,13 @@ com.pgvector:pgvector:0.1.6
 name: pgvector
 description: pgvector support for Java, Kotlin, Groovy, and Scala
 url: https://github.com/pgvector/pgvector-java
+license: MIT
+license url: https://opensource.org/license/mit/
+========================================================================
+com.sanctionco.jmail:jmail:2.2.2
+name: jmail
+description: A modern and lightweight library for working with email addresses in Java
+url: https://github.com/RohanNagar/jmail
 license: MIT
 license url: https://opensource.org/license/mit/
 ========================================================================
@@ -2620,6 +2634,13 @@ url: https://kotlinlang.org/
 license: Apache-2.0
 license url: https://www.apache.org/licenses/LICENSE-2.0
 ========================================================================
+org.jetbrains.kotlin:kotlin-stdlib:2.4.20
+name: kotlin-stdlib
+description: Kotlin Standard Library
+url: https://kotlinlang.org/
+license: Apache-2.0
+license url: https://www.apache.org/licenses/LICENSE-2.0
+========================================================================
 org.jetbrains:annotations:13.0
 name: annotations
 description: A set of annotations used for code inspection support and code documentation.
@@ -3964,6 +3985,13 @@ license: Apache-2.0
 license url: https://www.apache.org/licenses/LICENSE-2.0
 ========================================================================
 org.yaml:snakeyaml:2.6
+name: snakeyaml
+description: YAML 1.1 parser and emitter for Java
+url: https://bitbucket.org/snakeyaml/snakeyaml
+license: Apache-2.0
+license url: https://opensource.org/licenses/Apache-2.0
+========================================================================
+org.yaml:snakeyaml:2.7
 name: snakeyaml
 description: YAML 1.1 parser and emitter for Java
 url: https://bitbucket.org/snakeyaml/snakeyaml

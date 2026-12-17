@@ -367,6 +367,9 @@ public final class AgentConnectorConstants {
   /** Separator used between the bundled default prompt and the caller instruction. */
   public static final String INSTRUCTION_MODE_SEPARATOR = "\n\n";
 
+  /** The name a {@code responseSchema} goes to the model under (CIB7-2170). */
+  public static final String RESPONSE_SCHEMA_NAME = "response";
+
   private AgentConnectorConstants() {
     // utility class
   }

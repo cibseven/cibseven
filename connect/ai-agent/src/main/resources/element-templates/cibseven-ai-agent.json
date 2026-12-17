@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@camunda/element-templates-json-schema/resources/schema.json",
   "name": "CIB seven - AI Agent",
   "id": "org.cibseven.connect.ai.agent",
-  "version": 3,
+  "version": 4,
   "category": {
     "id": "cibseven",
     "name": "CIB seven"
@@ -26,7 +26,29 @@
     { "id": "rag",    "label": "RAG"    },
     { "id": "model",  "label": "Model settings" }
   ],
-  "properties": [],
+  "properties": [
+    {
+      "label": "Invalid answer caught by",
+      "type": "Dropdown",
+      "group": "agent",
+      "value": "",
+      "description": "With an answer JSON Schema, what catches the BPMN error invalidResponse. 'This process' (default): the model deploys only with a boundary error event for invalidResponse, or for every error, on this task or a sub process around it, or an error event sub process for it; nothing caught, the path would end as if the task had completed. 'The calling process': a boundary event on the call activity that calls this process catches it, which the deployment cannot see.",
+      "choices": [
+        {
+          "name": "This process",
+          "value": ""
+        },
+        {
+          "name": "The calling process",
+          "value": "caughtByCaller"
+        }
+      ],
+      "binding": {
+        "type": "camunda:property",
+        "name": "cibseven.agent.invalidResponse"
+      }
+    }
+  ],
   "scopes": [
     {
       "type": "camunda:Connector",
@@ -213,6 +235,17 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "reasoningSummary"
+          }
+        },
+        {
+          "label": "Answer JSON Schema",
+          "type": "Text",
+          "group": "agent",
+          "description": "Optional. Leave empty for a text answer. Set, the agent answers in JSON matching this JSON Schema, parsed into ${outputJson}. An answer that is no JSON, does not match, or was cut off by the model throws the BPMN error invalidResponse, which something must catch (see Invalid answer caught by). OpenAI asks for \"type\": \"object\" at the root, Anthropic also for \"additionalProperties\": false on every object. Write \\#{ or \\${ where the schema holds #{ or ${.",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
           }
         },
         {
@@ -458,6 +491,16 @@
           },
           "constraints": {
             "notEmpty": true
+          }
+        },
+        {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the answer parsed as JSON (${outputJson}), with an answer JSON Schema: a map for an object, so a gateway reads e.g. ${agentOutput_json.decision}. A map or list is stored Java-serialized, a string, number or Boolean as a plain value. Null without a schema. Not written for an invalid answer (BPMN error invalidResponse): in a loop back to the task it still holds the earlier answer. Leave the field unset to skip this output.",
+          "type": "String",
+          "value": "agentOutput_json",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
           }
         },
         {

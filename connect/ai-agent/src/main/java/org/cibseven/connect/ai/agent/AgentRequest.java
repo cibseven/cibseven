@@ -123,6 +123,9 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest reasoningSummary(String reasoningSummary);
 
+  /** Optional. JSON Schema of the answer. See {@link AgentConnector#PARAM_NAME_RESPONSE_SCHEMA}. */
+  AgentRequest responseSchema(String responseSchema);
+
   /**
    * Optional. The most tokens the model may write in one answer, e.g. {@code "800"}; empty, nothing
    * is sent. See {@link AgentConnector#PARAM_NAME_MAX_OUTPUT_TOKENS}.
@@ -226,6 +229,13 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   String getReasoningEffort();
 
   String getReasoningSummary();
+
+  /**
+   * The JSON Schema of the answer as text, or {@code null}. A map or list given instead, e.g. one a
+   * script builds, is written as JSON. A {@code camunda:map} holds Strings only, so it cannot carry
+   * {@code "additionalProperties": false} or {@code "minimum": 0}: give the schema as JSON text.
+   */
+  String getResponseSchema();
 
   /**
    * The max output tokens, or {@code null} when the parameter is not set or blank.

@@ -147,7 +147,9 @@ public class ProcessContextEngineTest {
           capturedSystemMessage = ((SystemMessage) message).text();
         }
       }
-      return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+      // Asked for JSON (CIB7-2170), it answers JSON, so the answer passes the schema.
+      return ChatResponse.builder()
+          .aiMessage(AiMessage.from(request.responseFormat() != null ? "{}" : "ok")).build();
     }
   }
 
@@ -186,6 +188,10 @@ public class ProcessContextEngineTest {
       String memoryId = (String) execution.getVariable("_memoryId");
       if (memoryId != null) {
         request.useChatMemory(true).memoryId(memoryId);
+      }
+      String responseSchema = (String) execution.getVariable("_responseSchema");
+      if (responseSchema != null) {
+        request.responseSchema(responseSchema);
       }
       if (Boolean.TRUE.equals(execution.getVariable("_inProcessApplication"))) {
         // As in a deployed process application: the engine joins the
@@ -642,6 +648,43 @@ public class ProcessContextEngineTest {
         .extracting(detail -> ((HistoricVariableUpdate) detail)
             .getVariableName())
         .containsOnly("note");
+  }
+
+  /**
+   * CIB7-2170: with a {@code responseSchema} the system message carries the JSON instruction and,
+   * still at its end, the context block, so the memory drops the block by its place as before and
+   * keeps the instruction.
+   */
+  @Test
+  public void shouldKeepTheContextBlockLastAndOutOfTheMemoryWithAResponseSchema() {
+    ChatMemoryStore originalStore = AgentChatMemoryStore.getStore();
+    AgentChatMemoryStore.setStore(new ProcessVariableChatMemoryStore());
+    try {
+      start(Variables.createVariables()
+          .putValue("_declared", "note")
+          .putValue("_memoryId", "schema-memory")
+          .putValue("_responseSchema", "{\"type\": \"object\"}")
+          .putValue("note", "confidential-schema-canary"));
+    } finally {
+      AgentChatMemoryStore.setStore(originalStore);
+    }
+
+    assertThat(capturedSystemMessage)
+        .startsWith("be brief")
+        .contains("Give your final answer as JSON")
+        .contains("confidential-schema-canary");
+    assertThat(capturedSystemMessage.indexOf("Give your final answer as JSON"))
+        .as("the instruction comes before the context block")
+        .isLessThan(capturedSystemMessage.indexOf(AgentConnectorConstants.CONTEXT_BLOCK_OPEN));
+
+    VariableInstance memory = engineRule.getRuntimeService().createVariableInstanceQuery()
+        .variableName(ProcessVariableChatMemoryStore.variableName("schema-memory"))
+        .singleResult();
+    assertThat(memory).as("chat-memory variable").isNotNull();
+    assertThat(String.valueOf(memory.getValue()))
+        .contains("Give your final answer as JSON")
+        .doesNotContain("confidential-schema-canary")
+        .doesNotContain(AgentConnectorConstants.CONTEXT_BLOCK_OPEN);
   }
 
   /**

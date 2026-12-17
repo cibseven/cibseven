@@ -43,7 +43,7 @@ public class ElementTemplateVersionTest {
   }
 
   private static final List<Expected> TEMPLATES = List.of(
-      new Expected("cibseven-ai-agent.json", 3, List.of(
+      new Expected("cibseven-ai-agent.json", 4, List.of(
           "camunda:Connector/camunda:inputParameter:agentDescription",
           "camunda:Connector/camunda:inputParameter:agentName",
           "camunda:Connector/camunda:inputParameter:apiKey",
@@ -75,15 +75,18 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:inputParameter:pgUser",
           "camunda:Connector/camunda:inputParameter:reasoningEffort",
           "camunda:Connector/camunda:inputParameter:reasoningSummary",
+          "camunda:Connector/camunda:inputParameter:responseSchema",
           "camunda:Connector/camunda:inputParameter:temperature",
           "camunda:Connector/camunda:inputParameter:timeout",
           "camunda:Connector/camunda:inputParameter:toolClasses",
           "camunda:Connector/camunda:inputParameter:useChatMemory",
           "camunda:Connector/camunda:outputParameter:${memoryId}",
           "camunda:Connector/camunda:outputParameter:${outputAiMeta}",
+          "camunda:Connector/camunda:outputParameter:${outputJson}",
           "camunda:Connector/camunda:outputParameter:${output}",
-          "camunda:Connector/property:connectorId")),
-      new Expected("cibseven-ai-agent-adhoc.json", 2, List.of(
+          "camunda:Connector/property:connectorId",
+          "camunda:property:cibseven.agent.invalidResponse")),
+      new Expected("cibseven-ai-agent-adhoc.json", 3, List.of(
           "camunda:Connector/camunda:inputParameter:agentDescription",
           "camunda:Connector/camunda:inputParameter:agentName",
           "camunda:Connector/camunda:inputParameter:apiKey",
@@ -111,10 +114,13 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:inputParameter:pgUser",
           "camunda:Connector/camunda:inputParameter:reasoningEffort",
           "camunda:Connector/camunda:inputParameter:reasoningSummary",
+          "camunda:Connector/camunda:inputParameter:responseSchema",
           "camunda:Connector/camunda:inputParameter:temperature",
           "camunda:Connector/camunda:inputParameter:timeout",
+          "camunda:Connector/camunda:outputParameter:${invalidResponseReason}",
           "camunda:Connector/camunda:outputParameter:${outcome}",
           "camunda:Connector/camunda:outputParameter:${outputAiMeta}",
+          "camunda:Connector/camunda:outputParameter:${outputJson}",
           "camunda:Connector/camunda:outputParameter:${output}",
           "camunda:Connector/property:connectorId",
           "camunda:property:cibseven.agentic.conversation",
