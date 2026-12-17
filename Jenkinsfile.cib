@@ -277,9 +277,13 @@ pipeline {
                         // Moved here to avoid build conflict with parallel engine-api-compatibility test,
                         // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
                         stage('quarkus-extension') {
-                            // The only place where a PR build runs the Quarkus tests. The extension embeds engine and engine-cdi.
+                            // The only place where a PR build runs the Quarkus tests, so all modules they depend on count:
+                            // the extension embeds engine (with its own modules) and engine-cdi, its tests use Spin.
                             when {
-                                expression { hasChangesIn(['juel', 'quarkus-extension', 'engine', 'engine-cdi']) }
+                                expression {
+                                    hasChangesIn(['quarkus-extension', 'engine', 'engine-cdi', 'engine-dmn', 'model-api', 'commons', 'juel',
+                                        'spin', 'engine-plugins/spin-plugin', 'internal-dependencies'])
+                                }
                             }
                             steps {
                                 script { withMaven {
