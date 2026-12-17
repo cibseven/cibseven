@@ -12,34 +12,38 @@ import groovy.transform.Field
 @Field String mavenLocalRepoRedirected = null
 @Field Map pipelineParams = [
     pom: ConstantsInternal.DEFAULT_MAVEN_POM_PATH,
-    mvnContainerName: Constants.MAVEN_JDK_17_CONTAINER,
     uiParamPresets: [:],
     testMode: false,
     dependencyTrackSynchronous: true,
     buildPodConfig: [
-        (Constants.MAVEN_JDK_17_CONTAINER): [
-            resources: [
-                cpu: '4',
-                memory: '16Gi',
-                ephemeralStorage: '16Gi'
-            ]
+        resources: [
+            cpu: '4',
+            memory: '16Gi',
+            ephemeralStorage: '16Gi'
         ]
     ]
 ]
-@Field Boolean isAnyCustomTest = false
+@Field Boolean isAnyVerificationTest = false
+@Field Boolean isAnyQaTest = false
 
 pipeline {
     agent {
         kubernetes {
-            yaml BuildPodCreator.cibStandardPod(nodepool: Constants.NODEPOOL_STABLE)
-                    .withContainerFromName(pipelineParams.mvnContainerName, pipelineParams.buildPodConfig[pipelineParams.mvnContainerName])
+            yaml BuildPodCreator.fromScratch(this, [nodepool: Constants.NODEPOOL_STABLE])
+                    .withContainerFromName(getMavenContainerName(params.JDK_VERSION), pipelineParams.buildPodConfig)
                     .asYaml()
-            defaultContainer pipelineParams.mvnContainerName
+            defaultContainer(getMavenContainerName(params.JDK_VERSION))
         }
     }
 
     // Parameter that can be changed in the Jenkins UI
     parameters {
+
+        choice(
+            name: 'JDK_VERSION',
+            choices: ['17', '21', '25'],
+            description: 'Java version for the Maven container'
+        )
 
         booleanParam(
             name: 'BUILD_FEATURE_BRANCH',
@@ -54,26 +58,26 @@ pipeline {
         )
 
         booleanParam(
-            name: 'SAST_DEPENDENCY_TRACK',
-            defaultValue: false,
-            description: "  └─ 🛡️ Static Application Security Testing with Dependency-Track (🕒 10-11 minutes). Runs only for 'main' branch."
+            name: 'TEST_IN_TURBO_MODE',
+            defaultValue: true,
+            description: "  └─ 🚀 Faster tests: run in multiple parallel JVMs (may be less stable)\n\n"
         )
 
         booleanParam(
-            name: 'SAST_SONARQUBE',
-            defaultValue: false,
-            description: "  └─ 🛡️ Static Application Security Testing with SonarQube (🕒 13-15 minutes). See output at https://sonarqube.cib.de/dashboard?id=org.cibseven.bpm%3Acibseven-bpm"
-        )
-
-        booleanParam(
-            name: 'VERIFY',
+            name: 'VERIFY_DEFAULT',
             defaultValue: true,
             description: "  └─ ✅ Execute Unit and Integration Tests"
         )
 
+        booleanParam(
+            name: 'VERIFY_ENGINE_MISC',
+            defaultValue: true,
+            description: "  └─ ✅ Execute engine MISC tests: API compatibility, Database table prefix, Quarkus extension\n\n"
+        )
+
         choice(
             name: 'QA_TEST_SUITE',
-            choices: ['CUSTOM', 'ALL'],
+            choices: ['ALL', 'CUSTOM'],
             description: '''🧪 QA Test Suite Selection:
             • ALL - Run all QA tests
             • CUSTOM - Select individual tests below'''
@@ -95,6 +99,18 @@ pipeline {
         booleanParam(name: 'DEPLOY_TO_ARTIFACTS', defaultValue: false, description: "  └─ 📦 Deploy to artifacts")
         booleanParam(name: 'DEPLOY_TO_MAVEN_CENTRAL', defaultValue: false, description: "  └─ 📤 Deploy to Maven Central")
         booleanParam(name: 'DEPLOY_WITHOUT_SBOM', defaultValue: false, description: "  └─ Exclude SBOM generation and deployment step\n\n")
+
+        booleanParam(
+            name: 'SAST_DEPENDENCY_TRACK',
+            defaultValue: false,
+            description: "  └─ 🛡️ Static Application Security Testing with Dependency-Track (🕒 10-11 minutes). Runs only for 'main' branch."
+        )
+
+        booleanParam(
+            name: 'SAST_SONARQUBE',
+            defaultValue: false,
+            description: "  └─ 🛡️ Static Application Security Testing with SonarQube (🕒 13-15 minutes). See output at https://sonarqube.cib.de/dashboard?id=org.cibseven.bpm%3Acibseven-bpm\n\n"
+        )
 
         booleanParam(name: 'OPEN_API', defaultValue: false, description: "  └─ 📚 Deploy OpenAPI docs")
         booleanParam(name: 'JAVA_DOCS', defaultValue: false, description: "  └─ 📖 Deploy JavaDocs")
@@ -150,7 +166,8 @@ pipeline {
                     // https://stackoverflow.com/questions/72978485/git-submodule-update-failed-with-fatal-detected-dubious-ownership-in-repositor
                     sh "git config --global --add safe.directory \$(pwd)"
 
-                    isAnyCustomTest = params.QA_TEST_SUITE == 'CUSTOM' && (params.QA_ENG_IT || params.QA_WEB_IT || params.QA_RUN_IT || params.QA_SPRING_IT || params.QA_PERF || params.QA_LARGE_DATA || params.QA_OLD_ENG || params.QA_ROLL_UPD || params.QA_INST_MIGR)
+                    isAnyVerificationTest = params.VERIFY_DEFAULT || params.VERIFY_ENGINE_MISC
+                    isAnyQaTest = params.QA_TEST_SUITE == 'CUSTOM' && (params.QA_ENG_IT || params.QA_WEB_IT || params.QA_RUN_IT || params.QA_SPRING_IT || params.QA_PERF || params.QA_LARGE_DATA || params.QA_OLD_ENG || params.QA_ROLL_UPD || params.QA_INST_MIGR)
                 }
                 script {
                     // if use private repo then try to get a repo template from the pool if possible
@@ -180,12 +197,16 @@ pipeline {
             }
         }
 
+        // Only this stage updates snapshots (-U). The later Maven calls that use the artifacts installed
+        // here run with -nsu: otherwise a snapshot of the same version that main deployed in the meantime
+        // is newer than ours, and the stage tests main's code instead (CIB7-2642). The full rebuilds in
+        // the deploy, SonarQube and documentation stages keep their own -U.
         stage('Build') {
             when {
                 anyOf {
                     expression { params.BUILD_FEATURE_BRANCH == true }
                     expression { params.SAST_SONARQUBE == true }
-                    expression { params.VERIFY == true }
+                    expression { isAnyVerificationTest }
                 }
             }
             steps {
@@ -197,39 +218,24 @@ pipeline {
             }
         }
 
-        stage('engine UNIT & IT') {
+        stage('UNIT & IT') {
             when {
-                expression { params.VERIFY == true }
+                expression { params.VERIFY_DEFAULT == true }
             }
             steps {
                 script {
-                    withMaven {
-                        sh """
-                            mvn -f ${pipelineParams.pom} \
-                                -Dbuild.number=${BUILD_NUMBER} \
-                                verify \
-                                -Dmaven.test.failure.ignore=true \
-                                -DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java \
-                                -pl !org.cibseven.bpm:cibseven-engine-spring-6,!:cibseven-spin-core,!:cibseven-engine-rest-core,!:cibseven-webapp,!:cibseven-engine-cdi,!:cibseven-example-invoice,!:cibseven-ejb-client,!:cibseven-sql-scripts
-                        """
-
-                        sh """
-                            mvn -f ${pipelineParams.pom} \
-                                -Dbuild.number=${BUILD_NUMBER} \
-                                verify \
-                                -Dmaven.test.failure.ignore=true \
-                                -DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java \
-                                -pl org.cibseven.bpm:cibseven-engine-spring-6,:cibseven-spin-core,:cibseven-engine-rest-core,:cibseven-webapp,:cibseven-engine-cdi,:cibseven-example-invoice,:cibseven-ejb-client,:cibseven-sql-scripts \
-                                -fn
-                        """
-                    }
+                    // TEST_IN_TURBO_MODE: two modules at a time (-T2), the engine tests in 4 JVMs (each takes up to 2 GB;
+                    // not per CPU core: the pod has no CPU limit, so the JVM sees all cores of the node, 8 or 16, and 8 exceeded the 16 GiB pod)
+                    String turboModeOpts = params.TEST_IN_TURBO_MODE ? '-T2 -Dcibseven.engine.forkCount=4' : ''
+                    mvnWithTestReports("${turboModeOpts} -f ${pipelineParams.pom} -Dbuild.number=${BUILD_NUMBER} verify " +
+                        "-DOPTIONAL_PGTEST_EXCLUDE=org/cibseven/bpm/engine/impl/identity/db/DbIdentityServicePGTest.java", '')
                 }
             }
         }
 
-        stage('MISC tests') {
+        stage('engine MISC') {
             when {
-                expression { params.VERIFY == true }
+                expression { params.VERIFY_ENGINE_MISC == true }
             }
             parallel {
                 stage('engine') {
@@ -238,11 +244,11 @@ pipeline {
                     }
                     stages {
                         stage('engine-api-compatibility') {
-                            steps { script { withMaven { sh "mvn -f engine/pom.xml verify -Pcheck-api-compatibility" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml verify -Pcheck-api-compatibility" }}}
                         }
                         stage('engine-UNIT-database-table-prefix') {
                             // Temporary disable postgres test because of access issue for tmp dir on Jenkins
-                            steps { script { withMaven { sh "mvn -f engine/pom.xml test -Pdb-table-prefix -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml test -Pdb-table-prefix -DOPTIONAL_PGTEST_EXCLUDE=**/DbIdentityServicePGTest.java ${params.TEST_IN_TURBO_MODE ? '-Dcibseven.engine.forkCount=4' : ''}" }}}
                         }
                     }
                 }
@@ -250,20 +256,30 @@ pipeline {
                     when {
                         expression { hasChangesInModule('webapps/assembly') }
                     }
-                    steps { script { withMaven { sh "mvn -f webapps/assembly/pom.xml test -Pdb-table-prefix -Dskip.frontend.build=true" }}}
+                    steps { script { withMaven { sh "mvn -nsu -f webapps/assembly/pom.xml test -Pdb-table-prefix -Dskip.frontend.build=true" }}}
                 }
-                stage("quarkus") {
-                    when {
-                        expression { hasChangesInModule('juel') || hasChangesInModule('quarkus-extension') }
-                    }
+                stage('engine-rest') {
+                    // 'UNIT & IT' runs engine-rest on the default runtime (Jersey);
+                    // these stages cover the other JAX-RS runtimes. The report suffix keeps their test cases apart.
                     stages {
+                        stage('engine-rest-UNIT-resteasy') {
+                            steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Presteasy -Dsurefire.reportNameSuffix=resteasy", 'engine-rest/engine-rest') }}
+                        }
+                        stage('engine-rest-UNIT-ee10-compatibility') {
+                            steps { script { mvnWithTestReports("-f engine-rest/engine-rest/pom.xml clean test -Pee10-compatibility -Dsurefire.reportNameSuffix=ee10-compatibility", 'engine-rest/engine-rest') }}
+                        }
+                        // Moved here to avoid build conflict with parallel engine-api-compatibility test,
+                        // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
                         stage('quarkus-extension') {
+                            when {
+                                expression { hasChangesInModule('juel') || hasChangesInModule('quarkus-extension') }
+                            }
                             steps {
                                 script { withMaven {
                                     // need to cleanup JUEL when running: https://github.com/camunda/camunda-bpm-platform/issues/3419#issuecomment-1720916174
-                                    sh "mvn -f juel/pom.xml clean"
-                                    sh "mvn -f quarkus-extension/pom.xml clean install -Pquarkus-tests"
-                                    sh "mvn -f juel/pom.xml install"
+                                    sh "mvn -nsu -f juel/pom.xml clean"
+                                    sh "mvn -nsu -f quarkus-extension/pom.xml clean install -Pquarkus-tests"
+                                    sh "mvn -nsu -f juel/pom.xml install"
                                     }
                                 }
                             }
@@ -275,46 +291,63 @@ pipeline {
 
         stage('QA Tests') {
             when {
-                expression { isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'}
+                expression { !params.TEST_IN_TURBO_MODE && (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') }
             }
             stages {
+                // The runs of one stage rebuild the same module with "clean", so each run publishes
+                // its own test reports before the next one wipes them (CIB7-2164).
                 stage('Engine Integration') {
                     when { expression { params.QA_ENG_IT || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
-                        script { withMaven { sh "mvn -f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration" }}
-                        script { withMaven { sh "mvn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,h2,engine-integration" }}
-                        script { withMaven { sh "mvn -f qa/pom.xml -Dengine-integration clean install -Pwildfly-domain,h2,engine-integration" }}
-                        script { withMaven { sh "mvn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration" }}
+                        script {
+                            stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
+                            stage('engine-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat10,h2,engine-integration", 'qa/integration-tests-engine') }
+                            stage('engine-IT wildfly') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,h2,engine-integration", 'qa/integration-tests-engine') }
+                            stage('engine-IT wildfly-domain') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly-domain,h2,engine-integration", 'qa/integration-tests-engine') }
+                            stage('engine-IT wildfly-servlet') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration", 'qa/integration-tests-engine') }
+                        }
                     }
                 }
                 stage('Web Integration') {
                     when { expression { params.QA_WEB_IT || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
                         // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
-                        script { withMaven { sh "mvn -f qa/pom.xml clean install -Ptomcat,h2,webapps-integration" }}
-                        script { withMaven { sh "mvn -f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration" }}
-                        script { withMaven { sh "mvn -f qa/pom.xml clean install -Pwildfly,h2,webapps-integration" }}
+                        script {
+                            stage('webapp-IT tomcat') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                            stage('webapp-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                            stage('webapp-IT wildfly') { mvnWithTestReports("-f qa/pom.xml clean install -Pwildfly,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                        }
                     }
                 }
                 stage('Run Integration') {
                     when { expression { params.QA_RUN_IT || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
-                        script { withMaven { sh "mvn -f distro/run/pom.xml clean install -Pintegration-test-run" }}
-                        script { withMaven { sh "mvn -f distro/run4/pom.xml clean install -Pintegration-test-run" }}
+                        // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
+                        // The tests run against the legacy webapps, so they are installed locally first; the finally block
+                        // puts the regular webjar and Run back, even when the tests fail. Its "clean" deletes the test
+                        // reports of distro/run, so they are published right after the test run.
+                        script {
+                            withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                            withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                            mvnWithTestReports("-f distro/run/pom.xml clean install -Pintegration-test-run", "distro/run")
+                            withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests" }
+                            withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests" }
+                        }
                     }
                 }
                 stage('Spring Boot Integration') {
                     when { expression { params.QA_SPRING_IT || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
-                        script { withMaven { sh "mvn -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
-                        script { withMaven { sh "mvn -f spring-boot-4-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
+                        script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }}
+                        script { withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }}
+                        script { withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }}
                     }
                 }
                 stage('Performance') {
                     when {  expression { params.QA_PERF || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
                         script {
-                            withMaven { sh "mvn -f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2" }
+                            stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2", 'qa/performance-tests-engine') }
                             if (params.ATTACH_QA_PERF_REPORTS == true) {
                                 sh "mkdir ./qa/performance-tests-engine/target/perf_benchmark; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_benchmark/"
                                 zip zipFile: 'perf_benchmark.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_benchmark'
@@ -322,7 +355,7 @@ pipeline {
                             }
                         }
                         script {
-                            withMaven { sh "mvn -f qa/performance-tests-engine/pom.xml clean install -Psql-statementlog,h2" }
+                            stage('perf sql-statementlog') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Psql-statementlog,h2", 'qa/performance-tests-engine') }
                             if (params.ATTACH_QA_PERF_REPORTS == true) {
                                 sh "mkdir ./qa/performance-tests-engine/target/perf_sql_statementlog; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_sql_statementlog/"
                                 zip zipFile: 'perf_sql_statementlog.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_sql_statementlog'
@@ -330,7 +363,7 @@ pipeline {
 	                        }
                         }
                         script {
-                            withMaven { sh "mvn -f qa/performance-tests-engine/pom.xml clean install -Pactivity-count,h2 -DwatchActivities=start,timer,end -Dtest=AsyncStartAndTimerPerformanceTest" }
+                            stage('perf activity-count') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pactivity-count,h2 -DwatchActivities=start,timer,end -Dtest=AsyncStartAndTimerPerformanceTest", 'qa/performance-tests-engine') }
                             if (params.ATTACH_QA_PERF_REPORTS == true) {
                                 sh "mkdir ./qa/performance-tests-engine/target/perf_activity_count; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_activity_count/"
                                 zip zipFile: 'perf_activity_count.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_activity_count'
@@ -343,79 +376,71 @@ pipeline {
                     when { expression { params.QA_LARGE_DATA || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
                         // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
-                        script { withMaven { sh "mvn -f qa/pom.xml clean" }}
-                        script { withMaven { sh "mvn -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }}
+                        script { withMaven { sh "mvn -nsu -f qa/pom.xml clean" }}
+                        script { withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }}
                     }
                 }
                 stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
                     when { expression { params.QA_OLD_ENG || params.QA_TEST_SUITE == 'ALL' }}
-                    steps { script { withMaven { sh "mvn -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
+                    steps { script { withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }}}
                 }
                 stage('Rolling update') {
                     when { expression { params.QA_ROLL_UPD || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
-                        script { withMaven { sh "mvn -f qa/test-db-util/pom.xml clean install" }}
-                        script { withMaven { sh "mvn -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }}
+                        script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
+                        script { withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }}
                     }
                 }
                 stage('Instanse migration') {
                     when { expression { params.QA_INST_MIGR || params.QA_TEST_SUITE == 'ALL' }}
                     steps {
-                        script { withMaven { sh "mvn -f qa/test-db-util/pom.xml clean install" }}
-                        script { withMaven { sh "mvn -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }}
+                        script { withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }}
+                        script { withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }}
                     }
                 }
             }
         }
 
-        stage('h2 UNIT, engine IT, webapp IT') {
+        // TEST_IN_TURBO_MODE: the tests of 'QA Tests' in two parallel branches, see runQaTestsTurbo()
+        stage('QA Tests Turbo') {
             when {
-                expression { params.VERIFY != params.VERIFY } // just disable this stage temporary
+                expression { params.TEST_IN_TURBO_MODE && (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') }
+            }
+            steps { script { runQaTestsTurbo() } }
+        }
+
+        // Not restored yet. Restored elsewhere, so removed: quarkus-UNIT (MISC), webapp-IT h2 (Web Integration),
+        // camunda-run-IT (Run Integration), spring-boot-starter-IT (Spring Boot Integration)
+        stage('engine UNIT history levels, engine IT PostgreSQL') {
+            when {
+                expression { params.VERIFY_DEFAULT != params.VERIFY_DEFAULT } // just disable this stage temporary
             }
             parallel {
                 stage('engine') {
                     stages {
                         stage('engine-UNIT-historylevel-audit') {
-                            steps { script { withMaven { sh "mvn -f engine/pom.xml verify -Pcfghistoryaudit" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml verify -Pcfghistoryaudit" }}}
                         }
                         stage('engine-UNIT-historylevel-activity') {
-                            steps { script { withMaven { sh "mvn -f engine/pom.xml verify -Pcfghistoryactivity" }}}
+                            steps { script { withMaven { sh "mvn -nsu -f engine/pom.xml verify -Pcfghistoryactivity" }}}
                         }
                     }
-                }
-                stage('quarkus-UNIT') { // quarkus-UNIT is enabled under the UNIT tests above
-                    steps { script { withMaven { sh "mvn -f quarkus-extension/pom.xml clean install -Pquarkus-tests" }}}
                 }
                 stage('qa') {
                     stages {
-                        stage('engine-IT-tomcat-10-postgresql-142') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml -Dengine-integration clean install -Ptomcat,postgresql,engine-integration" }}}
-                        }
                         stage('engine-IT-tomcat-11-postgresql-142') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml -Dengine-integration clean install -Ptomcat10,postgresql,engine-integration" }}}
+                            steps { script { withMaven { sh "mvn -nsu -fn -f qa/pom.xml -Dengine-integration clean install -Ptomcat,postgresql,engine-integration" }}}
+                        }
+                        stage('engine-IT-tomcat-10-postgresql-142') {
+                            steps { script { withMaven { sh "mvn -nsu -fn -f qa/pom.xml -Dengine-integration clean install -Ptomcat10,postgresql,engine-integration" }}}
                         }
                         stage('engine-IT-wildfly-postgresql-142') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,postgresql,engine-integration" }}}
+                            steps { script { withMaven { sh "mvn -nsu -fn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,postgresql,engine-integration" }}}
                         }
                         stage('engine-IT-XA-wildfly-postgresql-142') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,postgresql,postgresql-xa,engine-integration" }}}
-                        }
-                        stage('webapp-IT-tomcat-10-h2') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml clean install -Ptomcat,h2,webapps-integration" }}}
-                        }
-                        stage('webapp-IT-tomcat-11-h2') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration" }}}
-                        }
-                        stage('webapp-IT-wildfly-h2') {
-                            steps { script { withMaven { sh "mvn -fn -f qa/pom.xml clean install -Pwildfly,h2,webapps-integration -pl '!integration-tests-engine'" }}}
+                            steps { script { withMaven { sh "mvn -nsu -fn -f qa/pom.xml -Dengine-integration clean install -Pwildfly,postgresql,postgresql-xa,engine-integration" }}}
                         }
                     }
-                }
-                stage('camunda-run-IT') {
-                    steps { script { withMaven { sh "mvn -fn -f distro/run/pom.xml install -Pintegration-test-camunda-run" }}}
-                }
-                stage('spring-boot-starter-IT') {
-                    steps { script { withMaven { sh "mvn -fn -f spring-boot-starter/pom.xml install -Pintegration-test-spring-boot-starter" }}}
                 }
             }
         }
@@ -423,7 +448,7 @@ pipeline {
         stage('JUnit Report') {
             when {
                 expression {
-                    params.VERIFY || isAnyCustomTest || params.QA_TEST_SUITE == 'ALL'
+                    isAnyVerificationTest || isAnyQaTest || params.QA_TEST_SUITE == 'ALL'
                 }
             }
             steps {
@@ -435,19 +460,23 @@ pipeline {
 
         stage('Deploy to artifacts.cibseven.org') {
             when {
-                anyOf {
-                    // allow deploy of snapshots from main branch
-                    allOf {
-                        branch 'main'
-                        expression { mavenProjectInformation.version.endsWith("-SNAPSHOT") == true }
-                        anyOf {
-                            expression { params.BUILD_FEATURE_BRANCH == true }
-                            expression { params.VERIFY == true }
+                allOf {
+                    // deploy only artifacts built with JDK 17, also when forced
+                    expression { (params.JDK_VERSION ?: '17') == '17' }
+                    anyOf {
+                        // allow deploy of snapshots from main branch
+                        allOf {
+                            branch 'main'
+                            expression { mavenProjectInformation.version.endsWith("-SNAPSHOT") == true }
+                            anyOf {
+                                expression { params.BUILD_FEATURE_BRANCH == true }
+                                expression { isAnyVerificationTest }
+                            }
                         }
-                    }
-                    // force deploy
-                    allOf {
-                        expression { params.DEPLOY_TO_ARTIFACTS }
+                        // force deploy
+                        allOf {
+                            expression { params.DEPLOY_TO_ARTIFACTS }
+                        }
                     }
                 }
             }
@@ -492,6 +521,7 @@ pipeline {
         stage('Deploy to Maven Central') {
             when {
                 allOf {
+                    expression { (params.JDK_VERSION ?: '17') == '17' }
                     expression { params.DEPLOY_TO_MAVEN_CENTRAL }
                     expression { mavenProjectInformation.version.endsWith("-SNAPSHOT") == false }
                     expression { isPatchVersion() == false }
@@ -574,16 +604,23 @@ pipeline {
                         allOf {
                             branch 'main'
                             expression { params.SAST_DEPENDENCY_TRACK }
+                            expression { (params.JDK_VERSION ?: '17') == '17' }
                         }
                     }
                     steps {
                         script {
-                            withMaven() {
-                                sh """
-                                    mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom \
-                                        -Dlicense.skipDownloadLicenses=true \
-                                        -Dmaven.test.skip=true
-                                """
+                            // TEST_IN_TURBO_MODE: the deploy stages write the same aggregate SBOM to target/bom.xml. The Build
+                            // stage cleans target/, so an existing file is from this build: reuse it (saves ~8 minutes).
+                            if (params.TEST_IN_TURBO_MODE && sh(script: 'test -f target/bom.xml', returnStatus: true) == 0) {
+                                echo 'Reusing target/bom.xml from the deploy stage'
+                            } else {
+                                withMaven() {
+                                    sh """
+                                        mvn -nsu org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom \
+                                            -Dlicense.skipDownloadLicenses=true \
+                                            -Dmaven.test.skip=true
+                                    """
+                                }
                             }
 
                             withCredentials([
@@ -616,7 +653,7 @@ pipeline {
 
         stage('Documentation, OpenAPI') {
             when {
-                expression { params.OPEN_API }
+                expression { params.OPEN_API && (params.JDK_VERSION ?: '17') == '17' }
             }
             steps {
                 script {
@@ -650,7 +687,7 @@ pipeline {
 
         stage('Documentation, javaDocs') {
             when {
-                expression { params.JAVA_DOCS }
+                expression { params.JAVA_DOCS && (params.JDK_VERSION ?: '17') == '17' }
             }
             steps {
                 script {
@@ -735,6 +772,17 @@ pipeline {
     }
 }
 
+def getMavenContainerName(String jdkVersion) {
+    switch (jdkVersion) {
+        case '25':
+            return Constants.MAVEN_JDK_25_CONTAINER
+        case '21':
+            return Constants.MAVEN_JDK_21_CONTAINER
+        default:
+            return Constants.MAVEN_JDK_17_CONTAINER
+    }
+}
+
 // Check if there are any changes in the specified module since the branch diverged from main.
 // Returns true if changes are found, false otherwise. When the comparison cannot be made
 // (e.g. main cannot be fetched or no common ancestor in a shallow clone) it returns true,
@@ -743,7 +791,7 @@ def hasChangesInModule(module) {
     if (env.BRANCH_NAME.startsWith('main')) {
         return true
     }
-    if (isAnyCustomTest || params.QA_TEST_SUITE == 'ALL') {
+    if (isAnyQaTest || params.QA_TEST_SUITE == 'ALL') {
         return true
     }
     // For pull requests compare against the target branch, otherwise against main.
@@ -827,6 +875,124 @@ def checkDepVersionAlignment() {
     parallel branches
 }
 
+// Runs one Maven call and publishes the test reports below moduleDir (empty: the whole workspace) right away,
+// also when the call fails. The final 'JUnit Report' stage alone would only see the reports of the last
+// run, since every "clean" of the same module deletes those of the run before (CIB7-2164).
+// The published reports are deleted afterwards, so that the final stage does not count them twice.
+def mvnWithTestReports(String mvnArgs, String moduleDir) {
+    String prefix = moduleDir ? "${moduleDir}/" : ''
+    try {
+        withMaven { sh "mvn -nsu ${mvnArgs}" }
+    } finally {
+        // the same reports as the final 'JUnit Report' stage: MAVEN_TEST_RESULTS = '**/target/*-reports/TEST-*.xml'
+        junit allowEmptyResults: true, testResults: "${prefix}${ConstantsInternal.MAVEN_TEST_RESULTS}"
+        sh "find ${moduleDir ?: '.'} -path '${ConstantsInternal.MAVEN_TEST_RESULTS}' -delete"
+    }
+}
+
+// TEST_IN_TURBO_MODE: the tests of stage 'QA Tests' in two parallel branches. Run, Spring Boot and Old engine touch
+// neither the qa/ modules nor the H2 database of qa/target/h2 on port 18080 (Old engine gets its own), so they run next
+// to the qa/ stages. Run and Spring Boot stay one after the other: both install the legacy webjar for a while.
+// A function and not declarative stages: the pipeline block is compiled into one method, which is at the JVM size limit.
+def runQaTestsTurbo() {
+    boolean all = params.QA_TEST_SUITE == 'ALL'
+    parallel(
+        'Tomcat & WildFly & DB tests': {
+            // The runs of one stage rebuild the same module with "clean", so each run publishes
+            // its own test reports before the next one wipes them (CIB7-2164).
+            if (params.QA_ENG_IT || all) {
+                stage('Engine Integration') {
+                    stage('engine-IT tomcat') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat,h2,engine-integration", 'qa/integration-tests-engine') }
+                    stage('engine-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Ptomcat10,h2,engine-integration", 'qa/integration-tests-engine') }
+                    stage('engine-IT wildfly') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,h2,engine-integration", 'qa/integration-tests-engine') }
+                    stage('engine-IT wildfly-domain') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly-domain,h2,engine-integration", 'qa/integration-tests-engine') }
+                    stage('engine-IT wildfly-servlet') { mvnWithTestReports("-f qa/pom.xml -Dengine-integration clean install -Pwildfly,wildfly-servlet,h2,engine-integration", 'qa/integration-tests-engine') }
+                }
+            }
+            if (params.QA_WEB_IT || all) {
+                stage('Web Integration') {
+                    // TODO: enable chrome and chromedriver on jenkins and remove the exclusion for org.cibseven.bpm.LoginIT
+                    stage('webapp-IT tomcat') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                    stage('webapp-IT tomcat10') { mvnWithTestReports("-f qa/pom.xml clean install -Ptomcat10,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                    stage('webapp-IT wildfly') { mvnWithTestReports("-f qa/pom.xml clean install -Pwildfly,h2,webapps-integration", 'qa/integration-tests-webapps') }
+                }
+            }
+            if (params.QA_PERF || all) {
+                stage('Performance') {
+                    // The full benchmark (100 runs, ~12 minutes) only when its reports are attached
+                    String benchmarkRuns = params.ATTACH_QA_PERF_REPORTS ? '' : ' -DnumberOfRuns=10'
+                    stage('perf benchmark') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pbenchmark,h2${benchmarkRuns}", 'qa/performance-tests-engine') }
+                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                        sh "mkdir ./qa/performance-tests-engine/target/perf_benchmark; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_benchmark/"
+                        zip zipFile: 'perf_benchmark.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_benchmark'
+                        archiveArtifacts artifacts: 'perf_benchmark.zip', fingerprint: true
+                    }
+                    stage('perf sql-statementlog') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Psql-statementlog,h2", 'qa/performance-tests-engine') }
+                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                        sh "mkdir ./qa/performance-tests-engine/target/perf_sql_statementlog; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_sql_statementlog/"
+                        zip zipFile: 'perf_sql_statementlog.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_sql_statementlog'
+                        archiveArtifacts artifacts: 'perf_sql_statementlog.zip', fingerprint: true
+                    }
+                    stage('perf activity-count') { mvnWithTestReports("-f qa/performance-tests-engine/pom.xml clean install -Pactivity-count,h2 -DwatchActivities=start,timer,end -Dtest=AsyncStartAndTimerPerformanceTest", 'qa/performance-tests-engine') }
+                    if (params.ATTACH_QA_PERF_REPORTS == true) {
+                        sh "mkdir ./qa/performance-tests-engine/target/perf_activity_count; mv ./qa/performance-tests-engine/target/reports ./qa/performance-tests-engine/target/results qa/performance-tests-engine/target/perf_activity_count/"
+                        zip zipFile: 'perf_activity_count.zip', archive: true, overwrite: true, dir: 'qa/performance-tests-engine/target/perf_activity_count'
+                        archiveArtifacts artifacts: 'perf_activity_count.zip', fingerprint: true
+                    }
+                }
+            }
+            if (params.QA_LARGE_DATA || all) {
+                stage('Large data') {
+                    // cleanup parent qa directory before large-data test: it can contain h2 database from previous tests
+                    // (-N: only qa/target, not the submodules: Old engine runs in qa/test-old-engine at the same time)
+                    withMaven { sh "mvn -nsu -N -f qa/pom.xml clean" }
+                    withMaven { sh "mvn -nsu -f qa/large-data-tests/pom.xml clean install -Plarge-data-tests,h2" }
+                }
+            }
+            if (params.QA_ROLL_UPD || all) {
+                stage('Rolling update') {
+                    withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }
+                    withMaven { sh "mvn -nsu -f qa/test-db-rolling-update/pom.xml clean install -Prolling-update,h2" }
+                }
+            }
+            if (params.QA_INST_MIGR || all) {
+                stage('Instanse migration') {
+                    withMaven { sh "mvn -nsu -f qa/test-db-util/pom.xml clean install" }
+                    withMaven { sh "mvn -nsu -f qa/test-db-instance-migration/pom.xml clean install -Pinstance-migration,h2" }
+                }
+            }
+        },
+        'Run & SB & Old engine': {
+            if (params.QA_RUN_IT || all) {
+                stage('Run Integration') {
+                    // TODO: remove the legacy-webapps builds after complete migration from webapp tests to webclient tests.
+                    // The tests run against the legacy webapps, so they are installed locally first; the finally block
+                    // puts the regular webjar and Run back, even when the tests fail. Its "clean" deletes the test
+                    // reports of distro/run, so they are published right after the test run.
+                    withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                    withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                    mvnWithTestReports("-f distro/run/pom.xml clean install -Pintegration-test-run", "distro/run")
+                    withMaven { sh "mvn -f distro/webjar/pom.xml clean install -DskipTests" }
+                    withMaven { sh "mvn -f distro/run/pom.xml clean install -DskipTests" }
+                }
+            }
+            if (params.QA_SPRING_IT || all) {
+                stage('Spring Boot Integration') {
+                    withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests -Plegacy-webapps" }
+                    withMaven { sh "mvn -nsu -f spring-boot-starter/pom.xml clean install -Pintegration-test-spring-boot-starter" }
+                    withMaven { sh "mvn -nsu -f distro/webjar/pom.xml clean install -DskipTests" }
+                }
+            }
+            if (params.QA_OLD_ENG || all) {
+                stage('Old engine with new schema') { // TODO: fix BpmPlatformXmlLocationTest and DbIdentityServicePGTest
+                    // its own H2 database: the qa/ stages in the other branch use qa/target/h2 on port 18080
+                    withMaven { sh "mvn -nsu -f qa/test-old-engine/pom.xml clean install -Pold-engine,h2 -Ddatabase.host=${env.WORKSPACE}/qa/test-old-engine/target/h2/ -Ddatabase.port=18095 -DTEMPORARY_OLD_ENGINE_TEST_EXCLUDE=**/BpmPlatformXmlLocationTest.java,**/DbIdentityServicePGTest.java" }
+                }
+            }
+        }
+    )
+}
+
 // - "1.2.0" -> no
 // - "1.2.0-SNAPSHOT" -> no
 // - "1.2.3" -> yes
@@ -850,7 +1016,7 @@ def isSNAPSHOTVersion() {
 def deployDistroSboms(String deploymentArgs) {
     Map sbomDeployRepository = getSbomDeployRepository(deploymentArgs)
 
-    def distroSbomProjects = ['distro/run', 'distro/run4', 'distro/tomcat', 'distro/wildfly']
+    def distroSbomProjects = ['distro/run', 'distro/tomcat', 'distro/wildfly']
 
     // Each invocation uses a distinct -f path and -DoutputName, so they can
     // run concurrently without conflicting on the shared output directory.
@@ -880,8 +1046,8 @@ def getSbomDeployRepository(String deploymentArgs) {
     String sbomDeployRepositoryUrl
 
     withMaven(options: []) {
-        sbomDeployRepositoryId = sh(script: "mvn -q -f ${pipelineParams.pom} help:evaluate ${deploymentArgs} -Dexpression=project.distributionManagement.${repository}.id -DforceStdout", returnStdout: true).trim()
-        sbomDeployRepositoryUrl = sh(script: "mvn -q -f ${pipelineParams.pom} help:evaluate ${deploymentArgs} -Dexpression=project.distributionManagement.${repository}.url -DforceStdout", returnStdout: true).trim()
+        sbomDeployRepositoryId = sh(script: "mvn -nsu -q -f ${pipelineParams.pom} help:evaluate ${deploymentArgs} -Dexpression=project.distributionManagement.${repository}.id -DforceStdout", returnStdout: true).trim()
+        sbomDeployRepositoryUrl = sh(script: "mvn -nsu -q -f ${pipelineParams.pom} help:evaluate ${deploymentArgs} -Dexpression=project.distributionManagement.${repository}.url -DforceStdout", returnStdout: true).trim()
     }
 
     if (!sbomDeployRepositoryId || !sbomDeployRepositoryUrl ||
@@ -896,16 +1062,16 @@ def getSbomDeployRepository(String deploymentArgs) {
 // Snapshot attachments use the timestamped version of the already deployed distro artifact.
 def generateAndDeployDistroSbom(String relPath, String sbomBaseName, String repositoryId, String repositoryUrl) {
     withMaven(options: []) {
-        sh "mvn -V -f ${relPath}/pom.xml org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom -DexcludeTestProject -DskipTests -DoutputName=${sbomBaseName}"
+        sh "mvn -nsu -V -f ${relPath}/pom.xml org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom -DexcludeTestProject -DskipTests -DoutputName=${sbomBaseName}"
 
-        def groupId = sh(script: "mvn -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.groupId -DforceStdout", returnStdout: true).trim()
-        def artifactId = sh(script: "mvn -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.artifactId -DforceStdout", returnStdout: true).trim()
-        def version = sh(script: "mvn -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.version -DforceStdout", returnStdout: true).trim()
+        def groupId = sh(script: "mvn -nsu -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.groupId -DforceStdout", returnStdout: true).trim()
+        def artifactId = sh(script: "mvn -nsu -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.artifactId -DforceStdout", returnStdout: true).trim()
+        def version = sh(script: "mvn -nsu -q -f ${relPath}/pom.xml help:evaluate -Dexpression=project.version -DforceStdout", returnStdout: true).trim()
         def deployVersion = getSbomDeployVersion(groupId, artifactId, version, repositoryId)
 
         ['json', 'xml'].each { format ->
             sh """
-                mvn -V deploy:deploy-file \
+                mvn -nsu -V deploy:deploy-file \
                     -DgeneratePom=false \
                     -DgroupId=${groupId} \
                     -DartifactId=${artifactId} \

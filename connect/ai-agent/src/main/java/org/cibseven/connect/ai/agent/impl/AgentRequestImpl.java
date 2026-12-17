@@ -105,6 +105,37 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
+  public AgentRequest contextVariables(String contextVariables) {
+    setRequestParameter(AgentConnector.PARAM_NAME_CONTEXT_VARIABLES, contextVariables);
+    return this;
+  }
+
+  @Override
+  public AgentRequest optionalContextVariables(String optionalContextVariables) {
+    setRequestParameter(AgentConnector.PARAM_NAME_OPTIONAL_CONTEXT_VARIABLES,
+        optionalContextVariables);
+    return this;
+  }
+
+  @Override
+  public AgentRequest documents(String documents) {
+    setRequestParameter(AgentConnector.PARAM_NAME_DOCUMENTS, documents);
+    return this;
+  }
+
+  @Override
+  public AgentRequest documentMimeTypes(String documentMimeTypes) {
+    setRequestParameter(AgentConnector.PARAM_NAME_DOCUMENT_MIME_TYPES, documentMimeTypes);
+    return this;
+  }
+
+  @Override
+  public AgentRequest documentDetailLevel(String documentDetailLevel) {
+    setRequestParameter(AgentConnector.PARAM_NAME_DOCUMENT_DETAIL_LEVEL, documentDetailLevel);
+    return this;
+  }
+
+  @Override
   public AgentRequest reasoningEffort(String reasoningEffort) {
     setRequestParameter(AgentConnector.PARAM_NAME_REASONING_EFFORT, reasoningEffort);
     return this;
@@ -113,6 +144,24 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   @Override
   public AgentRequest reasoningSummary(String reasoningSummary) {
     setRequestParameter(AgentConnector.PARAM_NAME_REASONING_SUMMARY, reasoningSummary);
+    return this;
+  }
+
+  @Override
+  public AgentRequest maxOutputTokens(String maxOutputTokens) {
+    setRequestParameter(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS, maxOutputTokens);
+    return this;
+  }
+
+  @Override
+  public AgentRequest temperature(String temperature) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TEMPERATURE, temperature);
+    return this;
+  }
+
+  @Override
+  public AgentRequest timeout(String timeout) {
+    setRequestParameter(AgentConnector.PARAM_NAME_TIMEOUT, timeout);
     return this;
   }
 
@@ -266,6 +315,65 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   }
 
   @Override
+  public String getContextVariables() {
+    return getNameList(AgentConnector.PARAM_NAME_CONTEXT_VARIABLES);
+  }
+
+  @Override
+  public String getOptionalContextVariables() {
+    return getNameList(AgentConnector.PARAM_NAME_OPTIONAL_CONTEXT_VARIABLES);
+  }
+
+  @Override
+  public String getDocuments() {
+    return getNameList(AgentConnector.PARAM_NAME_DOCUMENTS);
+  }
+
+  /**
+   * Reads a parameter that holds variable <em>names</em>. The natural mistake is
+   * to write an expression such as {@code ${invoice}} instead of {@code invoice}:
+   * the engine then hands over the variable's value — an {@code InputStream}
+   * for a file — and the plain unchecked cast fails with a
+   * {@code ClassCastException} that names neither the parameter nor the cause.
+   */
+  private String getNameList(String parameterName) {
+    return getText(parameterName, "must list variable names, e.g. \"invoice, contract\"",
+        "Write the names themselves, not an expression such as ${invoice} that evaluates to"
+        + " the variable.");
+  }
+
+  @Override
+  public String getDocumentMimeTypes() {
+    return getText(AgentConnector.PARAM_NAME_DOCUMENT_MIME_TYPES,
+        "must be a JSON object as text, e.g. {\"scan\": \"image/png\"}",
+        "Write the JSON itself, not an expression that evaluates to a map or another value.");
+  }
+
+  @Override
+  public String getDocumentDetailLevel() {
+    return getText(AgentConnector.PARAM_NAME_DOCUMENT_DETAIL_LEVEL,
+        "must be one of AUTO, LOW, HIGH", "Pass the level as text, e.g. \"HIGH\".");
+  }
+
+  /**
+   * Reads a parameter that must arrive as text, failing with a message that names
+   * the parameter instead of the {@code ClassCastException} the plain unchecked
+   * cast in {@code getRequestParameter} would produce.
+   */
+  private String getText(String parameterName, String expected, String hint) {
+    Object value = getRequestParameter(parameterName);
+    if (value == null || value instanceof String) {
+      return (String) value;
+    }
+    // Text that is not a String, e.g. a Groovy GString from a script input.
+    if (value instanceof CharSequence) {
+      return value.toString();
+    }
+    throw new AgentConnectorException("'" + parameterName + "' " + expected
+        + ", but received a value of type " + value.getClass().getName() + ". " + hint);
+  }
+
+  @Override
   public String getReasoningEffort() {
     return getRequestParameter(AgentConnector.PARAM_NAME_REASONING_EFFORT);
   }
@@ -273,6 +381,88 @@ public class AgentRequestImpl extends AbstractConnectorRequest<AgentResponse> im
   @Override
   public String getReasoningSummary() {
     return getRequestParameter(AgentConnector.PARAM_NAME_REASONING_SUMMARY);
+  }
+
+  @Override
+  public Integer getMaxOutputTokens() {
+    String text = settingText(AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS);
+    if (text == null) {
+      return null;
+    }
+    try {
+      // A decimal of a whole value counts: an expression such as ${1600 / 2} gives 800.0.
+      java.math.BigDecimal value = new java.math.BigDecimal(text);
+      if (value.signum() > 0 && value.stripTrailingZeros().scale() <= 0
+          && value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0) {
+        return value.intValueExact();
+      }
+    } catch (NumberFormatException | ArithmeticException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_MAX_OUTPUT_TOKENS
+        + "' must be a whole number of at least 1, e.g. 800, but is '" + text + "'.");
+  }
+
+  @Override
+  public Double getTemperature() {
+    String text = settingText(AgentConnector.PARAM_NAME_TEMPERATURE);
+    if (text == null) {
+      return null;
+    }
+    try {
+      double value = Double.parseDouble(text);
+      if (value >= 0 && Double.isFinite(value)) {
+        return value;
+      }
+    } catch (NumberFormatException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TEMPERATURE
+        + "' must be a number of at least 0, e.g. 0.2, but is '" + text + "'.");
+  }
+
+  @Override
+  public java.time.Duration getTimeout() {
+    String text = settingText(AgentConnector.PARAM_NAME_TIMEOUT);
+    if (text == null) {
+      return null;
+    }
+    try {
+      java.time.Duration value = java.time.Duration.parse(text);
+      if (!value.isNegative() && !value.isZero()) {
+        return value;
+      }
+    } catch (java.time.format.DateTimeParseException e) {
+      // reported below
+    }
+    throw new AgentConnectorException("'" + AgentConnector.PARAM_NAME_TIMEOUT
+        + "' must be an ISO 8601 duration of more than zero, e.g. PT90S, but is '" + text + "'.");
+  }
+
+  /**
+   * A model setting as text, trimmed, or {@code null} when it is not set or blank: the template
+   * writes an empty field as an empty text, and an expression may give a number. White space and
+   * space characters count as blank at either end, a no-break space pasted into the field too.
+   */
+  private String settingText(String name) {
+    Object value = getRequestParameter(name);
+    if (value == null) {
+      return null;
+    }
+    String text = value.toString();
+    int start = 0;
+    int end = text.length();
+    while (start < end && isBlank(text.codePointAt(start))) {
+      start += Character.charCount(text.codePointAt(start));
+    }
+    while (end > start && isBlank(text.codePointBefore(end))) {
+      end -= Character.charCount(text.codePointBefore(end));
+    }
+    return start == end ? null : text.substring(start, end);
+  }
+
+  private static boolean isBlank(int codePoint) {
+    return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint);
   }
 
   // ── Chat memory getters ────────────────────────────────────────────────────

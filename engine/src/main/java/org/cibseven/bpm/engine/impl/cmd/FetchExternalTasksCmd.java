@@ -21,9 +21,11 @@ import static org.cibseven.bpm.engine.impl.ExternalTaskQueryProperty.PRIORITY;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.cibseven.bpm.engine.externaltask.LockedExternalTask;
 import org.cibseven.bpm.engine.impl.ProcessEngineLogger;
 import org.cibseven.bpm.engine.impl.QueryOrderingProperty;
@@ -35,6 +37,8 @@ import org.cibseven.bpm.engine.impl.db.entitymanager.operation.DbEntityOperation
 import org.cibseven.bpm.engine.impl.db.entitymanager.operation.DbOperation;
 import org.cibseven.bpm.engine.impl.externaltask.LockedExternalTaskImpl;
 import org.cibseven.bpm.engine.impl.externaltask.TopicFetchInstruction;
+import org.cibseven.bpm.engine.impl.history.HistoryLevel;
+import org.cibseven.bpm.engine.impl.history.event.HistoryEventTypes;
 import org.cibseven.bpm.engine.impl.interceptor.Command;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity;
@@ -84,6 +88,8 @@ public class FetchExternalTasksCmd implements Command<List<LockedExternalTask>> 
       .selectExternalTasksForTopics(new ArrayList<>(fetchInstructions.values()), maxResults, orderingProperties);
 
     final List<LockedExternalTask> result = new ArrayList<>();
+    final List<ExternalTaskEntity> fetchedEventTasks = new ArrayList<>();
+    HistoryLevel historyLevel = commandContext.getProcessEngineConfiguration().getHistoryLevel();
 
     for (ExternalTaskEntity entity : externalTasks) {
 
@@ -92,8 +98,15 @@ public class FetchExternalTasksCmd implements Command<List<LockedExternalTask>> 
       // retrieve the execution first to detect concurrent modifications @https://jira.camunda.com/browse/CAM-10750
       ExecutionEntity execution = entity.getExecution(false);
 
-      if (execution != null) {
-        entity.lock(workerId, fetchInstruction.getLockDuration());
+      // the process instance may also have ended since the execution was read; resolve it
+      // (and with it the execution tree) before locking, so the task is skipped instead of
+      // failing the whole fetch when the variables are collected
+      if (execution != null && getProcessInstance(execution) != null) {
+        // consume the attempt before locking: lockForFetchedAttempt()'s retry-delay
+        // calculation (see ExternalTaskEntity#getConfiguredRetryDelay) assumes retries are
+        // already decremented for the attempt currently being handed out
+        entity.consumeAttempt();
+        entity.lockForFetchedAttempt(workerId, fetchInstruction.getLockDuration());
 
         LockedExternalTaskImpl resultTask = LockedExternalTaskImpl.fromEntity(
             entity,
@@ -104,14 +117,62 @@ public class FetchExternalTasksCmd implements Command<List<LockedExternalTask>> 
         );
 
         result.add(resultTask);
+
+        if (historyLevel.isHistoryEventProduced(HistoryEventTypes.EXTERNAL_TASK_FETCH, entity)) {
+          fetchedEventTasks.add(entity);
+        }
       } else {
-        LOG.logTaskWithoutExecution(workerId);
+        LOG.logTaskWithoutExecution(entity.getId());
       }
     }
 
     filterOnOptimisticLockingFailure(commandContext, result);
+    produceFetchedEvents(commandContext, fetchedEventTasks, result);
 
     return result;
+  }
+
+  /**
+   * @return the process instance of the execution, or null if it no longer exists
+   */
+  protected ExecutionEntity getProcessInstance(ExecutionEntity execution) {
+    return execution.getProcessInstanceIfExists();
+  }
+
+  /**
+   * Writes the 'fetched' history log only for the tasks this worker actually locked.
+   *
+   * A lock lost to a concurrent worker (or to a concurrent complete/delete) only shows up
+   * during the flush: the update affects no row, {@link #filterOnOptimisticLockingFailure}
+   * removes the task from the result and the failure is ignored. As a flush executes all
+   * inserts before the updates, a history event created together with the lock would be
+   * written even for a lost lock.
+   *
+   * Hence the locks of these tasks are flushed first, and the events are created afterwards
+   * for the tasks that are still in the result. The regular flush at the end of the command
+   * then writes the events in the same transaction, so no second database connection is
+   * needed. Only the external tasks are flushed early: the command may run nested in an
+   * outer command, whose pending changes must stay for the regular flush.
+   */
+  protected void produceFetchedEvents(CommandContext commandContext,
+                                      List<ExternalTaskEntity> fetchedEventTasks,
+                                      List<LockedExternalTask> result) {
+    if (fetchedEventTasks.isEmpty()) {
+      return;
+    }
+
+    commandContext.getDbEntityManager().flushEntitiesIntermediate(fetchedEventTasks);
+
+    Set<String> lockedTaskIds = new HashSet<>();
+    for (LockedExternalTask lockedTask : result) {
+      lockedTaskIds.add(lockedTask.getId());
+    }
+
+    for (ExternalTaskEntity task : fetchedEventTasks) {
+      if (lockedTaskIds.contains(task.getId())) {
+        task.produceHistoricExternalTaskFetchedEvent();
+      }
+    }
   }
 
   protected void filterOnOptimisticLockingFailure(CommandContext commandContext, final List<LockedExternalTask> tasks) {

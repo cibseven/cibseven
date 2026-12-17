@@ -52,6 +52,10 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    */
   AgentRequest toolClasses(String toolClasses);
 
+  /**
+   * Optional. When omitted, {@code OPENAI_API_KEY} is used, but only for the
+   * {@code OPENAI_BASE_URL} endpoint (default: the OpenAI API).
+   */
   AgentRequest apiKey(String apiKey);
 
   /**
@@ -77,6 +81,37 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   AgentRequest mcpServers(String mcpServers);
 
   /**
+   * Optional. Comma-separated allowlist of process-variable names rendered into
+   * the system prompt as a structured block. See
+   * {@link AgentConnector#PARAM_NAME_CONTEXT_VARIABLES}.
+   */
+  AgentRequest contextVariables(String contextVariables);
+
+  /**
+   * Optional. Comma-separated subset of {@link #contextVariables(String)} that is
+   * allowed to be missing; everything else declared fails the activity when it
+   * cannot reach the model. See
+   * {@link AgentConnector#PARAM_NAME_OPTIONAL_CONTEXT_VARIABLES}.
+   */
+  AgentRequest optionalContextVariables(String optionalContextVariables);
+
+  /**
+   * Optional. Comma-separated names of file-typed process variables sent to the
+   * model as native attachments. See {@link AgentConnector#PARAM_NAME_DOCUMENTS}.
+   */
+  AgentRequest documents(String documents);
+
+  /**
+   * Optional. JSON object of variable name → mime type for documents whose own
+   * metadata is missing or wrong. See
+   * {@link AgentConnector#PARAM_NAME_DOCUMENT_MIME_TYPES}.
+   */
+  AgentRequest documentMimeTypes(String documentMimeTypes);
+
+  /** Optional. Image detail level: AUTO, LOW or HIGH. */
+  AgentRequest documentDetailLevel(String documentDetailLevel);
+
+  /**
    * Optional. Reasoning effort hint (e.g. {@code "low"}, {@code "medium"},
    * {@code "high"}). Values are model-dependent.
    */
@@ -87,6 +122,24 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
    * (e.g. {@code "auto"}). Setting this value switches to the OpenAI Responses API.
    */
   AgentRequest reasoningSummary(String reasoningSummary);
+
+  /**
+   * Optional. The most tokens the model may write in one answer, e.g. {@code "800"}; empty, nothing
+   * is sent. See {@link AgentConnector#PARAM_NAME_MAX_OUTPUT_TOKENS}.
+   */
+  AgentRequest maxOutputTokens(String maxOutputTokens);
+
+  /**
+   * Optional. The sampling temperature, e.g. {@code "0.2"}; empty, nothing is sent. See
+   * {@link AgentConnector#PARAM_NAME_TEMPERATURE}.
+   */
+  AgentRequest temperature(String temperature);
+
+  /**
+   * Optional. How long one attempt of a model call may take, as an ISO 8601 duration, e.g.
+   * {@code "PT90S"}. See {@link AgentConnector#PARAM_NAME_TIMEOUT}.
+   */
+  AgentRequest timeout(String timeout);
 
   // ── Chat memory fluent setters ─────────────────────────────────────────────
 
@@ -100,7 +153,8 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
   /**
    * Optional. Memory identifier to reuse across invocations. When unset and
    * {@link #useChatMemory(boolean)} is {@code true}, the connector generates a
-   * new UUID on first call.
+   * new UUID on every call — except for a tool of an agentic ad hoc sub process,
+   * which gets an id derived from the sub process instead.
    */
   AgentRequest memoryId(String memoryId);
 
@@ -159,9 +213,42 @@ public interface AgentRequest extends ConnectorRequest<AgentResponse> {
 
   String getMcpServers();
 
+  String getContextVariables();
+
+  String getOptionalContextVariables();
+
+  String getDocuments();
+
+  String getDocumentMimeTypes();
+
+  String getDocumentDetailLevel();
+
   String getReasoningEffort();
 
   String getReasoningSummary();
+
+  /**
+   * The max output tokens, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a whole number of at least 1, naming the parameter
+   */
+  Integer getMaxOutputTokens();
+
+  /**
+   * The temperature, or {@code null} when the parameter is not set or blank.
+   *
+   * @throws RuntimeException when it is not a number of at least 0, naming the parameter
+   */
+  Double getTemperature();
+
+  /**
+   * The timeout of one attempt of a model call, or {@code null} when the parameter is not set or
+   * blank.
+   *
+   * @throws RuntimeException when it is not an ISO 8601 duration of more than zero, naming the
+   *     parameter
+   */
+  java.time.Duration getTimeout();
 
   // ── Chat memory typed getters ──────────────────────────────────────────────
 

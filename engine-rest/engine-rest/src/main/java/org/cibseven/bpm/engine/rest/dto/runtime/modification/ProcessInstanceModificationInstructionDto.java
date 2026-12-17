@@ -26,13 +26,18 @@ import org.cibseven.bpm.engine.runtime.ProcessInstanceModificationBuilder;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * @author Thorben Lindhauer
  *
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type", visible = true)
+// EXISTING_PROPERTY: "type" is also a bean property; Jackson 3.2 rejects As.PROPERTY for that (CIB7-2841)
+// With "type" given twice with different values, such as {"type":"startBeforeActivity","type":"cancel"},
+// the first value chooses the class and the last one ends up in the field: a start-before instruction
+// whose getType() says "cancel". It still runs as start-before, because applyTo is the class's. Only an
+// older Java client that called setType with a value not matching its class could have sent such JSON.
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type", visible = true)
 @JsonSubTypes(value = {
     @JsonSubTypes.Type(value = CancellationInstructionDto.class),
     @JsonSubTypes.Type(value = StartBeforeInstructionDto.class),
@@ -55,6 +60,11 @@ public abstract class ProcessInstanceModificationInstructionDto {
   protected String transitionInstanceId;
   protected String ancestorActivityInstanceId;
   protected boolean cancelCurrentActiveActivityInstances;
+
+  /** The type is written from the bean property, so each instruction starts with its own type id. */
+  protected ProcessInstanceModificationInstructionDto(String type) {
+    this.type = type;
+  }
 
   public Map<String, TriggerVariableValueDto> getVariables() {
     return variables;

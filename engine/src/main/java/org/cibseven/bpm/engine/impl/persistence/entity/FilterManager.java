@@ -30,6 +30,8 @@ import org.cibseven.bpm.engine.filter.Filter;
 import org.cibseven.bpm.engine.impl.AbstractQuery;
 import org.cibseven.bpm.engine.impl.ExpressionWhitelistValidator;
 import org.cibseven.bpm.engine.impl.QueryValidators.StoredQueryValidator;
+import org.cibseven.bpm.engine.impl.TaskQueryImpl;
+import org.cibseven.bpm.engine.impl.Validator;
 import org.cibseven.bpm.engine.impl.filter.FilterQueryImpl;
 import org.cibseven.bpm.engine.impl.persistence.AbstractManager;
 
@@ -46,9 +48,9 @@ public class FilterManager extends AbstractManager {
   public Filter insertOrUpdateFilter(Filter filter) {
 
     AbstractQuery<?, ?> query = filter.getQuery();
-    query.validate(StoredQueryValidator.get());
+    validateStoredQuery(query, StoredQueryValidator.get());
     // reject expressions that resolve arbitrary functions/beans, not just the on/off toggle above
-    query.validate(ExpressionWhitelistValidator.get());
+    validateStoredQuery(query, ExpressionWhitelistValidator.get());
 
     if (filter.getId() == null) {
       checkAuthorization(CREATE, FILTER, ANY);
@@ -61,6 +63,19 @@ public class FilterManager extends AbstractManager {
     }
 
     return filter;
+  }
+
+  protected void validateStoredQuery(AbstractQuery<?, ?> query, Validator<AbstractQuery<?, ?>> validator) {
+    query.validate(validator);
+    // An or() branch set as the filter's query is stored together with all or() branches of its
+    // root (see JsonTaskQueryConverter), so check them as well (CIB7-2968).
+    if (query instanceof TaskQueryImpl && ((TaskQueryImpl) query).isOrQueryActive()) {
+      for (TaskQueryImpl branch : ((TaskQueryImpl) query).getQueries()) {
+        if (branch != null && branch.isOrQueryActive()) {
+          validator.validate(branch);
+        }
+      }
+    }
   }
 
   public void deleteFilter(String filterId) {

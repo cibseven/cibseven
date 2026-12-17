@@ -27,7 +27,7 @@ import org.cibseven.bpm.engine.runtime.ProcessInstanceModificationInstantiationB
 import org.cibseven.bpm.engine.runtime.ProcessInstantiationBuilder;
 
 import com.fasterxml.jackson.annotation.JsonTypeName;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * @author Thorben Lindhauer
@@ -35,6 +35,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 @JsonTypeName(ProcessInstanceModificationInstructionDto.START_AFTER_INSTRUCTION_TYPE)
 public class StartAfterInstructionDto extends ProcessInstanceModificationInstructionDto {
+
+  public StartAfterInstructionDto() {
+    super(START_AFTER_INSTRUCTION_TYPE);
+  }
 
   @Override
   public void applyTo(ProcessInstanceModificationBuilder builder, ProcessEngine engine, ObjectMapper mapper) {

@@ -75,7 +75,7 @@ public class PropertiesAwareClientFactory extends ClientFactory implements Resou
 
   protected void addOAuth2Interceptor() throws Exception {
     OAuth2Properties oauth2 = clientProperties.getOauth2();
-    if (oauth2 == null) {
+    if (oauth2 == null || !oauth2.isActive()) {
       return;
     }
 
@@ -160,6 +160,12 @@ public class PropertiesAwareClientFactory extends ClientFactory implements Resou
     }
     if (clientConfigurationProps.getLockDuration() != null) {
       clientConfiguration.setLockDuration(clientConfigurationProps.getLockDuration());
+    }
+    if (clientConfigurationProps.getUseCreateTime() != null) {
+      clientConfiguration.setUseCreateTime(clientConfigurationProps.getUseCreateTime());
+    }
+    if (clientConfigurationProps.getOrderByCreateTime() != null) {
+      clientConfiguration.setOrderByCreateTime(clientConfigurationProps.getOrderByCreateTime());
     }
     if (clientConfigurationProps.getAsyncResponseTimeout() != null) {
       clientConfiguration.setAsyncResponseTimeout(clientConfigurationProps.getAsyncResponseTimeout());

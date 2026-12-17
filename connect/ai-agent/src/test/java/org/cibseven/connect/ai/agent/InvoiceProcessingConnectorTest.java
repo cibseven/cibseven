@@ -142,7 +142,7 @@ public class InvoiceProcessingConnectorTest {
         .agentName("invoice-agent")
         .agentDescription("Invoice processing assistant that extracts structured data from invoice text")
         .instruction("You are an invoice processing assistant.")
-        .model("gpt-5.4-nano")
+        .model("gpt-6.1-terra")
         .message(INVOICE_TEXT)
         .apiKey("test-api-key");
 
@@ -152,7 +152,7 @@ public class InvoiceProcessingConnectorTest {
     assertThat(connector.lastRequestParameters)
         .containsEntry(AgentConnector.PARAM_NAME_AGENT_NAME, "invoice-agent")
         .containsEntry(AgentConnector.PARAM_NAME_MESSAGE, INVOICE_TEXT)
-        .containsEntry(AgentConnector.PARAM_NAME_MODEL, "gpt-5.4-nano")
+        .containsEntry(AgentConnector.PARAM_NAME_MODEL, "gpt-6.1-terra")
         .containsEntry(AgentConnector.PARAM_NAME_API_KEY, "test-api-key");
   }
 
@@ -181,7 +181,7 @@ public class InvoiceProcessingConnectorTest {
    * Verifies that the connector response contains the {@code output} parameter referenced
    * in the {@code camunda:outputParameter} section of {@code invoice-processing.bpmn}.
    * The chat log is no longer exposed via the response — it is written directly to the
-   * process variable named {@code AGENT_CONNECTOR_LOG_PREFIX + <activityId>}.
+   * process variables named {@code AGENT_CONNECTOR_LOG_PREFIX + <activityId> + "~" + <eventSeq>}.
    */
   @Test
   public void shouldExposeOutputParamKeysMatchingBpmnOutputMapping() {
@@ -291,6 +291,7 @@ public class InvoiceProcessingConnectorTest {
    * The BPMN maps {@code ${langchain4jBaseUrl}} to the {@code baseUrl} parameter.
    * When a value is present it must reach the connector so it can override
    * the {@code OPENAI_BASE_URL} environment variable — e.g. to route through OpenRouter.
+   * {@code OPENAI_API_KEY} does not follow such an override.
    */
   @Test
   public void shouldAcceptBaseUrlOverrideFromBpmnVariable() {

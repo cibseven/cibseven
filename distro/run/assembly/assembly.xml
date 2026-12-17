@@ -71,36 +71,42 @@
     <file>
       <source>resources/run.sh</source>
       <filtered>true</filtered>
+      <lineEnding>unix</lineEnding>
       <outputDirectory>internal/</outputDirectory>
       <fileMode>0755</fileMode>
     </file>
     <file>
       <source>resources/start.sh</source>
       <filtered>true</filtered>
+      <lineEnding>unix</lineEnding>
       <outputDirectory />
       <fileMode>0755</fileMode>
     </file>
     <file>
       <source>resources/shutdown.sh</source>
       <filtered>true</filtered>
+      <lineEnding>unix</lineEnding>
       <outputDirectory />
       <fileMode>0755</fileMode>
     </file>
     <file>
       <source>resources/run.bat</source>
       <filtered>true</filtered>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory>internal/</outputDirectory>
       <fileMode>0644</fileMode>
     </file>
     <file>
       <source>resources/start.bat</source>
       <filtered>true</filtered>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory />
       <fileMode>0644</fileMode>
     </file>
     <file>
       <source>resources/shutdown.bat</source>
       <filtered>true</filtered>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory />
       <fileMode>0644</fileMode>
     </file>
@@ -136,9 +142,18 @@
     <!-- ai-agent ships into a dedicated userlib-ai/ folder (NOT the always-on
          userlib/). run.sh adds it to the loader path only when the AI agent is
          enabled: on by default in default/dev mode, off in production mode unless
-         the ai/agent flag or the AI_AGENT_ENABLED env var is set (CIB7-1447). -->
+         the ai/agent flag or the AI_AGENT_ENABLED env var is set (CIB7-1447).
+         Agentic ad hoc sub processes go with it: their engine plugin is in the same
+         jar and is found on the same loader path (CIB7-2145). -->
     <fileSet>
       <directory>../modules/ai-agent/target/dependency/</directory>
+      <outputDirectory>configuration/userlib-ai/</outputDirectory>
+    </fileSet>
+    <!-- mcp-restapi shares the userlib-ai/ folder: it is only on the loader path
+         when the AI flag is on. Jars common to both modules (okhttp, okio, kotlin,
+         commons-codec, jtokkit, ...) are the same version and dedupe by filename. -->
+    <fileSet>
+      <directory>../modules/mcp-restapi/target/dependency/</directory>
       <outputDirectory>configuration/userlib-ai/</outputDirectory>
     </fileSet>
     <!-- http/soap connectors ship into the always-on userlib/ folder so the

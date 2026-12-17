@@ -32,9 +32,10 @@
           <exclude>**/bin/standalone.conf.bat</exclude>
           <!-- exclude wildfly's shipped version of h2database -->
           <exclude>**/h2database/**</exclude>
-          <!-- exclude wildfly's shipped lz4-java (CVE-2026-59949); replaced by the
-               at/yawk/lz4 module from ../modules, see version.lz4-java -->
-          <exclude>**/at/yawk/lz4/**</exclude>
+          <!-- exclude wildfly's shipped jackson 2 core modules (annotations, core, databind):
+               replaced by the main-slot modules built in ../modules, patched to version.jackson.
+               WildFly's other jackson modules stay and resolve these by name. -->
+          <exclude>**/modules/system/layers/base/com/fasterxml/jackson/core/**</exclude>
         </excludes>
       </unpackOptions>
     </dependencySet>
@@ -58,8 +59,10 @@
         <include>org.apache.groovy:groovy-datetime:jar:*</include>
         <include>org.graalvm.js:*</include>
         <include>org.graalvm.regex:regex:jar:*</include>
-        <include>org.graalvm.truffle:truffle-api:jar:*</include>
-        <include>org.graalvm.sdk:graal-sdk:jar:*</include>
+        <include>org.graalvm.truffle:*:jar:*</include>
+        <include>org.graalvm.sdk:*:jar:*</include>
+        <include>org.graalvm.polyglot:*:jar:*</include>
+        <include>org.graalvm.shadowed:*:jar:*</include>
         <include>com.ibm.icu:icu4j:jar:*</include>
       </includes>
     </dependencySet>
@@ -92,11 +95,13 @@
     <file>
       <source>src/start-cibseven.bat</source>
       <filtered>true</filtered>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory></outputDirectory>
     </file>
     <file>
       <source>src/start-cibseven.sh</source>
       <filtered>true</filtered>
+      <lineEnding>unix</lineEnding>
       <outputDirectory></outputDirectory>
       <fileMode>0755</fileMode>
     </file>
@@ -122,10 +127,12 @@
     </file>
     <file>
       <source>src/wildfly/standalone.conf</source>
+      <lineEnding>unix</lineEnding>
       <outputDirectory>server/wildfly-${version.wildfly}/bin/</outputDirectory>
     </file>
     <file>
       <source>src/wildfly/standalone.conf.bat</source>
+      <lineEnding>crlf</lineEnding>
       <outputDirectory>server/wildfly-${version.wildfly}/bin/</outputDirectory>
     </file>
   </files>

@@ -67,8 +67,8 @@ public class AgentRequestTest {
 
   @Test
   public void shouldSetAndGetModel() {
-    AgentRequest request = connector.createRequest().model("gpt-5.4-nano");
-    assertThat(request.getModel()).isEqualTo("gpt-5.4-nano");
+    AgentRequest request = connector.createRequest().model("gpt-6.1-terra");
+    assertThat(request.getModel()).isEqualTo("gpt-6.1-terra");
   }
 
   @Test
@@ -82,6 +82,61 @@ public class AgentRequestTest {
     String tools = "com.example.WeatherTools,com.example.CalendarTools";
     AgentRequest request = connector.createRequest().toolClasses(tools);
     assertThat(request.getToolClasses()).isEqualTo(tools);
+  }
+
+  @Test
+  public void shouldSetAndGetContextVariables() {
+    AgentRequest request = connector.createRequest().contextVariables("orderId,customerName");
+    assertThat(request.getContextVariables()).isEqualTo("orderId,customerName");
+  }
+
+  @Test
+  public void shouldSetAndGetOptionalContextVariables() {
+    AgentRequest request = connector.createRequest().optionalContextVariables("escalationReason");
+    assertThat(request.getOptionalContextVariables()).isEqualTo("escalationReason");
+  }
+
+  /** Text that is not a String, as a Groovy GString from a script input is. */
+  @Test
+  public void shouldAcceptANameListThatIsACharSequence() {
+    AgentRequest request = connector.createRequest();
+    request.setRequestParameter(AgentConnector.PARAM_NAME_CONTEXT_VARIABLES,
+        new StringBuilder("orderId,customerName"));
+    assertThat(request.getContextVariables()).isEqualTo("orderId,customerName");
+  }
+
+  @Test
+  public void shouldReturnNullForContextVariablesWhenUnset() {
+    AgentRequest request = connector.createRequest();
+    assertThat(request.getContextVariables()).isNull();
+    assertThat(request.getOptionalContextVariables()).isNull();
+  }
+
+  @Test
+  public void shouldSetAndGetDocuments() {
+    AgentRequest request = connector.createRequest().documents("invoicePdf,scan");
+    assertThat(request.getDocuments()).isEqualTo("invoicePdf,scan");
+  }
+
+  @Test
+  public void shouldSetAndGetDocumentMimeTypes() {
+    AgentRequest request = connector.createRequest()
+        .documentMimeTypes("{\"scan\": \"image/png\"}");
+    assertThat(request.getDocumentMimeTypes()).isEqualTo("{\"scan\": \"image/png\"}");
+  }
+
+  @Test
+  public void shouldSetAndGetDocumentDetailLevel() {
+    AgentRequest request = connector.createRequest().documentDetailLevel("HIGH");
+    assertThat(request.getDocumentDetailLevel()).isEqualTo("HIGH");
+  }
+
+  @Test
+  public void shouldReturnNullForDocumentsWhenUnset() {
+    AgentRequest request = connector.createRequest();
+    assertThat(request.getDocuments()).isNull();
+    assertThat(request.getDocumentMimeTypes()).isNull();
+    assertThat(request.getDocumentDetailLevel()).isNull();
   }
 
   @Test
@@ -101,13 +156,13 @@ public class AgentRequestTest {
     AgentRequest request = connector.createRequest()
         .agentName("my-agent")
         .instruction("You are helpful.")
-        .model("gpt-5.4-nano")
+        .model("gpt-6.1-terra")
         .message("Hello");
 
     assertThat(request.getRequestParameters())
         .containsEntry(AgentConnector.PARAM_NAME_AGENT_NAME, "my-agent")
         .containsEntry(AgentConnector.PARAM_NAME_INSTRUCTION, "You are helpful.")
-        .containsEntry(AgentConnector.PARAM_NAME_MODEL, "gpt-5.4-nano")
+        .containsEntry(AgentConnector.PARAM_NAME_MODEL, "gpt-6.1-terra")
         .containsEntry(AgentConnector.PARAM_NAME_MESSAGE, "Hello");
   }
 
