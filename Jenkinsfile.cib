@@ -240,7 +240,7 @@ pipeline {
             parallel {
                 stage('engine') {
                     when {
-                        expression { hasChangesInModule('engine') }
+                        expression { hasChangesIn(['engine']) }
                     }
                     stages {
                         stage('engine-api-compatibility') {
@@ -254,7 +254,7 @@ pipeline {
                 }
                 stage('webapp-UNIT-database-table-prefix') {
                     when {
-                        expression { hasChangesInModule('webapps/assembly') }
+                        expression { hasChangesIn(['webapps', 'engine']) }
                     }
                     steps { script { withMaven { sh "mvn -nsu -f webapps/assembly/pom.xml test -Pdb-table-prefix -Dskip.frontend.build=true" }}}
                 }
@@ -271,8 +271,9 @@ pipeline {
                         // Moved here to avoid build conflict with parallel engine-api-compatibility test,
                         // engine-api-compatibility is pretty fast and now should finish before the quarkus tests
                         stage('quarkus-extension') {
+                            // The only place where a PR build runs the Quarkus tests. The extension embeds engine and engine-cdi.
                             when {
-                                expression { hasChangesInModule('juel') || hasChangesInModule('quarkus-extension') }
+                                expression { hasChangesIn(['juel', 'quarkus-extension', 'engine', 'engine-cdi']) }
                             }
                             steps {
                                 script { withMaven {
@@ -783,11 +784,13 @@ def getMavenContainerName(String jdkVersion) {
     }
 }
 
-// Check if there are any changes in the specified module since the branch diverged from main.
+// Check if there are any changes in the specified paths (folders or files, relative to the
+// repository root) since the branch diverged from main. The parent POMs of all modules always count:
+// they hold e.g. the Quarkus version (parent) and the baseline of the API compatibility check (database).
 // Returns true if changes are found, false otherwise. When the comparison cannot be made
 // (e.g. main cannot be fetched or no common ancestor in a shallow clone) it returns true,
-// so that a module is built rather than silently skipped.
-def hasChangesInModule(module) {
+// so that a stage is run rather than silently skipped.
+def hasChangesIn(List<String> paths) {
     if (env.BRANCH_NAME.startsWith('main')) {
         return true
     }
@@ -796,6 +799,7 @@ def hasChangesInModule(module) {
     }
     // For pull requests compare against the target branch, otherwise against main.
     String target = env.CHANGE_TARGET ?: 'main'
+    List<String> checkedPaths = paths + ['parent', 'database', 'pom.xml']
 
     // git diff --quiet exits with 0 for no differences, 1 for differences and >1 on errors;
     // both of the latter mean "build".
@@ -803,12 +807,12 @@ def hasChangesInModule(module) {
         script: """
             git fetch --no-tags --quiet origin '+refs/heads/${target}:refs/remotes/origin/${target}' || exit 2
             base=\$(git merge-base 'origin/${target}' HEAD) || exit 2
-            git diff --quiet "\$base" HEAD -- '${module}/'
+            git diff --quiet "\$base" HEAD -- '${checkedPaths.join("' '")}'
         """,
         returnStatus: true
     )
     if (status > 1) {
-        echo "Could not determine changes in '${module}' against '${target}', assuming changed"
+        echo "Could not determine changes in '${checkedPaths.join("', '")}' against '${target}', assuming changed"
     }
     return status != 0
 }
