@@ -482,8 +482,7 @@ public class StructuredAnswerEngineTest {
    */
   @ParameterizedTest(name = "finish reason {0}, {1}")
   @org.junit.jupiter.params.provider.CsvSource({"length, service task",
-      "content_filter, service task", "length, ad hoc sub process",
-      "content_filter, ad hoc sub process"})
+      "length, ad hoc sub process"})
   public void anAnswerCutOffIsInvalidEvenWhereItMatches(String reason, String where)
       throws IOException {
     answer = "{\"decision\": \"approve\", \"amount\": 120}";
@@ -572,12 +571,11 @@ public class StructuredAnswerEngineTest {
   }
 
   /**
-   * A content filter that stops the answer usually leaves no content at all, {@code "content":
-   * null}: the reason says it was cut off, with no answer to quote.
+   * A reasoning model may spend the whole output token limit thinking and leave no content at
+   * all, {@code "content": null}: the reason says it was cut off, with no answer to quote.
    */
   @ParameterizedTest(name = "finish reason {0}, {1}")
-  @org.junit.jupiter.params.provider.CsvSource({"content_filter, service task",
-      "length, service task", "content_filter, ad hoc sub process",
+  @org.junit.jupiter.params.provider.CsvSource({"length, service task",
       "length, ad hoc sub process"})
   public void anAnswerWithoutContentCutOffSaysSo(String reason, String where) throws IOException {
     answer = null;
@@ -592,6 +590,29 @@ public class StructuredAnswerEngineTest {
     assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
         .isEqualTo(AgentConnectorImpl.CUT_OFF);
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /**
+   * An answer a content filter stopped is a refusal of the provider, responseBlocked, also with
+   * an answer JSON Schema: not an invalid answer. By default the call fails like any refused one,
+   * and nothing catches invalidResponse.
+   */
+  @ParameterizedTest(name = "{0}, {1}")
+  @org.junit.jupiter.params.provider.CsvSource({"content, service task",
+      "no content, service task", "content, ad hoc sub process",
+      "no content, ad hoc sub process"})
+  public void anAnswerAContentFilterStoppedIsResponseBlocked(String content, String where)
+      throws IOException {
+    answer = content.equals("content") ? "{\"decision\": \"appr" : null;
+    finishReason = "content_filter";
+    start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
+        : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> {
+      ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
+      TurnSteps.runToTheEnd(engine, pi.getId());
+    }).hasMessageContaining(org.cibseven.connect.ai.agent.AgentConnector.ERROR_CODE_RESPONSE_BLOCKED)
+        .hasMessageNotContaining(AgentConnectorImpl.CUT_OFF);
   }
 
   /** An answer that does not match ends the turn with the outcome invalidResponse, no incident. */

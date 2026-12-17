@@ -730,21 +730,21 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@link #CUT_OFF}.
    */
   static boolean cutOff(dev.langchain4j.model.output.FinishReason finishReason) {
-    return finishReason == dev.langchain4j.model.output.FinishReason.LENGTH
-        || finishReason == dev.langchain4j.model.output.FinishReason.CONTENT_FILTER;
+    return finishReason == dev.langchain4j.model.output.FinishReason.LENGTH;
   }
 
   /**
    * Why an answer the model cut off is invalid: one that stopped at the output token limit
-   * (LENGTH) or by a content filter (CONTENT_FILTER). For OpenAI's Responses API LangChain4j
-   * 1.16.3 reports the status incomplete as LENGTH, one a content filter stopped included; a
-   * failed or unknown status is OTHER, and no finish reason at all, as some OpenAI-compatible
-   * servers send, null: neither counts, since such a server's every answer would be invalid. A
-   * finish reason the OpenAI client does not know, such as a compatible server's own
-   * {@code max_tokens}, is null as well: such an answer is checked as it is.
+   * (LENGTH). An answer a content filter stopped never gets here: it is a refusal of the provider,
+   * {@link AgentConnector#ERROR_CODE_RESPONSE_BLOCKED}, which {@code RejectionCheckingChatModel}
+   * raises before the answer is read, on the Responses API too, where LangChain4j 1.16.3 reports
+   * it as LENGTH. A failed or unknown status is OTHER, and no finish reason at all, as some
+   * OpenAI-compatible servers send, null: neither counts, since such a server's every answer
+   * would be invalid. A finish reason the OpenAI client does not know, such as a compatible
+   * server's own {@code max_tokens}, is null as well: such an answer is checked as it is.
    */
-  static final String CUT_OFF = "The model stopped before it finished its answer, at its output"
-      + " token limit or by a content filter of the provider: the answer is incomplete.";
+  static final String CUT_OFF = "The model stopped at its output token limit before it finished"
+      + " its answer: the answer is incomplete.";
 
   /**
    * The output token limit that cut an answer, for a message: the field of the element template

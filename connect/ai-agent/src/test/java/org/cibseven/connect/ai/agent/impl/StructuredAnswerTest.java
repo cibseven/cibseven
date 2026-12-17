@@ -675,15 +675,16 @@ public class StructuredAnswerTest {
   }
 
   /**
-   * Only a stop at the output token limit or by a content filter cuts an answer off; any other
-   * finish reason, or none, leaves it to the check against the schema.
+   * Only a stop at the output token limit cuts an answer off; any other finish reason, or none,
+   * leaves it to the check against the schema. A content filter is a refusal (responseBlocked),
+   * raised before the answer is read.
    */
   @Test
-  public void onlyLengthAndContentFilterCutAnAnswerOff() {
+  public void onlyTheOutputTokenLimitCutsAnAnswerOff() {
     for (dev.langchain4j.model.output.FinishReason reason
         : dev.langchain4j.model.output.FinishReason.values()) {
       assertThat(AgentConnectorImpl.cutOff(reason)).as(reason.name())
-          .isEqualTo(java.util.Set.of("LENGTH", "CONTENT_FILTER").contains(reason.name()));
+          .isEqualTo(reason.name().equals("LENGTH"));
     }
     assertThat(AgentConnectorImpl.cutOff(null)).isFalse();
   }
