@@ -86,7 +86,8 @@ public class ElementTemplateVersionTest {
           "camunda:Connector/camunda:outputParameter:${outputJson}",
           "camunda:Connector/camunda:outputParameter:${output}",
           "camunda:Connector/property:connectorId",
-          "camunda:property:cibseven.agent.invalidResponse")),
+          "camunda:property:cibseven.agent.invalidResponse",
+          "camunda:property:cibseven.agent.modelRefusal")),
       new Expected("cibseven-ai-agent-adhoc.json", 4, List.of(
           "camunda:Connector/camunda:inputParameter:agentDescription",
           "camunda:Connector/camunda:inputParameter:agentName",

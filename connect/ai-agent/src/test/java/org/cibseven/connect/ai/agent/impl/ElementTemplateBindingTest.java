@@ -203,6 +203,23 @@ public class ElementTemplateBindingTest {
     assertThat(field.path("value").asText()).as("checked in this process by default").isEmpty();
   }
 
+  /**
+   * Who catches the codes of a refused model call (CIB7-2941): a property of the task, which the
+   * deployment reads, as for invalidResponse.
+   */
+  @Test
+  public void shouldBindWhoCatchesARefusedModelCallToTheTasksProperty() throws IOException {
+    JsonNode field = byLabel("cibseven-ai-agent.json", "Model refusal caught by");
+    assertThat(field.path("binding").path("type").asText()).isEqualTo("camunda:property");
+    assertThat(field.path("binding").path("name").asText())
+        .isEqualTo(AgenticAdHocParseListener.MODEL_REFUSAL);
+    List<String> values = new ArrayList<>();
+    field.path("choices").forEach(choice -> values.add(choice.path("value").asText()));
+    assertThat(values).containsExactly("", AgenticAdHocParseListener.CAUGHT_BY_CALLER);
+    assertThat(field.path("value").asText()).as("checked in this process by default").isEmpty();
+    assertThat(field.path("description").asText().length()).isLessThanOrEqualTo(500);
+  }
+
   private static List<JsonNode> fields(String file) throws IOException {
     try (InputStream in = ElementTemplateBindingTest.class
         .getResourceAsStream("/element-templates/" + file)) {

@@ -47,6 +47,21 @@
         "type": "camunda:property",
         "name": "cibseven.agent.invalidResponse"
       }
+    },
+    {
+      "label": "Model refusal caught by",
+      "type": "Dropdown",
+      "group": "agent",
+      "value": "",
+      "description": "With On a model refusal set to Throw a BPMN error, what catches responseBlocked and contextWindowExceeded. 'This process' (default): the model deploys only with a boundary error event for both codes, or for every error, on this task or a sub process around it, or an error event sub process for them. 'The calling process': a boundary event on the call activity that calls this process catches them, which the deployment cannot see.",
+      "choices": [
+        { "name": "This process",        "value": ""               },
+        { "name": "The calling process", "value": "caughtByCaller" }
+      ],
+      "binding": {
+        "type": "camunda:property",
+        "name": "cibseven.agent.modelRefusal"
+      }
     }
   ],
   "scopes": [

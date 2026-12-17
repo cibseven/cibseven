@@ -302,6 +302,55 @@ public class ModelRefusalBpmnErrorTest {
             + " catches responseBlocked, contextWindowExceeded.");
   }
 
+  /**
+   * A boundary event on the call activity of a calling process catches the codes too, which the
+   * deployment cannot see: the task says so with its property, and deploys.
+   */
+  @Test
+  public void aTaskWhoseCallerCatchesTheErrorDeploys() {
+    deploy(process(caughtBy(task(onModelRefusal("error")), "caughtByCaller")));
+
+    assertThat(engine.getRepositoryService().createProcessDefinitionQuery().count()).isEqualTo(1);
+  }
+
+  @Test
+  public void anUnknownValueOfTheCaughtByPropertyIsRefused() {
+    String model = process(caughtBy(task(onModelRefusal("error")), "caller"));
+
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("Service task 'summarize': 'caller' is not a value of"
+            + " cibseven.agent.modelRefusal: the only one is 'caughtByCaller'");
+  }
+
+  /** The message of a refused model names the property for a process whose caller catches. */
+  @Test
+  public void theRefusalNamesThePropertyForACallerThatCatches() {
+    String model = process(task(onModelRefusal("error")));
+
+    assertThatThrownBy(() -> deploy(model))
+        .hasMessageContaining("set the property cibseven.agent.modelRefusal of the task to"
+            + " 'caughtByCaller'");
+  }
+
+  /** With the engine's exceptions after an unhandled BPMN error, nothing is silent: no handler. */
+  @Test
+  public void withExceptionsAfterAnUnhandledBpmnErrorNoHandlerIsNeeded() {
+    deploy(process(task(onModelRefusal("error"))), true);
+
+    assertThat(engine.getRepositoryService().createProcessDefinitionQuery().count()).isEqualTo(1);
+  }
+
+  /** A tool of an agentic scope cannot leave its error to a caller: the scope stops it. */
+  @Test
+  public void aToolOfAnAgenticScopeIsNotCoveredByItsCaller() {
+    String model = agentic(caughtBy(task(onModelRefusal("error")), "caughtByCaller"), "");
+
+    assertThatThrownBy(() -> deploy(model))
+        .isInstanceOf(ProcessEngineException.class)
+        .hasMessageContaining("It is a tool of the agentic ad hoc sub process 'agent'");
+  }
+
   @Test
   public void aModelWhereNothingCatchesOneOfTheCodesIsRefused() {
     String model = process(task(onModelRefusal("error")) + boundaryFor("blocked", "onBlocked"));
@@ -418,8 +467,13 @@ public class ModelRefusalBpmnErrorTest {
   }
 
   private void deploy(String bpmn) {
+    deploy(bpmn, false);
+  }
+
+  private void deploy(String bpmn, boolean exceptionsAfterUnhandledBpmnError) {
     StandaloneInMemProcessEngineConfiguration configuration =
         new StandaloneInMemProcessEngineConfiguration();
+    configuration.setEnableExceptionsAfterUnhandledBpmnError(exceptionsAfterUnhandledBpmnError);
     configuration.setProcessEngineName("model-refusal-bpmn-error");
     configuration.setJdbcUrl("jdbc:h2:mem:model-refusal-bpmn-error;DB_CLOSE_DELAY=-1");
     configuration.setJobExecutorActivate(false);
@@ -434,6 +488,13 @@ public class ModelRefusalBpmnErrorTest {
 
   private static String onModelRefusal(String value) {
     return "<camunda:inputParameter name='onModelRefusal'>" + value + "</camunda:inputParameter>";
+  }
+
+  /** {@code task} with the property cibseven.agent.modelRefusal set to {@code value}. */
+  private static String caughtBy(String task, String value) {
+    return task.replace("<extensionElements>", "<extensionElements><camunda:properties>"
+        + "<camunda:property name='cibseven.agent.modelRefusal' value='" + value + "' />"
+        + "</camunda:properties>");
   }
 
   private static String chatMemory() {
