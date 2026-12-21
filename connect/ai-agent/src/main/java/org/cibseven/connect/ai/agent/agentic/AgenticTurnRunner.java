@@ -92,9 +92,11 @@ public final class AgenticTurnRunner {
 
   /**
    * Where the reason the provider refused a model call goes when the agent's connector has no
-   * output parameters: written after every turn, null unless the outcome is
+   * output parameters and a refused call ends its turn ({@link #endsTheTurnOnModelRefusal}):
+   * written after every turn of such an agent, null unless the outcome is
    * {@link AgenticOutcome#RESPONSE_BLOCKED} or {@link AgenticOutcome#CONTEXT_WINDOW_EXCEEDED}, so
-   * it never outlives the turn it explains.
+   * it never outlives the turn it explains. An agent whose refused call fails the step, the
+   * default, never writes it.
    */
   public static final String DEFAULT_MODEL_REFUSAL_REASON_VARIABLE = "agentModelRefusalReason";
 
@@ -295,8 +297,9 @@ public final class AgenticTurnRunner {
    * output parameter maps {@code ${outcome}}, and to {@code agentOutcome} when there are none.
    * It is also kept in the step's map, for a later turn that ends the scope without writing an
    * answer: over a cap, or after {@code completeScope}, once what still ran has ended. The reason
-   * a refused model call ended the turn goes with it, under {@code modelRefusalReason} and to
-   * {@code agentModelRefusalReason}, null in every other turn.
+   * a refused model call ended the turn goes with it, under {@code modelRefusalReason}, null in
+   * every other turn, and to {@code agentModelRefusalReason} where a refused call can end the
+   * turn at all ({@link #endsTheTurnOnModelRefusal}).
    *
    * <p>An output parameter that hands over the AI-output marker itself, whatever its expression
    * ({@code ${outputAiMeta}}, {@code #{outputAiMeta}}), stores it Java-serialized, as the agent's
@@ -334,8 +337,13 @@ public final class AgenticTurnRunner {
     }
     scopeExecution.setVariable(DEFAULT_RESULT_VARIABLE, storable(response.get("output")));
     scopeExecution.setVariable(AgenticOutcome.DEFAULT_VARIABLE, outcome);
-    scopeExecution.setVariable(DEFAULT_MODEL_REFUSAL_REASON_VARIABLE,
-        storable(response.get(MODEL_REFUSAL_REASON)));
+    if (endsTheTurnOnModelRefusal(scopeExecution)) {
+      // Written after every turn of an agent whose refused call ends the turn, null when none
+      // was refused, so a gateway never reads the reason of an earlier turn. Only by such an
+      // agent: another agentic scope of the instance leaves the variable alone.
+      scopeExecution.setVariable(DEFAULT_MODEL_REFUSAL_REASON_VARIABLE,
+          storable(response.get(MODEL_REFUSAL_REASON)));
+    }
     Object json = response.get(AgentConnector.PARAM_NAME_OUTPUT_JSON);
     if (json != null || asksForJson(io)) {
       // Written after every turn of an agent that asks for JSON, null when the turn has none (an

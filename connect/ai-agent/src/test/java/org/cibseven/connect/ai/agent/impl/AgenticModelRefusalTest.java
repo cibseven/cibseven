@@ -43,10 +43,13 @@ import org.cibseven.bpm.engine.runtime.ProcessInstance;
 import org.cibseven.bpm.engine.runtime.VariableInstance;
 import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.ai.agent.AgentConnectorConstants;
+import org.cibseven.connect.ai.agent.agentic.AgenticTurnRunner;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -163,6 +166,43 @@ public class AgenticModelRefusalTest {
         .contains("maximum context length is 8192 tokens");
     assertWaitsIn(pi, "done");
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
+  }
+
+  /**
+   * The default variable of the reason is written only by an agent whose refused call ends the
+   * turn. Without the switch, or with it at incident, no turn ends in a refusal: such a scope
+   * writes no variable of that name, and overwrites none the process holds.
+   */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"no switch", "incident"})
+  public void withoutTheOutcomeSwitchNoReasonVariableIsWritten(String switched) {
+    replies.add(answer("Done."));
+    deploy(model(switched.equals("incident") ? onModelRefusal("incident") : "", false));
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("complaint");
+
+    engine.getManagementService().executeJob(singleJob(pi).getId());
+
+    assertWaitsIn(pi, "done");
+    assertThat(variable(pi, "agentOutcome")).as("the outcome keeps its default variable")
+        .isNotNull();
+    assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+        .as("no reason variable where no refusal can end the turn")
+        .doesNotContainKey(AgenticTurnRunner.DEFAULT_MODEL_REFUSAL_REASON_VARIABLE);
+  }
+
+  /** With the switch the variable is there from the first turn on, null while nothing is refused. */
+  @Test
+  public void withTheOutcomeSwitchTheReasonVariableIsNullAfterAnAnsweredTurn() {
+    replies.add(answer("Done."));
+    deploy(model(onModelRefusal("outcome"), false));
+    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("complaint");
+
+    engine.getManagementService().executeJob(singleJob(pi).getId());
+
+    assertWaitsIn(pi, "done");
+    assertThat(engine.getRuntimeService().getVariables(pi.getId()))
+        .containsKey(AgenticTurnRunner.DEFAULT_MODEL_REFUSAL_REASON_VARIABLE);
+    assertThat(variable(pi, AgenticTurnRunner.DEFAULT_MODEL_REFUSAL_REASON_VARIABLE)).isNull();
   }
 
   /**
