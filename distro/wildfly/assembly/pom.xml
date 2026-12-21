@@ -143,6 +143,94 @@
 
   <build>
     <plugins>
+      <!-- CIB7-2301: guard the replacement of WildFly's bundled jackson-core/jackson-databind
+           ('main' slot, see assembly.xml and ../modules/pom.xml). Fails the build when
+           wildfly-dist changes in a way the override no longer fits, instead of shipping the
+           old jars again or mixing Jackson minors inside WildFly. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>check-wildfly-jackson-override</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <property name="wildfly.dist.zip" value="${maven.dependency.org.wildfly.wildfly-dist.zip.path}" />
+                <fail message="wildfly-dist zip not found: ${wildfly.dist.zip}">
+                  <condition>
+                    <not><available file="${wildfly.dist.zip}" /></not>
+                  </condition>
+                </fail>
+
+                <!-- WildFly still ships the expected Jackson at the excluded 'main' slot paths -->
+                <resourcecount property="wildfly.jackson.expected">
+                  <zipfileset src="${wildfly.dist.zip}">
+                    <include name="*/modules/system/layers/base/com/fasterxml/jackson/core/jackson-core/main/jackson-core-${version.wildfly.bundled-jackson}.jar" />
+                    <include name="*/modules/system/layers/base/com/fasterxml/jackson/core/jackson-databind/main/jackson-databind-${version.wildfly.bundled-jackson}.jar" />
+                  </zipfileset>
+                </resourcecount>
+                <fail message="wildfly-dist ${version.wildfly} no longer ships jackson-core/jackson-databind ${version.wildfly.bundled-jackson} in the 'main' slot. Check whether the Jackson override (CIB7-2301) is still needed or can be dropped, then update version.wildfly.bundled-jackson.">
+                  <condition>
+                    <not><equals arg1="${wildfly.jackson.expected}" arg2="2" /></not>
+                  </condition>
+                </fail>
+
+                <!-- no other jackson-core/jackson-databind jar would ship past the excludes -->
+                <resourcecount property="wildfly.jackson.stray">
+                  <zipfileset src="${wildfly.dist.zip}">
+                    <include name="**/jackson-core-*.jar" />
+                    <include name="**/jackson-databind-*.jar" />
+                    <exclude name="**/com/fasterxml/jackson/core/jackson-core/main/**" />
+                    <exclude name="**/com/fasterxml/jackson/core/jackson-databind/main/**" />
+                  </zipfileset>
+                </resourcecount>
+                <fail message="wildfly-dist ${version.wildfly} contains jackson-core/jackson-databind jars outside the excluded 'main' slot; they would ship unpatched (CIB7-2301).">
+                  <condition>
+                    <not><equals arg1="${wildfly.jackson.stray}" arg2="0" /></not>
+                  </condition>
+                </fail>
+
+                <!-- WildFly's own jackson-annotations stays in place, so it must match the
+                     major.minor of version.jackson (jackson-databind requires that) -->
+                <loadresource property="version.jackson.minor">
+                  <string value="${version.jackson}" />
+                  <filterchain>
+                    <replaceregex pattern="^([0-9]+\.[0-9]+).*" replace="\1" />
+                  </filterchain>
+                </loadresource>
+                <resourcecount property="wildfly.jackson.annotations">
+                  <zipfileset src="${wildfly.dist.zip}">
+                    <include name="*/modules/system/layers/base/com/fasterxml/jackson/core/jackson-annotations/main/jackson-annotations-${version.jackson.minor}.jar" />
+                    <include name="*/modules/system/layers/base/com/fasterxml/jackson/core/jackson-annotations/main/jackson-annotations-${version.jackson.minor}.*.jar" />
+                  </zipfileset>
+                </resourcecount>
+                <fail message="jackson-annotations bundled in wildfly-dist ${version.wildfly} does not match Jackson ${version.jackson.minor} (version.jackson=${version.jackson}). Replacing only jackson-core/jackson-databind would mix Jackson minors inside WildFly (CIB7-2301).">
+                  <condition>
+                    <not><equals arg1="${wildfly.jackson.annotations}" arg2="1" /></not>
+                  </condition>
+                </fail>
+
+                <!-- the replacement jars are in place for the server/ copy -->
+                <resourcecount property="wildfly.jackson.replacement">
+                  <fileset dir="../modules/target/modules">
+                    <include name="com/fasterxml/jackson/core/jackson-core/main/jackson-core-${version.jackson}.jar" />
+                    <include name="com/fasterxml/jackson/core/jackson-databind/main/jackson-databind-${version.jackson}.jar" />
+                  </fileset>
+                </resourcecount>
+                <fail message="'main' slot jackson-core/jackson-databind ${version.jackson} missing in ../modules/target/modules (CIB7-2301).">
+                  <condition>
+                    <not><equals arg1="${wildfly.jackson.replacement}" arg2="2" /></not>
+                  </condition>
+                </fail>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- Extract the ai-agent connector's element-templates from the connector jar
            so the WildFly-deployed modeler can find them via the file: path in
            application-wildfly.yaml. classpath*: discovery is unreliable across JBoss
