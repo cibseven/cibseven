@@ -6,5 +6,7 @@
   <dependencies>
     <module name="java.base" />
     <module name="jdk.unsupported" />
+    <!-- its classes extend org.graalvm.word.PointerBase, e.g. WordPointer -->
+    <module name="org.graalvm.sdk.word" />
   </dependencies>
 </module>
