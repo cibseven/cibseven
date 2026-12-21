@@ -24,10 +24,12 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
+import org.cibseven.bpm.engine.exception.DeploymentResourceNotFoundException;
 import org.cibseven.bpm.engine.identity.Group;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
 import org.cibseven.bpm.engine.impl.context.Context;
 import org.cibseven.bpm.engine.impl.db.CompositePermissionCheck;
+import org.cibseven.bpm.engine.impl.db.EnginePersistenceLogger;
 import org.cibseven.bpm.engine.impl.db.PermissionCheck;
 import org.cibseven.bpm.engine.impl.event.EventType;
 import org.cibseven.bpm.engine.impl.interceptor.CommandContext;
@@ -54,6 +56,8 @@ public class ProcessDefinitionQueryImpl extends AbstractQuery<ProcessDefinitionQ
   implements ProcessDefinitionQuery {
 
   private static final long serialVersionUID = 1L;
+  protected static final EnginePersistenceLogger LOG = ProcessEngineLogger.PERSISTENCE_LOGGER;
+
   protected String id;
   protected String[] ids;
   protected String category;
@@ -399,9 +403,17 @@ public class ProcessDefinitionQueryImpl extends AbstractQuery<ProcessDefinitionQ
   protected void addProcessDefinitionToCacheAndRetrieveDocumentation(List<ProcessDefinition> list) {
     for (ProcessDefinition processDefinition : list) {
 
-      BpmnModelInstance bpmnModelInstance = Context.getProcessEngineConfiguration()
-          .getDeploymentCache()
-          .findBpmnModelInstanceForProcessDefinition((ProcessDefinitionEntity) processDefinition);
+      BpmnModelInstance bpmnModelInstance;
+      try {
+        bpmnModelInstance = Context.getProcessEngineConfiguration()
+            .getDeploymentCache()
+            .findBpmnModelInstanceForProcessDefinition((ProcessDefinitionEntity) processDefinition);
+      } catch (DeploymentResourceNotFoundException e) {
+        // The deployment was deleted after the definitions were selected (CIB7-2929):
+        // keep the definition without documentation instead of failing the whole list.
+        LOG.logProcessDefinitionResourceNotFound(processDefinition.getId(), processDefinition.getDeploymentId());
+        continue;
+      }
 
       ModelElementInstance processElement = bpmnModelInstance.getModelElementById(processDefinition.getKey());
       if (processElement != null) {
