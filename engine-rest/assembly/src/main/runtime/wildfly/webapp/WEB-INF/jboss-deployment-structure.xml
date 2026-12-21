@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <jboss-deployment-structure>
   <deployment>
+    <!-- The CIB seven modules of the WildFly distro that the REST API runs against. JUEL and GraalJS
+         are not listed: the engine creates its expression factory and its GraalJS script engine with
+         its own classloaders. Spin is listed because its script environment looks up host classes
+         through the classloader of the caller. -->
+    <dependencies>
+      <module name="org.cibseven.bpm.cibseven-engine"/>
+      <module name="org.cibseven.bpm.dmn.cibseven-engine-dmn"/>
+      <module name="org.cibseven.commons.cibseven-commons-logging"/>
+      <module name="org.cibseven.spin.cibseven-spin-core"/>
+    </dependencies>
     <!-- The REST API reads and writes JSON with Jackson 3 (tools.jackson), bundled in WEB-INF/lib
          together with the Jackson 2 annotations it uses (jackson-annotations 2.21). The server only
          ships Jackson 2 and adds it to JAX-RS deployments, so keep all of its Jackson modules out,
