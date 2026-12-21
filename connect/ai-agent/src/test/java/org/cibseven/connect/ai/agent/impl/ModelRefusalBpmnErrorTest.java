@@ -362,7 +362,9 @@ public class ModelRefusalBpmnErrorTest {
 
   /**
    * The task is a tool of an agentic scope: an error that leaves the tool for a handler of the
-   * agentic scope is not caught there, so a boundary event on the scope does not count.
+   * agentic scope is not caught there, so a boundary event on the scope does not count. The
+   * message says what an error nothing catches does there: the agent is told the tool did not
+   * complete and the error's code, and the process has no path for it.
    */
   @Test
   public void aToolOfAnAgenticScopeIsNotCoveredByABoundaryEventOnTheScope() {
@@ -372,7 +374,9 @@ public class ModelRefusalBpmnErrorTest {
         .isInstanceOf(ProcessEngineException.class)
         .hasMessageContaining("Service task 'summarize': onModelRefusal is 'error', but nothing"
             + " catches responseBlocked, contextWindowExceeded.")
-        .hasMessageContaining("It is a tool of the agentic ad hoc sub process 'agent'");
+        .hasMessageContaining("It is a tool of the agentic ad hoc sub process 'agent'")
+        .hasMessageContaining("an error nothing catches has no path in the process: the agent is"
+            + " only told that the tool did not complete, and the error's code.");
   }
 
   /** A handler inside the agentic scope counts: on the task, or on the sub process it is in. */

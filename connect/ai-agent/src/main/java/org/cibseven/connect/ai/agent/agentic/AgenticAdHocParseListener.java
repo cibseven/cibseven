@@ -1540,7 +1540,8 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
    * <p>A task that is a tool of an agentic scope, or inside one, counts only the handlers below
    * that scope ({@link #enclosingAgenticScope}): an error that leaves the tool for a boundary event
    * on the agentic scope or an event sub process in it is not handled there, and one nothing
-   * catches reaches the agent as if the tool had finished.
+   * catches has no path in the process: the agent is only told that the tool did not complete,
+   * and the error's code (CIB7-2438).
    */
   protected void refuseUncaughtModelRefusals(Element processElement,
       ProcessDefinitionEntity definition, List<ActivityImpl> activities,
@@ -1584,15 +1585,15 @@ public class AgenticAdHocParseListener extends AbstractBpmnParseListener {
         String how = agentic == null
             ? "Attach a boundary error event that catches every error, or one for each code; an"
               + " error nothing catches would end the path silently. If a calling process catches"
-              + " them on its call activity, set the property " + MODEL_REFUSAL + " of the task to '"
-              + CAUGHT_BY_CALLER + "'."
+              + " them on its call activity, set the property " + MODEL_REFUSAL
+              + " of the task to '" + CAUGHT_BY_CALLER + "'."
             : "It is " + (innerActivity(toolOf(activity, agentic)) == activity
                 ? "a tool" : "inside a tool")
               + " of the agentic ad hoc sub process '" + agentic.getId() + "': a boundary error"
               + " event on the task itself catches its error, one on the agentic sub process"
               + " does not. Attach one to the task that catches every error, or one for each"
-              + " code; an error nothing catches would reach the agent as if the tool had"
-              + " finished.";
+              + " code; an error nothing catches has no path in the process: the agent is only"
+              + " told that the tool did not complete, and the error's code.";
         parsing.refuse(new BpmnParseException(what + how,
             taskElement == null ? processElement : taskElement),
             "'" + activity.getId() + "' loads as it is, and a refused model call there throws a"
