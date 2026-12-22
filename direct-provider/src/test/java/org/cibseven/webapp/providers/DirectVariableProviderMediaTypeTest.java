@@ -18,7 +18,6 @@ package org.cibseven.webapp.providers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -49,7 +48,7 @@ class DirectVariableProviderMediaTypeTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "not a mime type", "image/*", "*/*" }) // unparseable, or a wildcard that HttpHeaders.setContentType rejects
+	@ValueSource(strings = { "not a mime type", ";", "image/*", "*/*" }) // unparseable, or a wildcard that HttpHeaders.setContentType rejects
 	void unusableTypeFallsBackToOctetStream(String mimeType) {
 		assertThat(DirectVariableProvider.mediaTypeOrOctetStream(mimeType)).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
 	}

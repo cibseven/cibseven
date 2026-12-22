@@ -92,7 +92,8 @@ public class DirectVariableProvider implements IVariableProvider {
 	static MediaType mediaTypeOrOctetStream(String mimeType) {
 		MediaType type = parseOrNull(mimeType);
 		if (type == null && mimeType != null) {
-			String[] parts = mimeType.split(";");
+			// -1 keeps empty parts: ";".split(";") would be an empty array
+			String[] parts = mimeType.split(";", -1);
 			type = parseOrNull(parts[0]);
 			for (int i = 1; type != null && i < parts.length; i++) {
 				MediaType withParameter = parseOrNull(type + ";" + parts[i]);
