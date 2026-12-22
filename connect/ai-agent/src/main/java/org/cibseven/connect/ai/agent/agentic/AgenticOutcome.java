@@ -70,8 +70,8 @@ public final class AgenticOutcome {
 
   /**
    * The agent answered, but not with the JSON its connector's {@code responseSchema} asked for: no
-   * JSON, none that matches {@code responseSchema}, or an answer the model cut off, at its output
-   * token limit or by a content filter, also where what came back matches (CIB7-2170). The answer
+   * JSON, none that matches {@code responseSchema}, or an answer the model cut off at its output
+   * token limit, also where what came back matches (CIB7-2170). The answer
    * stays the text in {@code output}, {@code outputJson} is null. Only the answer that ends the
    * agent's work is checked, so this takes the place of {@link #COMPLETED} and {@link #ENDED}; an
    * answer while work runs is text, and the outcome {@link #WAITING}. The scope goes on as after

@@ -476,8 +476,7 @@ public interface AgentConnector extends Connector<AgentRequest> {
    * provider refuses fails the model call.
    *
    * <p>An answer that is no JSON, does not match the schema, or that the model cut off (it stopped
-   * at its output token limit or by a content filter, also where what came back matches) is no
-   * incident:
+   * at its output token limit, also where what came back matches) is no incident:
    * <ul>
    *   <li>on a service task the connector throws a BPMN error with the code
    *       {@value #ERROR_CODE_INVALID_RESPONSE}, its message the reason and the start of the
@@ -508,7 +507,9 @@ public interface AgentConnector extends Connector<AgentRequest> {
    *       while work it started still runs and it has not called {@code completeScope}, it answers
    *       in text, unchecked, the outcome is {@code waiting} and {@code outputJson} null.</li>
    * </ul>
-   * The whole answer is in the chat log either way.
+   * The whole answer is in the chat log either way. An answer the provider's content filter
+   * stopped is no such answer: it is a refused model call,
+   * {@value #ERROR_CODE_RESPONSE_BLOCKED}, see {@link #PARAM_NAME_ON_MODEL_REFUSAL}.
    *
    * <p>Example:
    * {@code {"type":"object","properties":{"decision":{"enum":["approve","reject"]},
