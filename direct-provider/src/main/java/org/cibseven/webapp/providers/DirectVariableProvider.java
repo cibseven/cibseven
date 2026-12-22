@@ -64,6 +64,7 @@ import org.cibseven.webapp.rest.model.Variable;
 import org.cibseven.webapp.rest.model.VariableHistory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpStatusCodeException;
@@ -80,6 +81,37 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class DirectVariableProvider implements IVariableProvider {
+
+	/**
+	 * The MIME type of a file variable as the content type of its download, the same on Spring Boot 4.1 and 4.2.
+	 * Spring Framework 7.1 (Spring Boot 4.2) rejects a whole type for one duplicate or valueless parameter, which
+	 * 7.0 accepted. Such a type keeps its type and the parameters that still parse, and only the rejected ones are
+	 * dropped. application/octet-stream when the type is missing, cannot be parsed, or is a wildcard, which
+	 * HttpHeaders.setContentType rejects.
+	 */
+	static MediaType mediaTypeOrOctetStream(String mimeType) {
+		MediaType type = parseOrNull(mimeType);
+		if (type == null && mimeType != null) {
+			// -1 keeps empty parts: ";".split(";") would be an empty array
+			String[] parts = mimeType.split(";", -1);
+			type = parseOrNull(parts[0]);
+			for (int i = 1; type != null && i < parts.length; i++) {
+				MediaType withParameter = parseOrNull(type + ";" + parts[i]);
+				if (withParameter != null) {
+					type = withParameter;
+				}
+			}
+		}
+		return type != null && type.isConcrete() ? type : MediaType.APPLICATION_OCTET_STREAM;
+	}
+
+	private static MediaType parseOrNull(String mimeType) {
+		try {
+			return MediaType.parseMediaType(mimeType);
+		} catch (InvalidMediaTypeException e) {
+			return null;
+		}
+	}
 
 	public static final String DEFAULT_BINARY_VALUE_TYPE = "Bytes";
 
@@ -704,8 +736,7 @@ public class DirectVariableProvider implements IVariableProvider {
 				byte[] bytes = typedFileValue.getValue() == null ? null : IOUtils.toByteArray(typedFileValue.getValue());
 				// status code if bytes==null?
 				HttpHeaders headers = new HttpHeaders();
-				headers.setContentType(typedFileValue.getMimeType() != null ? MediaType.valueOf(typedFileValue.getMimeType())
-						: MediaType.APPLICATION_OCTET_STREAM);
+				headers.setContentType(mediaTypeOrOctetStream(typedFileValue.getMimeType()));
 				ResponseEntity<byte[]> responseEntity = ResponseEntity.ok().headers(headers).body(bytes);
 				return responseEntity;
 			} catch (IOException e) {

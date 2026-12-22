@@ -147,6 +147,27 @@ public class DirectVariableProviderTest {
 	}
 
 	@Test
+	void fetchVariableDataByExecutionId_keepsTheTypeOfAMimeTypeWithAValuelessParameter() {
+		// Spring Framework 7.1 rejects the whole type for the parameter without a value, 7.0 accepted it
+		when(runtimeService.getVariableLocalTyped("exec-1", "invoice", false))
+			.thenReturn(Variables.fileValue("invoice.pdf").file(new byte[] { 1, 2 }).mimeType("application/pdf; name").create());
+
+		ResponseEntity<byte[]> response = variableProvider.fetchVariableDataByExecutionId("exec-1", "invoice", user);
+
+		assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
+	}
+
+	@Test
+	void fetchVariableDataByExecutionId_fallsBackToOctetStreamWhenTheMimeTypeCannotBeParsed() {
+		when(runtimeService.getVariableLocalTyped("exec-1", "invoice", false))
+			.thenReturn(Variables.fileValue("invoice.bin").file(new byte[] { 1, 2 }).mimeType("not a mime type").create());
+
+		ResponseEntity<byte[]> response = variableProvider.fetchVariableDataByExecutionId("exec-1", "invoice", user);
+
+		assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+	}
+
+	@Test
 	void fetchVariableDataByExecutionId_rejectsANonBinaryVariable() {
 		when(runtimeService.getVariableLocalTyped("exec-1", "amount", false))
 			.thenReturn(Variables.stringValue("42"));
