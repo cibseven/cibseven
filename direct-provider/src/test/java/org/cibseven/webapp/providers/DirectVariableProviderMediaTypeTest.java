@@ -17,6 +17,7 @@
 package org.cibseven.webapp.providers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.charset.StandardCharsets;
 
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.SpringVersion;
 import org.springframework.http.MediaType;
 
 /**
@@ -42,13 +44,23 @@ class DirectVariableProviderMediaTypeTest {
 		assertThat(type.getCharset()).isEqualTo(StandardCharsets.UTF_8);
 	}
 
+	@Test
+	void unparseableTypeFallsBackToOctetStream() {
+		assertThat(DirectVariableProvider.mediaTypeOrOctetStream("not a mime type")).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+	}
+
+	/**
+	 * Spring Framework 7.0 (Spring Boot 4.1) still accepts these types, so the test only runs on 7.1 and later,
+	 * for example in the Spring Boot 4.2 CI stage.
+	 */
 	@ParameterizedTest
 	@ValueSource(strings = {
 		"text/plain; charset=UTF-8; charset=UTF-8", // duplicate parameter
-		"application/pdf; name",                    // parameter without a value
-		"not a mime type"
+		"application/pdf; name"                     // parameter without a value
 	})
-	void unparseableTypeFallsBackToOctetStream(String mimeType) {
+	void typeRejectedByStrictParsingFallsBackToOctetStream(String mimeType) {
+		assumeTrue(strictMimeTypeParsing(), "Spring Framework " + SpringVersion.getVersion() + " parses MIME types leniently");
+
 		assertThat(DirectVariableProvider.mediaTypeOrOctetStream(mimeType)).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
 	}
 
@@ -56,5 +68,16 @@ class DirectVariableProviderMediaTypeTest {
 	@NullAndEmptySource
 	void missingTypeFallsBackToOctetStream(String mimeType) {
 		assertThat(DirectVariableProvider.mediaTypeOrOctetStream(mimeType)).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+	}
+
+	private static boolean strictMimeTypeParsing() {
+		String version = SpringVersion.getVersion();
+		if (version == null) {
+			return false;
+		}
+		String[] parts = version.split("\\.");
+		int major = Integer.parseInt(parts[0]);
+		int minor = Integer.parseInt(parts[1]);
+		return major > 7 || (major == 7 && minor >= 1);
 	}
 }
