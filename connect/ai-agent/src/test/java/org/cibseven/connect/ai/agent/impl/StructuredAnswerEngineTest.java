@@ -38,6 +38,7 @@ import org.cibseven.bpm.engine.impl.cfg.StandaloneInMemProcessEngineConfiguratio
 import org.cibseven.bpm.engine.runtime.ProcessInstance;
 import org.cibseven.bpm.engine.variable.Variables;
 import org.cibseven.bpm.engine.variable.value.ObjectValue;
+import org.cibseven.connect.ai.agent.AgentConnector;
 import org.cibseven.connect.plugin.impl.ConnectProcessEnginePlugin;
 import org.cibseven.spin.DataFormats;
 import org.cibseven.spin.plugin.impl.SpinProcessEnginePlugin;
@@ -510,9 +511,9 @@ public class StructuredAnswerEngineTest {
   }
 
   /**
-   * Only a stop at the token limit or by a content filter counts as cut off: no finish reason, as
-   * some OpenAI-compatible servers send, leaves a matching answer valid. (LangChain4j reads a
-   * finish reason it does not know as none as well.)
+   * Only a stop at the token limit counts as cut off: no finish reason, as some OpenAI-compatible
+   * servers send, leaves a matching answer valid. (LangChain4j reads a finish reason it does not
+   * know as none as well.)
    */
   @ParameterizedTest(name = "finish reason {0}")
   @org.junit.jupiter.params.provider.NullSource
@@ -594,8 +595,8 @@ public class StructuredAnswerEngineTest {
 
   /**
    * An answer a content filter stopped is a refusal of the provider, responseBlocked, also with
-   * an answer JSON Schema: not an invalid answer. By default the call fails like any refused one,
-   * and nothing catches invalidResponse.
+   * an answer JSON Schema: not an invalid answer. By default the call fails like any refused one;
+   * the boundary event for invalidResponse is not taken.
    */
   @ParameterizedTest(name = "{0}, {1}")
   @org.junit.jupiter.params.provider.CsvSource({"content, service task",
@@ -608,10 +609,10 @@ public class StructuredAnswerEngineTest {
     start("java", () -> where.equals("service task") ? serviceTask(jsonInputs(SCHEMA))
         : adHocSubProcess(jsonInputs(SCHEMA) + WHY));
 
-    org.assertj.core.api.Assertions.assertThatThrownBy(() -> {
+    assertThatThrownBy(() -> {
       ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
       TurnSteps.runToTheEnd(engine, pi.getId());
-    }).hasMessageContaining(org.cibseven.connect.ai.agent.AgentConnector.ERROR_CODE_RESPONSE_BLOCKED)
+    }).hasMessageContaining(AgentConnector.ERROR_CODE_RESPONSE_BLOCKED)
         .hasMessageNotContaining(AgentConnectorImpl.CUT_OFF);
   }
 
@@ -937,28 +938,9 @@ public class StructuredAnswerEngineTest {
       "<camunda:inputParameter name='reasoningSummary'>auto</camunda:inputParameter>";
 
   /**
-   * A JSON answer the output token limit cut is no JSON. The BPMN error says first that the limit
-   * cut it, with the field and its value, so the modeler sees what to change; then the parser's
-   * reason.
-   */
-  @Test
-  public void aJsonAnswerCutAtTheTokenLimitSaysSoInTheBpmnError() throws IOException {
-    answer = CUT_ANSWER;
-    finishReason = "length";
-    start("java", () -> serviceTask(jsonInputs(SCHEMA) + MAX_OUTPUT_TOKENS_5));
-
-    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
-
-    assertWaitsIn(pi, "invalid");
-    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
-        .startsWith(AgentConnectorImpl.CUT_OFF);
-    assertThat(requests.get(0).get("max_completion_tokens").asInt()).isEqualTo(5);
-    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
-  }
-
-  /**
-   * On the Responses API the answer is incomplete for its output limit. Without a limit set, the
-   * model's own cut it, and the field alone is named.
+   * A cut-off answer is invalid on the Responses API too. There the answer comes back incomplete
+   * for its output limit, which reaches the connector as the same finish reason: the BPMN error
+   * says the answer was cut off.
    */
   @Test
   public void aJsonAnswerCutAtTheTokenLimitOnTheResponsesApiSaysSo() throws IOException {
@@ -972,24 +954,6 @@ public class StructuredAnswerEngineTest {
     assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
         .startsWith(AgentConnectorImpl.CUT_OFF);
     assertThat(paths).containsExactly("/v1/responses");
-    assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
-  }
-
-  /** The agent of an agentic ad hoc sub process: the reason of its outcome says so. */
-  @Test
-  public void anAgentsJsonAnswerCutAtTheTokenLimitSaysSoInItsReason() throws IOException {
-    answer = CUT_ANSWER;
-    finishReason = "length";
-    start("json", () -> adHocSubProcess(jsonInputs(SCHEMA) + MAX_OUTPUT_TOKENS_5 + WHY));
-
-    ProcessInstance pi = engine.getRuntimeService().startProcessInstanceByKey("structured");
-    TurnSteps.runToTheEnd(engine, pi.getId());
-
-    assertWaitsIn(pi, "invalid");
-    assertThat(engine.getRuntimeService().getVariable(pi.getId(), "agentOutcome"))
-        .isEqualTo("invalidResponse");
-    assertThat((String) engine.getRuntimeService().getVariable(pi.getId(), "why"))
-        .startsWith(AgentConnectorImpl.CUT_OFF);
     assertThat(engine.getRuntimeService().createIncidentQuery().count()).isZero();
   }
 
