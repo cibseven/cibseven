@@ -39,14 +39,17 @@
 # TODO: remove after old engine version is bumped to the first release with CIB7-3237 (3.0.x or 3.1.0)
 **/SequentialJobAcquisitionTest.java#testJobAddedGuardForTwoEnginesSameAcquisition
 
+# Starts 30 process instances in parallel and deadlocks on the databases that lock harder than H2.
+# Every engine version excludes it on MariaDB and MySQL in its sources (CAM-13291); the DB2 exclusion
+# came with PR 630, after 3.0.0, so the 2.2.0 and 3.0.0 test jars still run it there.
+# TODO: remove after old engine version is bumped to the first release with the DB2 exclusion of PR 630 (3.0.x after 3.0.0, or 3.1.0)
+**/RemovalTimeStrategyEndTest.java#shouldResolveHistoricActivityInstanceInConcurrentEnvironment
+
 
 # The entries below are not about the engine version: they are tests that do not survive every
-# database. None of the engine versions excludes the failing databases in its sources, so they stay
-# after an old engine version update.
-
-# Starts 30 process instances in parallel and fails on the databases that lock harder than H2:
-# excluded on MariaDB and MySQL in the 3.0 sources (CAM-13291), seen failing on SQL Server here.
-**/RemovalTimeStrategyEndTest.java#shouldResolveHistoricActivityInstanceInConcurrentEnvironment
+# database, in no engine version. The current engine does not run them either in the DB job: its
+# engine stage excludes them through OPTIONAL_PGTEST_EXCLUDE in Jenkinsfile.db, which the old-engine
+# stage does not use.
 
 # Leaves rows in ACT_RU_METER_LOG and then fails its own clean-database check - whichever of its
 # two tests runs last, testDefaultNumberOfRetryProperty on SQL Server, testOverwritingProperty-
