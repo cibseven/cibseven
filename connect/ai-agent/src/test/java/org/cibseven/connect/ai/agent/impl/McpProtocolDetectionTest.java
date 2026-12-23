@@ -17,6 +17,7 @@
 package org.cibseven.connect.ai.agent.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -38,12 +39,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.McpClient;
 
 /**
- * The MCP client the connector builds, against a server of the older protocol. The client asks for
- * the protocol version first ({@code server/discover}), which such a server does not know.
+ * The MCP client the connector builds, over HTTP. It asks for the protocol version first ({@code
+ * server/discover}): a server of the newer protocol answers, one of the older does not know the
+ * question. What a failed tool call becomes is checked with the real client as well.
  */
 public class McpProtocolDetectionTest {
 
@@ -51,11 +54,16 @@ public class McpProtocolDetectionTest {
       "\"error\":{\"code\":-32601,\"message\":\"Method not found\"}";
 
   private final List<String> methods = new CopyOnWriteArrayList<>();
+  private final List<String> tenants = new CopyOnWriteArrayList<>();
   private final CountDownLatch testIsOver = new CountDownLatch(1);
   private HttpServer server;
   private ExecutorService serverThreads;
   /** Whether the server leaves a request it does not know without an answer. */
   private volatile boolean silent;
+  /** Whether the server speaks the protocol of 2026-07-28, the one with server/discover, only. */
+  private volatile boolean newer;
+  /** What the server answers to a tool call. */
+  private volatile String toolAnswer;
 
   @BeforeEach
   public void startServer() throws IOException {
@@ -90,11 +98,58 @@ public class McpProtocolDetectionTest {
         "server/discover", "initialize", "notifications/initialized", "tools/list");
   }
 
+  /** The client lives for one agent call, so it asks for no notice of changed lists. */
+  @Test
+  public void aServerOfTheNewerProtocolIsUsedWithoutInitializeAndSubscriptions() throws Exception {
+    newer = true;
+
+    listTools();
+
+    assertThat(methods).containsExactly("server/discover", "tools/list");
+    assertThat(tenants).as("the configured header, on every request").containsExactly("acme", "acme");
+  }
+
+  /** The server's own error answer is something the model can act on (CIB7-2141). */
+  @Test
+  public void aToolThatReportsAnErrorAnswersTheModel() throws Exception {
+    toolAnswer = "\"result\":{\"resultType\":\"complete\",\"isError\":true,"
+        + "\"content\":[{\"type\":\"text\",\"text\":\"no task with id 42\"}]}";
+
+    assertThat(callTool()).contains("no task with id 42");
+    newer = true;
+    assertThat(callTool()).contains("no task with id 42");
+  }
+
+  /** A protocol error is a failure of the call, which the model must not see as an answer. */
+  @Test
+  public void aToolCallTheServerCannotTakeFails() {
+    toolAnswer = "\"error\":{\"code\":-32603,\"message\":\"Internal error\"}";
+
+    assertThatThrownBy(this::callTool).hasStackTraceContaining("Internal error");
+    newer = true;
+    assertThatThrownBy(this::callTool).hasStackTraceContaining("Internal error");
+  }
+
+  /** Calls the tool as an agentic step does. */
+  private String callTool() throws Exception {
+    try (McpClient client = connect()) {
+      return new AgentConnectorImpl.FailureAsResult(
+          (request, memoryId) -> client.executeTool(request).resultText())
+          .execute(ToolExecutionRequest.builder().name("echo").arguments("{}").build(), "memory");
+    } finally {
+      AgentConnectorImpl.MCP_APPLICATION_ERROR.remove();
+    }
+  }
+
+  private McpClient connect() {
+    String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+    return new AgentConnectorImpl().buildMcpClient(url, Map.of("X-Tenant", "acme"));
+  }
+
   /** Connects as an agent call does, reads the tools and returns how long that took. */
   private Duration listTools() throws Exception {
-    String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
     long start = System.nanoTime();
-    try (McpClient client = new AgentConnectorImpl().buildMcpClient(url, Map.of())) {
+    try (McpClient client = connect()) {
       assertThat(client.listTools()).extracting(ToolSpecification::name).containsExactly("echo");
       return Duration.ofNanos(System.nanoTime() - start);
     }
@@ -109,6 +164,7 @@ public class McpProtocolDetectionTest {
       JsonNode message = new ObjectMapper().readTree(exchange.getRequestBody());
       String method = message.path("method").asText();
       methods.add(method);
+      tenants.add(exchange.getRequestHeaders().getFirst("X-Tenant"));
       if (method.startsWith("notifications/")) {
         exchange.sendResponseHeaders(202, -1);
         return;
@@ -128,13 +184,23 @@ public class McpProtocolDetectionTest {
     }
   }
 
-  private static String answer(String method) {
+  private String answer(String method) {
     switch (method) {
+      case "server/discover":
+        return newer
+            ? "\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],"
+                + "\"capabilities\":{\"tools\":{}}}"
+            : UNKNOWN_METHOD;
+      case "tools/call":
+        return toolAnswer;
       case "initialize":
+        if (newer) {
+          return UNKNOWN_METHOD;
+        }
         return "\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},"
             + "\"serverInfo\":{\"name\":\"older\",\"version\":\"1\"}}";
       case "tools/list":
-        return "\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"Says ok\","
+        return "\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"echo\",\"description\":\"Says ok\","
             + "\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}";
       default:
         return UNKNOWN_METHOD;

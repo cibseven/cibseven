@@ -2308,11 +2308,15 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     // client lives for one synchronous agent.chat() call inside execute() and
     // is closed in its finally block — a periodic background ping serves no
     // purpose for that lifecycle and just turns server restarts into a burst
-    // of WARN-with-stack reconnect attempts.
+    // of WARN-with-stack reconnect attempts. For the same reason it subscribes to no list
+    // changes: LangChain4j would, and a server without subscriptions costs a WARN per call.
     return new DefaultMcpClient.Builder()
         .transport(transportBuilder.build())
         .protocolDetectionTimeout(MCP_PROTOCOL_DETECTION_TIMEOUT)
         .autoHealthCheck(false)
+        .subscribeToToolListChanges(false)
+        .subscribeToPromptListChanges(false)
+        .subscribeToResourceListChanges(false)
         .addListener(MCP_ERROR_CLASSIFIER)
         .build();
   }
