@@ -70,7 +70,7 @@ public class KnowledgeIngestor {
     System.out.println("Loading document: " + file);
     Document document = FileSystemDocumentLoader.loadDocument(
         Path.of(file),
-        new ApachePdfBoxDocumentParser());
+        pdfParser());
 
     var embeddingModel = new AllMiniLmL6V2EmbeddingModel();
 
@@ -92,6 +92,18 @@ public class KnowledgeIngestor {
     embeddingStore.addAll(embeddings, segments);
 
     System.out.println("Ingestion complete: " + segments.size() + " chunks stored in table: " + pgTable);
+  }
+
+  /**
+   * Reads a PDF of any length. LangChain4j refuses one with more than 100,000 characters on a page
+   * or 10,000,000 in all unless told otherwise, which guards a server against a stranger's file;
+   * here the operator names the file.
+   */
+  static ApachePdfBoxDocumentParser pdfParser() {
+    return ApachePdfBoxDocumentParser.builder()
+        .maxCharacters(-1)
+        .maxCharactersPerPage(-1)
+        .build();
   }
 
   private static Map<String, String> parseArgs(String[] args) {
