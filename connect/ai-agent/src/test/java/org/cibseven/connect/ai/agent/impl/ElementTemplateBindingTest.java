@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.cibseven.connect.ai.agent.AgentConnector;
+import org.cibseven.connect.ai.agent.agentic.AgenticAdHocParseListener;
+import org.cibseven.connect.ai.agent.agentic.AgenticTurnRunner;
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -78,6 +80,130 @@ public class ElementTemplateBindingTest {
         AgentConnector.PARAM_NAME_DOCUMENTS,
         AgentConnector.PARAM_NAME_DOCUMENT_MIME_TYPES,
         AgentConnector.PARAM_NAME_DOCUMENT_DETAIL_LEVEL);
+  }
+
+  /**
+   * The answer's JSON Schema and the parsed answer (CIB7-2170), in both templates: a typo would
+   * leave every modeled agent answering in text, or its output variable null.
+   */
+  @Test
+  public void shouldBindTheAnswerSchemaAndTheParsedAnswerInBothTemplates() throws IOException {
+    for (String file : new String[] {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"}) {
+      JsonNode schema = byLabel(file, "Answer JSON Schema");
+      assertThat(schema.path("binding").path("type").asText()).as(file)
+          .isEqualTo("camunda:inputParameter");
+      assertThat(schema.path("binding").path("name").asText()).as(file)
+          .isEqualTo(AgentConnector.PARAM_NAME_RESPONSE_SCHEMA);
+      JsonNode output = byLabel(file, "Output variable for the answer as JSON");
+      assertThat(output.path("binding").path("type").asText()).as(file)
+          .isEqualTo("camunda:outputParameter");
+      assertThat(output.path("binding").path("source").asText()).as(file)
+          .isEqualTo("${" + AgentConnector.PARAM_NAME_OUTPUT_JSON + "}");
+    }
+  }
+
+  /**
+   * Why a final answer is invalid (CIB7-2170), in the ad hoc template, where it ends the turn with
+   * an outcome instead of a BPMN error that carries its message.
+   */
+  @Test
+  public void shouldBindWhyTheAnswerIsInvalidInTheAdHocTemplate() throws IOException {
+    JsonNode output = byLabel("cibseven-ai-agent-adhoc.json",
+        "Output variable for why the answer is invalid");
+    assertThat(output.path("binding").path("type").asText())
+        .isEqualTo("camunda:outputParameter");
+    assertThat(output.path("binding").path("source").asText())
+        .isEqualTo("${" + AgenticTurnRunner.INVALID_RESPONSE_REASON + "}");
+  }
+
+  /**
+   * An output field the template gives no value to start with reaches the model as a
+   * {@code camunda:outputParameter} without a name, and the engine refuses to deploy it
+   * ("Missing attribute 'name' for outputParameter"). So every output field of every template of
+   * the module has a default value.
+   */
+  @Test
+  public void everyOutputFieldHasAValue() throws IOException {
+    List<String> withoutValue = new ArrayList<>();
+    for (String file : new String[] {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json",
+        "cibseven-knowledge-ingestor.json"}) {
+      for (JsonNode field : fields(file)) {
+        if ("camunda:outputParameter".equals(field.path("binding").path("type").asText())
+            && field.path("value").asText().trim().isEmpty()) {
+          withoutValue.add(file + ": " + field.path("label").asText());
+        }
+      }
+    }
+    assertThat(withoutValue).as("output fields without a value").isEmpty();
+  }
+
+  /**
+   * The fields of the structured answer (CIB7-2170) keep their texts to what the properties panel
+   * shows in full, at most 500 characters, in both templates.
+   */
+  @Test
+  public void theTextsOfTheStructuredAnswerAreShort() throws IOException {
+    for (String file : new String[] {"cibseven-ai-agent.json", "cibseven-ai-agent-adhoc.json"}) {
+      for (String label : new String[] {"Answer JSON Schema",
+          "Output variable for the answer as JSON"}) {
+        assertThat(byLabel(file, label).path("description").asText().length())
+            .as(file + ": " + label).isLessThanOrEqualTo(500);
+      }
+    }
+    assertThat(byLabel("cibseven-ai-agent-adhoc.json",
+        "Output variable for why the answer is invalid").path("description").asText().length())
+        .isLessThanOrEqualTo(500);
+    assertThat(byLabel("cibseven-ai-agent.json", "Invalid answer caught by")
+        .path("description").asText().length()).isLessThanOrEqualTo(500);
+  }
+
+  /**
+   * Who catches invalidResponse (CIB7-2170): a property of the task, which the deployment reads;
+   * the properties panel shows no other way to set it on a templated task.
+   */
+  @Test
+  public void shouldBindWhoCatchesAnInvalidAnswerToTheTasksProperty() throws IOException {
+    JsonNode field = byLabel("cibseven-ai-agent.json", "Invalid answer caught by");
+    assertThat(field.path("binding").path("type").asText()).isEqualTo("camunda:property");
+    assertThat(field.path("binding").path("name").asText())
+        .isEqualTo(AgenticAdHocParseListener.INVALID_RESPONSE);
+    List<String> values = new ArrayList<>();
+    field.path("choices").forEach(choice -> values.add(choice.path("value").asText()));
+    assertThat(values).containsExactly("", AgenticAdHocParseListener.CAUGHT_BY_CALLER);
+    assertThat(field.path("value").asText()).as("checked in this process by default").isEmpty();
+  }
+
+  private static List<JsonNode> fields(String file) throws IOException {
+    try (InputStream in = ElementTemplateBindingTest.class
+        .getResourceAsStream("/element-templates/" + file)) {
+      assertThat(in).as(file + " on the classpath").isNotNull();
+      JsonNode template = new ObjectMapper().readTree(in);
+      List<JsonNode> all = new ArrayList<>();
+      template.path("properties").forEach(all::add);
+      template.path("scopes").forEach(scope -> scope.path("properties").forEach(all::add));
+      return all;
+    }
+  }
+
+  private static JsonNode byLabel(String file, String label) throws IOException {
+    try (InputStream in = ElementTemplateBindingTest.class
+        .getResourceAsStream("/element-templates/" + file)) {
+      assertThat(in).as(file + " on the classpath").isNotNull();
+      JsonNode template = new ObjectMapper().readTree(in);
+      List<JsonNode> found = new ArrayList<>();
+      template.path("properties").forEach(p -> {
+        if (label.equals(p.path("label").asText())) {
+          found.add(p);
+        }
+      });
+      template.path("scopes").forEach(scope -> scope.path("properties").forEach(p -> {
+        if (label.equals(p.path("label").asText())) {
+          found.add(p);
+        }
+      }));
+      assertThat(found).as(file + ": " + label).hasSize(1);
+      return found.get(0);
+    }
   }
 
   /** Every dropdown choice must be a level the connector accepts. */

@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@camunda/element-templates-json-schema/resources/schema.json",
   "name": "CIB seven - AI Agent Ad Hoc Sub Process",
   "id": "org.cibseven.connect.ai.agent.AdHocSubProcess",
-  "version": 2,
+  "version": 3,
   "category": {
     "id": "cibseven",
     "name": "CIB seven"
@@ -104,7 +104,7 @@
       "type": "Dropdown",
       "group": "limits",
       "value": "continue",
-      "description": "'Continue' (default): when a limit is reached and nothing runs in the sub process any more, it ends, and the outcome names the limit. 'Throw a BPMN error': at that moment it throws a BPMN error instead, whose code is the limit: turnLimit, callLimit or totalTurnLimit; deployment requires a boundary error event for each limit it can reach, or one for every error. Max model calls per turn only ends the turn while an activity still runs: the agent is asked again when that activity ends.",
+      "description": "'Continue' (default): when a limit is reached and nothing runs in the sub process any more, it ends, and the outcome names the limit. 'Throw a BPMN error': at that moment it throws a BPMN error instead, whose code is the limit: turnLimit, callLimit or totalTurnLimit; deployment requires a boundary error event for each limit it can reach, or one for every error. Max model calls per turn only ends the turn while an activity still runs: the agent is asked again when that activity ends. An invalid final answer (no JSON, not matching the answer JSON Schema, or cut off by the model) is no limit: the turn ends with the outcome invalidResponse, and the sub process ends once nothing runs in it any more, as after any final answer.",
       "choices": [
         {
           "name": "Continue",
@@ -322,6 +322,17 @@
           }
         },
         {
+          "label": "Answer JSON Schema",
+          "type": "Text",
+          "group": "agent",
+          "description": "Optional. Leave empty for a text answer. Set, the agent's final answer is JSON matching this JSON Schema, parsed into ${outputJson}; while work it started still runs, it answers in text. An answer that is no JSON, does not match, or was cut off by the model ends the turn with the outcome invalidResponse. OpenAI asks for \"type\": \"object\" at the root, Anthropic also for \"additionalProperties\": false on every object. Write \\#{ or \\${ where the schema holds #{ or ${.",
+          "placeholder": "{\"type\": \"object\", \"properties\": {\"decision\": {\"enum\": [\"approve\", \"reject\"]}}, \"required\": [\"decision\"], \"additionalProperties\": false}",
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "responseSchema"
+          }
+        },
+        {
           "label": "Agent description",
           "type": "Text",
           "group": "agent",
@@ -518,6 +529,26 @@
           }
         },
         {
+          "label": "Output variable for the answer as JSON",
+          "description": "Process variable for the agent's final answer parsed as JSON (${outputJson}), with an answer JSON Schema: a map for an object, so a gateway reads e.g. ${agentOutput_json.decision}. A map or list is stored Java-serialized, a string, number or Boolean as a plain value. Null without a schema, while work the agent started still runs, after a limit, and for an invalid answer. Leave the field unset to skip this output.",
+          "type": "String",
+          "value": "agentOutput_json",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${outputJson}"
+          }
+        },
+        {
+          "label": "Output variable for why the answer is invalid",
+          "description": "Process variable for why the agent's final answer is not the JSON asked for (${invalidResponseReason}), with an answer JSON Schema and the outcome invalidResponse: no JSON, where and why the answer does not match the schema, or that the model cut it off, and the start of the answer as the agent wrote it, if there is any. Null in every other turn. Leave the field unset to skip this output.",
+          "type": "String",
+          "value": "agentOutput_reason",
+          "binding": {
+            "type": "camunda:outputParameter",
+            "source": "${invalidResponseReason}"
+          }
+        },
+        {
           "label": "Output variable for AI-output marker (EU AI Act Art. 50(2))",
           "description": "Process variable for the marker of AI-generated output (${outputAiMeta}): aiGenerated, runId, provider, model, responseId, generatedAt. After a limit it holds only aiGenerated=false and generatedAt. Leave the field unset to skip this output.",
           "type": "String",
@@ -529,7 +560,7 @@
         },
         {
           "label": "Output variable for the turn's outcome",
-          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit or callLimit. While the sub process runs it may read waiting. Leave the field unset to skip this output.",
+          "description": "How the agent's last turn ended, for a gateway after the sub process: completed (it called completeScope, its tool that ends the sub process), ended (it answered and nothing runs), turnLimit, totalTurnLimit, callLimit, or invalidResponse (with an answer JSON Schema, a final answer that is no JSON, does not match the schema, or was cut off). While the sub process runs it may read waiting. Leave the field unset to skip this output.",
           "type": "String",
           "value": "agentOutput_outcome",
           "binding": {

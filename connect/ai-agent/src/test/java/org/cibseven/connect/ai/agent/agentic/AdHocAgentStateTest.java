@@ -155,6 +155,44 @@ public class AdHocAgentStateTest {
   }
 
   /**
+   * Whether an answer ends the agent's work, and so is the structured one a responseSchema asks
+   * for (CIB7-2170): not while a child still runs, but once the agent called completeScope, even
+   * with that child still there.
+   */
+  @Test
+  public void anAnswerEndsTheWorkOnceCompletionIsRequestedEvenWithAChildRunning() {
+    deploy("AdHocAgentStateTest.parked.bpmn20.xml");
+    ProcessInstance pi = runtimeService.startProcessInstanceByKey("adHocAgentState");
+    String scope = scopeExecutionId(pi.getId());
+    org.cibseven.bpm.engine.impl.interceptor.CommandExecutor commands =
+        ((org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl) engine
+            .getProcessEngineConfiguration()).getCommandExecutorTxRequired();
+
+    assertThat(answerEndsTheWork(commands, scope))
+        .as("nothing runs, nothing requested").isTrue();
+
+    runtimeService.activateAdHocSubProcessActivities(scope, Collections.singletonList("workerA"));
+
+    assertThat(answerEndsTheWork(commands, scope))
+        .as("a child runs, nothing requested").isFalse();
+
+    commands.execute(context -> {
+      AdHocAgentState.requestCompletion(context.getExecutionManager().findExecutionById(scope));
+      return null;
+    });
+
+    assertThat(answerEndsTheWork(commands, scope))
+        .as("a child runs, completion requested").isTrue();
+  }
+
+  private static boolean answerEndsTheWork(
+      org.cibseven.bpm.engine.impl.interceptor.CommandExecutor commands, String scope) {
+    Boolean ends = commands.execute(context -> AgenticTurnRunner.answerEndsTheWork(
+        context.getExecutionManager().findExecutionById(scope)));
+    return ends.booleanValue();
+  }
+
+  /**
    * A scope nobody writes to carries no extra execution and no extra variable. The state execution
    * is created on first use precisely so that an ordinary ad hoc scope is unaffected.
    */

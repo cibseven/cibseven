@@ -45,6 +45,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.cibseven.bpm.BpmPlatform;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.delegate.BpmnError;
 import org.cibseven.bpm.engine.history.HistoricProcessInstance;
 import org.cibseven.bpm.engine.identity.Group;
 import org.cibseven.connect.ai.agent.agentic.AdHocAgentState;
@@ -53,6 +54,7 @@ import org.cibseven.bpm.engine.impl.bpmn.behavior.MultiInstanceActivityBehavior;
 import org.cibseven.connect.ai.agent.agentic.AdHocToolDescriptor;
 import org.cibseven.connect.ai.agent.agentic.AgenticScopes;
 import org.cibseven.connect.ai.agent.agentic.AgenticToolCatalogParser;
+import org.cibseven.connect.ai.agent.agentic.AgenticTurnRunner;
 import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.cibseven.bpm.engine.impl.context.BpmnExecutionContext;
 import org.cibseven.bpm.engine.impl.context.Context;
@@ -237,6 +239,8 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   @Override
   public AgentResponse execute(AgentRequest request) {
     checkEndpoints(request);
+    // Before anything is built or connected: a format or schema that cannot be used fails here.
+    final StructuredAnswer requestedFormat = StructuredAnswer.of(request);
 
     List<Object> tools = resolveToolInstances(request);
     String baseUrl = resolveBaseUrl(request);
@@ -291,6 +295,12 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       // Decided once per run: an agentic turn gets the scope's activities as tools,
       // the state block in its message and the scope's own loop bound.
       ExecutionEntity agenticScope = agenticTurnScope();
+      // In an agentic scope only the answer that ends the agent's work is the structured one: while
+      // work it started still runs, it answers in text, and the turn's outcome is waiting
+      // (CIB7-2170).
+      final StructuredAnswer answerFormat =
+          (agenticScope != null && !AgenticTurnRunner.answerEndsTheWork(agenticScope))
+              ? StructuredAnswer.TEXT : requestedFormat;
 
       // In an agentic scope the task message carries the turn's state up front:
       // what finished since the last turn, what still runs, where the turn counter
@@ -418,7 +428,16 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       AiServices<?> builder = AiServices.builder(agentClass)
           .chatModel(chatModel)
           .systemMessageProvider(chatMemoryId -> buildSystemPrompt(request, agenticScope != null));
-      if (contextBlock != null && !contextBlock.isEmpty()) {
+      // What the system prompt says about the answer's format, appended after templating as the
+      // context block is, so the braces of a schema reach the model as they are (CIB7-2170).
+      final String formatInstruction = answerFormat.instruction();
+      if (!formatInstruction.isEmpty()) {
+        // The instruction first, the block last: the memory drops the block by its place at the end.
+        builder.systemMessageTransformer(prompt -> appendContextBlock(
+            appendContextBlock(prompt, formatInstruction), contextBlock));
+        // The model is asked for JSON with every call, after tool results as well.
+        builder.chatRequestTransformer(answerFormat::applyTo);
+      } else if (contextBlock != null && !contextBlock.isEmpty()) {
         // The block is appended here rather than inside the provider because
         // LangChain4j runs the provider's output through PromptTemplate
         // (DefaultAiServices.prepareSystemMessage). Process-variable values are
@@ -567,6 +586,10 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
         // not answered, and does so in the next step of the turn.
         return new AgentResponseImpl(null, memoryId, aiMeta, true);
       }
+      if (answerFormat.isJson()) {
+        return structured(output, memoryId, aiMeta, answerFormat, agenticScope != null,
+            cutOff(result.finishReason()));
+      }
       return new AgentResponseImpl(output, memoryId, aiMeta);
     } catch (Throwable e) {
       // Every throwable, a checked one thrown without being declared included: the flush below
@@ -598,6 +621,65 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       }
     }
   }
+
+  /**
+   * The final answer in the JSON format (CIB7-2170): parsed, and checked against the schema.
+   *
+   * <p>An answer that is not what was asked for is no incident. For the agent of an agentic ad hoc
+   * sub process it goes back with its reason, and the turn ends with the outcome
+   * {@code invalidResponse}; the conversation, with the answer in it, is kept as after any turn. On
+   * a service task it is a BPMN error, {@link AgentConnector#ERROR_CODE_INVALID_RESPONSE}, which an
+   * error boundary event catches. The answer is in the chat log either way.
+   *
+   * <p>{@code cutOff} says the model stopped before it finished. Such an answer is
+   * incomplete, also where what came back happens to parse and match, such as a number cut short:
+   * it is invalid, and the reason says it was cut off, so nobody looks for the fault in the schema.
+   */
+  static AgentResponse structured(String output, String memoryId, Map<String, Object> aiMeta,
+      StructuredAnswer answerFormat, boolean agenticTurn, boolean cutOff) {
+    try {
+      if (cutOff) {
+        // An empty answer has no excerpt: a reasoning model may spend the whole limit thinking.
+        throw new StructuredAnswer.InvalidAnswer(CUT_OFF, null,
+            (output == null || output.trim().isEmpty()) ? null : output);
+      }
+      return new AgentResponseImpl(output, memoryId, aiMeta, false,
+          answerFormat.parse(output), null);
+    } catch (StructuredAnswer.InvalidAnswer e) {
+      // The reason only, without values of the answer: it may hold process data, which the log
+      // does not get by default.
+      LOG.warn("{} The {}{}.", e.reason(), agenticTurn
+          ? "turn ends with the outcome '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'"
+          : "task throws the BPMN error '" + AgentConnector.ERROR_CODE_INVALID_RESPONSE + "'",
+          whereInTheProcess());
+      LOG.debug("The invalid answer: {}", e.getMessage());
+      if (agenticTurn) {
+        return new AgentResponseImpl(output, memoryId, aiMeta, false, null, e.getMessage());
+      }
+      throw new BpmnError(AgentConnector.ERROR_CODE_INVALID_RESPONSE, e.getMessage());
+    }
+  }
+
+  /**
+   * Whether the model cut its answer off, by the finish reason LangChain4j reports: see
+   * {@link #CUT_OFF}.
+   */
+  static boolean cutOff(dev.langchain4j.model.output.FinishReason finishReason) {
+    return finishReason == dev.langchain4j.model.output.FinishReason.LENGTH
+        || finishReason == dev.langchain4j.model.output.FinishReason.CONTENT_FILTER;
+  }
+
+  /**
+   * Why an answer the model cut off is invalid: one that stopped at the output token limit
+   * (LENGTH) or by a content filter (CONTENT_FILTER). For OpenAI's Responses API LangChain4j
+   * 1.16.3 reports the status incomplete as LENGTH, one a content filter stopped included; a
+   * failed or unknown status is OTHER, and no finish reason at all, as some OpenAI-compatible
+   * servers send, null: neither counts, since such a server's every answer would be invalid. A
+   * finish reason the OpenAI client does not know, such as a compatible server's own
+   * {@code max_tokens}, is null as well: such an answer is checked as it is.
+   */
+  static final String CUT_OFF = "The model stopped before it finished its answer, at its output"
+      + " token limit or by a content filter of the provider: the answer is incomplete.";
 
   /**
    * What a tool's exception is, and who it is for.
@@ -1037,6 +1119,18 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
       }
     }
     return null;
+  }
+
+  /** The activity and process instance being run, for the log; empty outside an engine command. */
+  private static String whereInTheProcess() {
+    BpmnExecutionContext executionContext = Context.getBpmnExecutionContext();
+    ExecutionEntity execution =
+        (executionContext == null) ? null : executionContext.getExecution();
+    if (execution == null) {
+      return "";
+    }
+    return " (activity '" + execution.getActivityId() + "', process instance '"
+        + execution.getProcessInstanceId() + "')";
   }
 
   /**
@@ -1645,8 +1739,9 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
 
   /**
    * Factory method — builds the {@link ChatMemoryProvider} used when chat
-   * memory is active. Each provider call returns a {@link MessageWindowChatMemory}
-   * bound to whatever store {@link AgentChatMemoryStore} currently holds, so how
+   * memory is active. Each provider call returns a {@link MessageWindowChatMemory},
+   * wrapped in a {@link SystemMessageFirstChatMemory} (see below), bound to
+   * whatever store {@link AgentChatMemoryStore} currently holds, so how
    * long the conversation survives depends on that store rather than on this
    * factory.
    *
@@ -1657,14 +1752,22 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * {@link AgentChatMemoryStore#setStore}, or when the connector runs outside an
    * engine command context — the process-variable store then falls back to an
    * in-memory buffer.
+   *
+   * <p>A system message that differs from the stored one replaces it at the start, not at the
+   * end: with an answer JSON Schema it changes within a conversation (CIB7-2170), the format
+   * instruction there only while the answer could end the agent's work, and a chat template such
+   * as Llama's or Mistral's refuses a system message after other messages. A conversation stored
+   * earlier with its system message further back is sent with it first all the same
+   * ({@link SystemMessageFirstChatMemory}).
    */
   protected ChatMemoryProvider createChatMemoryProvider(AgentRequest request) {
     int maxMessages = request.getChatMemoryMaxMessages();
-    return memoryId -> MessageWindowChatMemory.builder()
+    return memoryId -> new SystemMessageFirstChatMemory(MessageWindowChatMemory.builder()
         .id(memoryId)
         .maxMessages(maxMessages)
         .chatMemoryStore(AgentChatMemoryStore.getStore())
-        .build();
+        .alwaysKeepSystemMessageFirst(true)
+        .build());
   }
 
   /**
