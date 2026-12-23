@@ -340,11 +340,11 @@ public class ModelRequestHttpTest {
 
   @Test
   public void theResponsesApiWaitsFourMinutesAtMostWhenTheTimeoutIsEmpty() {
-    HttpClientBuilder byDefault = AgentConnectorImpl.responsesApiHttpClient(Map.of(), null);
+    HttpClientBuilder byDefault = AgentConnectorImpl.responsesApiHttpClient(null);
     assertThat(byDefault.readTimeout()).isEqualTo(Duration.ofMinutes(4));
     assertThat(byDefault.connectTimeout()).isEqualTo(Duration.ofSeconds(15));
 
-    HttpClientBuilder set = AgentConnectorImpl.responsesApiHttpClient(Map.of(), Duration.ofSeconds(90));
+    HttpClientBuilder set = AgentConnectorImpl.responsesApiHttpClient(Duration.ofSeconds(90));
     assertThat(set.readTimeout()).isEqualTo(Duration.ofSeconds(90));
     assertThat(set.connectTimeout()).isEqualTo(Duration.ofSeconds(90));
   }

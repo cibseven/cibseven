@@ -87,6 +87,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
@@ -2561,9 +2562,8 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
    * <p>Selects the OpenAI Responses API ({@link OpenAiResponsesChatModel}) when
    * {@code reasoningSummary} is set on the request — that field is only available
    * on the Responses API. Otherwise builds the standard {@link OpenAiChatModel}.
-   * {@code reasoningEffort}, when present, is forwarded to whichever builder is used, and
-   * so are the custom headers: the Responses API builder takes none, so its HTTP client
-   * adds them ({@link HeaderAddingHttpClientBuilder}).
+   * {@code reasoningEffort}, when present, and the custom headers are forwarded to
+   * whichever builder is used.
    * By the time {@link #execute} calls this, the request already carries the effective
    * value from {@link #effectiveReasoningEffort} (request value, server default or the
    * built-in {@code none} fallback), so this method only reads it.
@@ -2591,8 +2591,11 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
           .modelName(modelName)
           .listeners(List.of(listener))
           .reasoningSummary(reasoningSummary)
-          // This builder has neither customHeaders nor a timeout: its HTTP client has both.
-          .httpClientBuilder(responsesApiHttpClient(customHeaders, timeout));
+          // This builder has no timeout: its HTTP client has it.
+          .httpClientBuilder(responsesApiHttpClient(timeout));
+      if (customHeaders != null && !customHeaders.isEmpty()) {
+        rb.customHeaders(customHeaders);
+      }
       if (reasoningEffort != null && !reasoningEffort.isEmpty()) {
         rb.reasoningEffort(reasoningEffort);
       }
@@ -2636,15 +2639,14 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   }
 
   /**
-   * The HTTP client of the Responses API model: the custom headers, and the request's timeout for
-   * connecting and reading, or, when it is empty,
+   * The HTTP client of the Responses API model, with the request's timeout for connecting and
+   * reading, or, when it is empty,
    * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_CONNECT_TIMEOUT} and
    * {@link AgentConnectorConstants#DEFAULT_RESPONSES_API_TIMEOUT}: LangChain4j sets no timeout
    * there, and a stuck call would hold its job past the job's lock.
    */
-  static HttpClientBuilder responsesApiHttpClient(Map<String, String> customHeaders,
-      Duration timeout) {
-    HttpClientBuilder http = new HeaderAddingHttpClientBuilder(customHeaders);
+  static HttpClientBuilder responsesApiHttpClient(Duration timeout) {
+    HttpClientBuilder http = HttpClientBuilderLoader.loadHttpClientBuilder();
     http.connectTimeout(timeout != null
         ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_CONNECT_TIMEOUT);
     http.readTimeout(timeout != null ? timeout : AgentConnectorConstants.DEFAULT_RESPONSES_API_TIMEOUT);
