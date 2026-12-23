@@ -25,6 +25,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -42,7 +45,10 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageSerializer;
+import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
@@ -292,6 +298,46 @@ public class ProcessVariableChatMemoryStoreTest {
     assertThat(((UserMessage) restored.get(0)).singleText()).isEqualTo("My name is Alice.");
     assertThat(restored.get(1)).isInstanceOf(AiMessage.class);
     assertThat(((AiMessage) restored.get(1)).text()).isEqualTo("Nice to meet you, Alice.");
+  }
+
+  /**
+   * A running instance carries the conversation an older version wrote. What a LangChain4j update
+   * cannot read is lost with a warning only, and the agent starts over. The file holds what
+   * LangChain4j 1.16.3 (CIB seven up to 3.0) wrote, with every kind of message the agent stores.
+   */
+  @Test
+  public void shouldReadTheConversationAnOlderLangChain4jWrote() throws IOException {
+    ExecutionEntity execution = pushExecution();
+    try (InputStream file = getClass()
+        .getResourceAsStream("/org/cibseven/connect/ai/agent/chat-memory-langchain4j-1.16.3.json")) {
+      when(execution.getVariable(VARIABLE_NAME))
+          .thenReturn(new String(file.readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    assertThat(store.getMessages(MEMORY_ID)).containsExactly(
+        SystemMessage.from("You are the claims clerk. Use the tools; never invent a number."),
+        UserMessage.from("Is claim K-17 covered?"),
+        UserMessage.from("clerk", List.of(
+            TextContent.from("The invoice and a photo:"),
+            ImageContent.from("aW1hZ2U=", "image/png", ImageContent.DetailLevel.HIGH),
+            PdfFileContent.from("cGRm", "application/pdf"))),
+        AiMessage.builder()
+            .text("I look up the claim first.")
+            .thinking("The claim number is given, the policy is not.")
+            .toolExecutionRequests(List.of(
+                toolCall("call_1", "findClaim", "{\"id\":\"K-17\"}"),
+                toolCall("call_2", "findPolicy", "{}")))
+            .attributes(Map.of("encrypted_reasoning", "gAAAAABo-invented"))
+            .build(),
+        ToolExecutionResultMessage.from("call_1", "findClaim", "{\"status\":\"open\",\"amount\":120.5}"),
+        ToolExecutionResultMessage.builder().id("call_2").toolName("findPolicy")
+            .text("no policy found").isError(true)
+            .attributes(Map.of("structured", Map.of("open", true))).build(),
+        AiMessage.from("The claim is open; the policy is missing. «Größe» № 1 \"quoted\"\nsecond line"));
+  }
+
+  private static ToolExecutionRequest toolCall(String id, String name, String arguments) {
+    return ToolExecutionRequest.builder().id(id).name(name).arguments(arguments).build();
   }
 
   @Test
