@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/@camunda/element-templates-json-schema/resources/schema.json",
   "name": "CIB seven - AI Agent",
   "id": "org.cibseven.connect.ai.agent",
-  "version": 4,
+  "version": 5,
   "category": {
     "id": "cibseven",
     "name": "CIB seven"
@@ -46,6 +46,21 @@
       "binding": {
         "type": "camunda:property",
         "name": "cibseven.agent.invalidResponse"
+      }
+    },
+    {
+      "label": "Model refusal caught by",
+      "type": "Dropdown",
+      "group": "agent",
+      "value": "",
+      "description": "With On a model refusal set to Throw a BPMN error, what catches responseBlocked and contextWindowExceeded. 'This process' (default): the model deploys only with a boundary error event for both codes, or for every error, on this task or a sub process around it, or an error event sub process for them. 'The calling process': a boundary event on the call activity that calls this process catches them, which the deployment cannot see.",
+      "choices": [
+        { "name": "This process",        "value": ""               },
+        { "name": "The calling process", "value": "caughtByCaller" }
+      ],
+      "binding": {
+        "type": "camunda:property",
+        "name": "cibseven.agent.modelRefusal"
       }
     }
   ],
@@ -246,6 +261,21 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "responseSchema"
+          }
+        },
+        {
+          "label": "On a model refusal",
+          "type": "Dropdown",
+          "group": "agent",
+          "value": "incident",
+          "description": "Refusal: the provider's content filter or a gateway's guardrail blocked the call or the answer, or the model refused (responseBlocked); or the request exceeds the context window (contextWindowExceeded). Incident: as any failed call, retried, then an incident. Throw a BPMN error: the task throws that code, the reason in its message; deploying needs a boundary event catching both codes or all errors. Other failures (wrong key, rate limit, server error, a setting the model refuses) stay incidents.",
+          "choices": [
+            { "name": "Incident",           "value": "incident" },
+            { "name": "Throw a BPMN error", "value": "error"    }
+          ],
+          "binding": {
+            "type": "camunda:inputParameter",
+            "name": "onModelRefusal"
           }
         },
         {
@@ -456,6 +486,12 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "maxOutputTokens"
+          },
+          "constraints": {
+            "pattern": {
+              "value": "^\\s*$|^\\s*(?:[$#]\\{[\\s\\S]*|0*[1-9][0-9]*(?:\\.0*)?)\\s*$",
+              "message": "A whole number of at least 1, e.g. 800, or an expression."
+            }
           }
         },
         {
@@ -467,6 +503,12 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "timeout"
+          },
+          "constraints": {
+            "pattern": {
+              "value": "^\\s*$|^\\s*(?:[$#]\\{[\\s\\S]*|[Pp](?=[0-9DdTtHhMmSs.,]*[1-9])(?:[0-9]+[Dd])?(?:[Tt](?=[0-9])(?:[0-9]+[Hh])?(?:[0-9]+[Mm])?(?:[0-9]+(?:[.,][0-9]{0,9})?[Ss])?)?)\\s*$",
+              "message": "An ISO 8601 duration of more than zero, e.g. PT90S, or an expression."
+            }
           }
         },
         {
@@ -478,6 +520,12 @@
           "binding": {
             "type": "camunda:inputParameter",
             "name": "temperature"
+          },
+          "constraints": {
+            "pattern": {
+              "value": "^\\s*$|^\\s*(?:[$#]\\{[\\s\\S]*|[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*$",
+              "message": "A number of at least 0, e.g. 0.2, or an expression."
+            }
           }
         },
         {
