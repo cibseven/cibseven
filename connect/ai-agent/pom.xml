@@ -13,7 +13,6 @@
 
   <properties>
     <version.langchain4j>1.24.1</version.langchain4j>
-    <version.langchain4j-beta>1.24.1-beta34</version.langchain4j-beta>
   </properties>
 
   <dependencyManagement>
@@ -25,6 +24,14 @@
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>
         <version>${version.junit6}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Names the version of every LangChain4j module, of the beta ones too. -->
+      <dependency>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-bom</artifactId>
+        <version>${version.langchain4j}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -41,40 +48,34 @@
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j</artifactId>
-      <version>${version.langchain4j}</version>
     </dependency>
 
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-open-ai</artifactId>
-      <version>${version.langchain4j}</version>
     </dependency>
 
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-agentic-mcp</artifactId>
-      <version>${version.langchain4j-beta}</version>
     </dependency>
 
     <!-- RAG: local embedding model (no external service required) -->
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-embeddings-all-minilm-l6-v2</artifactId>
-      <version>${version.langchain4j-beta}</version>
     </dependency>
 
     <!-- RAG: pgvector embedding store -->
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-pgvector</artifactId>
-      <version>${version.langchain4j-beta}</version>
     </dependency>
 
     <!-- Knowledge ingestion: PDF document parser -->
     <dependency>
       <groupId>dev.langchain4j</groupId>
       <artifactId>langchain4j-document-parser-apache-pdfbox</artifactId>
-      <version>${version.langchain4j-beta}</version>
     </dependency>
 
     <!-- Engine variable API — provided: available at runtime inside the engine, not bundled -->
