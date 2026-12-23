@@ -22,16 +22,27 @@
 # GraalJS 25, every JDK: the 2.2.0 engine calls Context.Builder.allowIO(boolean), which GraalJS 25
 # rejects next to the IOAccess of its script engine, and it gets ECMAScript 5 in Nashorn compatibility
 # mode (SyntaxError on const). 26 of the 48 cases fail, in 6 of the methods.
+# TODO: remove after old engine version is bumped to 3.0.0
 **/ScriptTaskGraalJsTest.java
 # GraalJS 25, every JDK: the same allowIO(boolean) conflict. The other 36 tests keep running.
+# TODO: remove after old engine version is bumped to 3.0.0
 **/ScriptTaskTest.java#shouldLoadExternalScriptJavascript
 
 # JDK 25 only (passes on JDK 17 and 21): the XML parser keeps the attribute limit relaxed by a
 # preceding test. The 3.0 BpmnParseTest sets the limit itself; the 2.2.0 one does not.
+# TODO: remove after old engine version is bumped to 3.0.0
 **/BpmnParseTest.java#testFeatureSecureProcessingRejectsDefinitionDueToAttributeLimit
 
+# Expects the job acquisition thread to clear its "job added" flag within a fixed 2 seconds, which
+# it does not always do under load (parallel stages of the fast mode). The current engine test
+# waits for the flag instead (CIB7-3237); 3.0.0 still has the fixed sleep.
+# TODO: remove after old engine version is bumped to the first release with CIB7-3237 (3.0.x or 3.1.0)
+**/SequentialJobAcquisitionTest.java#testJobAddedGuardForTwoEnginesSameAcquisition
+
+
 # The entries below are not about the engine version: they are tests that do not survive every
-# database. The 3.0 engine excludes them in its own sources, which cannot reach the 2.2.0 test jar.
+# database. None of the engine versions excludes the failing databases in its sources, so they stay
+# after an old engine version update.
 
 # Starts 30 process instances in parallel and fails on the databases that lock harder than H2:
 # excluded on MariaDB and MySQL in the 3.0 sources (CAM-13291), seen failing on SQL Server here.

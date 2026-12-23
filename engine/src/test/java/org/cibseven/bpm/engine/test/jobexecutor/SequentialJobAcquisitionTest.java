@@ -217,7 +217,12 @@ public class SequentialJobAcquisitionTest {
     waitForJobExecutorToProcessAllJobs(10000, 100, jobExecutor, engine2.getManagementService(), false);
     waitForJobExecutionRunnablesToFinish(10000, 100, jobExecutor);
 
-    Thread.sleep(2000);
+    // the acquisition thread clears the flag in its next run; under load that can take longer than a
+    // fixed sleep, so wait for it
+    long deadline = System.currentTimeMillis() + 10000;
+    while (jobExecutor.getAcquireJobsRunnable().isJobAdded() && System.currentTimeMillis() < deadline) {
+      Thread.sleep(100);
+    }
 
     assertFalse(jobExecutor.getAcquireJobsRunnable().isJobAdded());
 
