@@ -48,6 +48,7 @@ public class UpdateProcessInstancesSuspendStateBatchCmd extends AbstractUpdatePr
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_PROCESS_INSTANCE_UPDATE_SUSPENSION_STATE)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_UPDATE_PROCESS_INSTANCES_SUSPEND)
         .operationLogHandler(this::writeUserOperationLogAsync)
         .build();

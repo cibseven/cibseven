@@ -82,6 +82,7 @@ public class SetVariablesToProcessInstancesBatchCmd implements Command<Batch> {
     Batch batch = new BatchBuilder(commandContext)
         .type(Batch.TYPE_SET_VARIABLES)
         .config(configuration)
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_SET_VARIABLES)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

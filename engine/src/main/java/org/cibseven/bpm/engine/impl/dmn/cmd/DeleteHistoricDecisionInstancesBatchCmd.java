@@ -56,6 +56,7 @@ public class DeleteHistoricDecisionInstancesBatchCmd implements Command<Batch> {
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_HISTORIC_DECISION_INSTANCE_DELETION)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_DELETE_DECISION_INSTANCES)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

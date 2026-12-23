@@ -321,9 +321,12 @@
     <result property="tenantId" column="TENANT_ID_" jdbcType="VARCHAR"/>
   </resultMap>
 
-  <resultMap type="org.cibseven.bpm.engine.impl.util.ImmutablePair" id="deploymentIdMapping">
-    <id property="left" column="DEPLOYMENT_ID_" jdbcType="VARCHAR" />
-    <id property="right" column="ID_" jdbcType="VARCHAR" />
+  <resultMap type="org.cibseven.bpm.engine.impl.batch.DeploymentIdMapping" id="deploymentIdMapping">
+    <constructor>
+      <arg column="DEPLOYMENT_ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="TENANT_ID_" javaType="string" jdbcType="VARCHAR" />
+    </constructor>
   </resultMap>
 
   <!-- select -->
@@ -356,7 +359,7 @@
   </select>
 
   <select id="selectHistoricDecisionInstanceDeploymentIdMappingsByQueryCriteria" parameterType="org.cibseven.bpm.engine.impl.HistoricDecisionInstanceQueryImpl" resultMap="deploymentIdMapping">
-    select distinct DD.DEPLOYMENT_ID_, RES.ID_
+    select distinct DD.DEPLOYMENT_ID_, RES.ID_, RES.TENANT_ID_
     <include refid="selectHistoricDecisionInstancesByQueryCriteriaSql"/>
     left join ${prefix}ACT_RE_DECISION_DEF DD on RES.DEC_DEF_ID_ = DD.ID_
     order by DD.DEPLOYMENT_ID_ ASC

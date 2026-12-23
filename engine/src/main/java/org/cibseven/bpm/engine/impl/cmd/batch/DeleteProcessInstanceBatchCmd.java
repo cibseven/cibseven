@@ -78,6 +78,7 @@ public class DeleteProcessInstanceBatchCmd implements Command<Batch> {
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_PROCESS_INSTANCE_DELETION)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_DELETE_RUNNING_PROCESS_INSTANCES)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

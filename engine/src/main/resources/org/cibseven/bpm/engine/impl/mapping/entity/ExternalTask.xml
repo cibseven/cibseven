@@ -47,9 +47,12 @@
     <!-- note: if you add mappings here, make sure to select the columns in 'columnSelection' -->
   </resultMap>
   
-  <resultMap type="org.cibseven.bpm.engine.impl.util.ImmutablePair" id="deploymentIdMapping">
-    <id property="left" column="DEPLOYMENT_ID_" jdbcType="VARCHAR" />
-    <id property="right" column="ID_" jdbcType="VARCHAR" />
+  <resultMap type="org.cibseven.bpm.engine.impl.batch.DeploymentIdMapping" id="deploymentIdMapping">
+    <constructor>
+      <arg column="DEPLOYMENT_ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="TENANT_ID_" javaType="string" jdbcType="VARCHAR" />
+    </constructor>
   </resultMap>
 
   <insert id="insertExternalTask" parameterType="org.cibseven.bpm.engine.impl.persistence.entity.ExternalTaskEntity">
@@ -323,7 +326,7 @@
   </select>
   
   <select id="selectExternalTaskDeploymentIdMappingsByQueryCriteria" parameterType="org.cibseven.bpm.engine.impl.ExternalTaskQueryImpl" resultMap="deploymentIdMapping">
-    select distinct PD.DEPLOYMENT_ID_, RES.ID_
+    select distinct PD.DEPLOYMENT_ID_, RES.ID_, RES.TENANT_ID_
     <include refid="selectExternalTaskByQueryCriteriaSql"/>
     inner join ${prefix}ACT_RE_PROCDEF PD on RES.PROC_DEF_ID_ = PD.ID_
     ORDER BY PD.DEPLOYMENT_ID_ ASC

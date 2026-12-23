@@ -318,9 +318,12 @@
     <result property="restartedProcessInstanceId" column="RESTARTED_PROC_INST_ID_" jdbcType="VARCHAR"/>
   </resultMap>
 
-  <resultMap type="org.cibseven.bpm.engine.impl.util.ImmutablePair" id="deploymentIdMapping">
-    <id property="left" column="DEPLOYMENT_ID_" jdbcType="VARCHAR" />
-    <id property="right" column="ID_" jdbcType="VARCHAR" />
+  <resultMap type="org.cibseven.bpm.engine.impl.batch.DeploymentIdMapping" id="deploymentIdMapping">
+    <constructor>
+      <arg column="DEPLOYMENT_ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="ID_" javaType="string" jdbcType="VARCHAR" />
+      <arg column="TENANT_ID_" javaType="string" jdbcType="VARCHAR" />
+    </constructor>
   </resultMap>
 
   <!-- HISTORIC PROCESS INSTANCE SELECT -->
@@ -368,7 +371,7 @@
   </select>
 
   <select id="selectHistoricProcessInstanceDeploymentIdMappingsByQueryCriteria" parameterType="org.cibseven.bpm.engine.impl.HistoricProcessInstanceQueryImpl" resultMap="deploymentIdMapping">
-    select distinct RES.DEPLOYMENT_ID_, RES.ID_
+    select distinct RES.DEPLOYMENT_ID_, RES.ID_, RES.TENANT_ID_
     <include refid="selectHistoricProcessInstancesByQueryCriteriaSql"/>
     ORDER BY RES.DEPLOYMENT_ID_ ASC
   </select>

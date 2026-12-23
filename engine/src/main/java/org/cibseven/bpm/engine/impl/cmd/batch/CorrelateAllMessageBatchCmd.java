@@ -77,6 +77,7 @@ public class CorrelateAllMessageBatchCmd implements Command<Batch> {
     Batch batch = new BatchBuilder(commandContext)
         .type(Batch.TYPE_CORRELATE_MESSAGE)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_CORRELATE_MESSAGE)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

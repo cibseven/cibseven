@@ -61,6 +61,7 @@ public class DeleteHistoricProcessInstancesBatchCmd implements Command<Batch> {
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_HISTORIC_PROCESS_INSTANCE_DELETION)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_DELETE_FINISHED_PROCESS_INSTANCES)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

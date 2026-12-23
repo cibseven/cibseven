@@ -36,6 +36,9 @@ public class BatchElementConfiguration {
 
   protected SortedMap<String, Set<String>> collectedMappings = new TreeMap<>(NULLS_LAST_STRING_COMPARATOR);
 
+  /** tenants of the elements, without <code>null</code> */
+  protected Set<String> tenantIds = new HashSet<>();
+
   protected List<String> ids;
   protected DeploymentMappings mappings;
 
@@ -76,6 +79,12 @@ public class BatchElementConfiguration {
         collectedMappings.put(deploymentId, idSet);
       }
       idSet.add(pair.getRight());
+      if (pair instanceof DeploymentIdMapping) {
+        String tenantId = ((DeploymentIdMapping) pair).getTenantId();
+        if (tenantId != null) {
+          tenantIds.add(tenantId);
+        }
+      }
       if (missingIds != null) {
         missingIds.remove(pair.getRight());
       }
@@ -110,6 +119,30 @@ public class BatchElementConfiguration {
       createDeploymentMappings();
     }
     return mappings;
+  }
+
+  /**
+   * @return the tenant id for the batch, see
+   *         {@link #getCommonTenantId(Collection)}
+   */
+  public String getTenantId() {
+    return getCommonTenantId(tenantIds);
+  }
+
+  /**
+   * Determines the tenant of a batch from the tenants of its elements. Elements
+   * without tenant are ignored.
+   *
+   * @param tenantIds
+   *          the tenant ids of the elements, can contain <code>null</code>
+   * @return the tenant id if all elements with a tenant belong to the same one,
+   *         <code>null</code> if there is no such element or if the elements
+   *         belong to different tenants
+   */
+  public static String getCommonTenantId(Collection<String> tenantIds) {
+    Set<String> distinctTenantIds = new HashSet<>(tenantIds);
+    distinctTenantIds.remove(null);
+    return distinctTenantIds.size() == 1 ? distinctTenantIds.iterator().next() : null;
   }
 
   public boolean isEmpty() {
