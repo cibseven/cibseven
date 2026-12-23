@@ -6,5 +6,7 @@
   <dependencies>
     <module name="java.base" />
     <module name="jdk.unsupported" />
+    <!-- its interfaces use JVMCI types; the module is in the boot layer only with -XX:+EnableJVMCI (or on a GraalVM JDK) -->
+    <module name="jdk.internal.vm.ci" optional="true" />
   </dependencies>
 </module>

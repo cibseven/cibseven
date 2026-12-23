@@ -75,6 +75,11 @@
     <!-- application servers -->
     <version.wildfly>42.0.1.Final</version.wildfly>
     <version.wildfly.core>34.0.1.Final</version.wildfly.core>
+    <!-- jackson-core/jackson-databind version bundled inside wildfly-dist. The WildFly
+         distro replaces it with version.jackson (CIB7-2301); the assembly build fails
+         when wildfly-dist ships something else, so the override is re-checked on every
+         WildFly bump. Update together with version.wildfly. -->
+    <version.wildfly.bundled-jackson>2.21.8</version.wildfly.bundled-jackson>
 
     <version.tomcat10>10.1.61</version.tomcat10>
     <!-- 11.0.29 fixes CVE-2026-116600, -116830, -118028, -121649 (Important) and CVE-2026-95517,

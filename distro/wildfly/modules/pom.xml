@@ -305,16 +305,19 @@
                   </mapper>
                 </copy>
 
-                <!-- copy the same jackson dependencies to the main slot as well, replacing the
-                  WildFly com.fasterxml.jackson.core.* system modules (excluded in ../assembly/assembly.xml) -->
+                <!-- CIB7-2301, CIB7-3065: also put jackson-core and jackson-databind into the
+                     'main' slot, replacing the jars wildfly-dist ships there. Only the modules
+                     that need patching are replaced; WildFly's own jackson-annotations stays.
+                     WildFly's copies are excluded from the distro unpack (see
+                     distro/wildfly/assembly/assembly.xml); the module.xml comes from src/main/modules.
+                     The assembly build checks that the override still fits wildfly-dist
+                     (version.wildfly.bundled-jackson). -->
                 <copy todir="target/modules" flatten="false">
-                  <fileset refid="maven.project.dependencies" />
-                  <mapper>
-                    <chainedmapper>
-                      <regexpmapper from="^(.*)/([^/]+)/([^/]*)$$" to="\1/main/\3" handledirsep="yes" />
-                      <regexpmapper from="^(com.fasterxml.jackson.*)\/((jackson.*-)[0-9\.]*).*.jar$$" to="\1/\3${version.jackson}.jar" handledirsep="yes" />
-                    </chainedmapper>
-                  </mapper>
+                  <fileset dir="target/modules">
+                    <include name="com/fasterxml/jackson/core/jackson-core/cibseven/*.jar" />
+                    <include name="com/fasterxml/jackson/core/jackson-databind/cibseven/*.jar" />
+                  </fileset>
+                  <regexpmapper from="^(com/fasterxml/jackson/core/jackson-[a-z]+)/[^/]+/([^/]+\.jar)$$" to="\1/main/\2" handledirsep="yes" />
                 </copy>
 
                 <!-- copy the Jackson 3 dependencies (tools.jackson.core) to the cibseven slot -->

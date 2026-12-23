@@ -38,6 +38,9 @@ Contents:
         This directory contains additional modules for Wildfly Application
         Server. You can use these modules to patch a vanilla distribution
         of Wildfly Application Server.
+        They do not replace the Jackson that Wildfly itself bundles
+        (com.fasterxml.jackson.core, slot 'main'); only the preconfigured
+        server below ships an updated version of it.
 
   server/
         This directory contains a preconfigured distribution 
