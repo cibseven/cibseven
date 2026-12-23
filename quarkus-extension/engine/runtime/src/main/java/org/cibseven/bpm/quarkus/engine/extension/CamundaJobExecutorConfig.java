@@ -22,21 +22,21 @@ import java.util.Map;
 public interface CamundaJobExecutorConfig {
 
   /**
-   * The Camunda JobExecutor configuration properties. For more details,
-   * @see <a href="https://docs.camunda.org/manual/latest/reference/deployment-descriptors/tags/job-executor/#job-acquisition-configuration-properties">Job-Acquisition Configuration Properties</a>
+   * The CIB seven JobExecutor configuration properties. For more details,
+   * @see <a href="https://docs.cibseven.org/manual/latest/reference/deployment-descriptors/tags/job-executor/#job-acquisition-configuration-properties">Job-Acquisition Configuration Properties</a>
    */
   Map<String, String> genericConfig();
 
   /**
-   * The Camunda JobExecutor thread pool config. This thread pool is responsible for running
-   * Camunda jobs.
+   * The CIB seven JobExecutor thread pool config. This thread pool is responsible for running
+   * CIB seven jobs.
    */
   ThreadPoolConfig threadPool();
 
   interface ThreadPoolConfig {
     /**
      * Sets the maximum number of threads that can be present in the Quarkus-managed
-     * thread pool for the Camunda JobExecutor. The default value is 10.
+     * thread pool for the CIB seven JobExecutor. The default value is 10.
      */
     @WithDefault("10")
     int maxPoolSize();

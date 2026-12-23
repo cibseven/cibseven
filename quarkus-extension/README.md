@@ -14,12 +14,28 @@ We also provide some useful examples at our
 
 ```xml
 <dependency>
-  <dependency>
-    <groupId>org.cibseven.bpm.quarkus</groupId>
-    <artifactId>cibseven-bpm-quarkus-engine</artifactId>
-    <version>${version.cibseven}</version><!-- place CIB seven version here -->
-  </dependency>
+  <groupId>org.cibseven.bpm.quarkus</groupId>
+  <artifactId>cibseven-bpm-quarkus-engine</artifactId>
+  <version>${version.cibseven}</version><!-- place CIB seven version here -->
 </dependency>
+```
+
+Quarkus adds the matching `cibseven-bpm-quarkus-engine-deployment` artifact to the build
+automatically. If you import the CIB seven BOM (`org.cibseven.bpm:cibseven-bom`) in the
+`<dependencyManagement>` section of your `pom.xml`, you can omit the `<version>` element:
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.cibseven.bpm</groupId>
+      <artifactId>cibseven-bom</artifactId>
+      <version>${version.cibseven}</version><!-- place CIB seven version here -->
+      <scope>import</scope>
+      <type>pom</type>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
 ```
 
 To configure a CIB seven Engine Quarkus extension, you can use an `application.properties` file. It
@@ -57,7 +73,7 @@ quarkus.cibseven.datasource=my-datasource
 ---------
 #### Quarkus and JUEL bytecode incompatibilities
 
-**Context**: JUEL was built with a different Java version. Quarkus won't pick up new build changes. For more information, check #3419 ([comment](https://github.com/camunda/camunda-bpm-platform/issues/3419#issuecomment-1720916174))
+**Context**: JUEL was built with a different Java version. Quarkus won't pick up new build changes. For more information, see the upstream Camunda 7 issue camunda/camunda-bpm-platform#3419 ([comment](https://github.com/camunda/camunda-bpm-platform/issues/3419#issuecomment-1720916174))
 
 **Solution**: If you notice juel exceptions like below, delete `/juel/target` folder and run the Quarkus build again.
 
