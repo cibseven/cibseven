@@ -64,6 +64,7 @@ public class SetRemovalTimeToHistoricProcessInstancesCmd implements Command<Batc
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_PROCESS_SET_REMOVAL_TIME)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_SET_REMOVAL_TIME)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

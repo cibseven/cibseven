@@ -56,6 +56,7 @@ public abstract class AbstractSetJobsRetriesBatchCmd implements Command<Batch> {
     return new BatchBuilder(commandContext)
         .config(getConfiguration(elementConfiguration))
         .type(Batch.TYPE_SET_JOB_RETRIES)
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_SET_JOB_RETRIES)
         .operationLogHandler(this::writeUserOperationLog)
         .build();

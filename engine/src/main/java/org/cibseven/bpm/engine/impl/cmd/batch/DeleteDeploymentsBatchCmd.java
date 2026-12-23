@@ -23,6 +23,7 @@ import org.cibseven.bpm.engine.exception.NotFoundException;
 import org.cibseven.bpm.engine.history.UserOperationLogEntry;
 import org.cibseven.bpm.engine.impl.DeploymentQueryImpl;
 import org.cibseven.bpm.engine.impl.batch.BatchConfiguration;
+import org.cibseven.bpm.engine.impl.batch.BatchElementConfiguration;
 import org.cibseven.bpm.engine.impl.batch.DeploymentMapping;
 import org.cibseven.bpm.engine.impl.batch.DeploymentMappings;
 import org.cibseven.bpm.engine.impl.batch.builder.BatchBuilder;
@@ -38,6 +39,7 @@ import org.cibseven.bpm.engine.repository.ProcessDefinition;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,10 +81,19 @@ public class DeleteDeploymentsBatchCmd implements Command<Batch> {
         .type(Batch.TYPE_DEPLOYMENT_DELETION)
         .config(getConfiguration(ids, groups))
         .totalJobs(groups.size())
+        .tenantId(getTenantId(commandContext, ids))
         .permission(BatchPermissions.CREATE_BATCH_DELETE_DEPLOYMENTS)
         .permissionHandler(ctx -> checkDeleteDeploymentPermissions(ctx, ids))
         .operationLogHandler(this::writeUserOperationLog)
         .build();
+  }
+
+  protected String getTenantId(CommandContext commandContext, List<String> ids) {
+    Set<String> tenantIds = new HashSet<>();
+    for (String id : ids) {
+      tenantIds.add(commandContext.getDeploymentManager().findDeploymentById(id).getTenantId());
+    }
+    return BatchElementConfiguration.getCommonTenantId(tenantIds);
   }
 
   protected void checkDeleteDeploymentPermissions(CommandContext commandContext, List<String> ids) {

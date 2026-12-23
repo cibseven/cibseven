@@ -24,6 +24,7 @@ import org.cibseven.bpm.engine.batch.history.HistoricBatchQuery;
 import org.cibseven.bpm.engine.history.UserOperationLogEntry;
 import org.cibseven.bpm.engine.impl.batch.builder.BatchBuilder;
 import org.cibseven.bpm.engine.impl.batch.BatchConfiguration;
+import org.cibseven.bpm.engine.impl.batch.BatchElementConfiguration;
 import org.cibseven.bpm.engine.impl.batch.removaltime.SetRemovalTimeBatchConfiguration;
 import org.cibseven.bpm.engine.impl.history.SetRemovalTimeToHistoricBatchesBuilderImpl;
 import org.cibseven.bpm.engine.impl.history.SetRemovalTimeToHistoricBatchesBuilderImpl.Mode;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.cibseven.bpm.engine.impl.util.EnsureUtil.ensureNotEmpty;
 import static org.cibseven.bpm.engine.impl.util.EnsureUtil.ensureNotNull;
@@ -60,16 +62,21 @@ public class SetRemovalTimeToHistoricBatchesCmd implements Command<Batch> {
     }
 
     Collection<String> collectedInstanceIds = new HashSet<>();
+    Set<String> tenantIds = new HashSet<>();
     if (instanceQuery != null) {
       for (HistoricBatch historicBatch : instanceQuery.list()) {
         collectedInstanceIds.add(historicBatch.getId());
+        tenantIds.add(historicBatch.getTenantId());
 
       }
     }
 
     if (instanceIds != null) {
-      collectedInstanceIds.addAll(findHistoricInstanceIds(instanceIds, commandContext));
+      for (HistoricBatch historicBatch : findHistoricBatches(instanceIds, commandContext)) {
+        collectedInstanceIds.add(historicBatch.getId());
+        tenantIds.add(historicBatch.getTenantId());
 
+      }
     }
 
     ensureNotNull(BadUserRequestException.class, "removalTime", builder.getMode());
@@ -78,24 +85,25 @@ public class SetRemovalTimeToHistoricBatchesCmd implements Command<Batch> {
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_BATCH_SET_REMOVAL_TIME)
         .config(getConfiguration(collectedInstanceIds))
+        .tenantId(BatchElementConfiguration.getCommonTenantId(tenantIds))
         .permission(BatchPermissions.CREATE_BATCH_SET_REMOVAL_TIME)
         .operationLogHandler(this::writeUserOperationLog)
         .build();
   }
 
-  protected List<String> findHistoricInstanceIds(List<String> instanceIds, CommandContext commandContext) {
-    List<String> ids = new ArrayList<>();
+  protected List<HistoricBatch> findHistoricBatches(List<String> instanceIds, CommandContext commandContext) {
+    List<HistoricBatch> batches = new ArrayList<>();
     for (String instanceId : instanceIds) {
       HistoricBatch batch = createHistoricBatchQuery(commandContext)
         .batchId(instanceId)
         .singleResult();
 
       if (batch != null) {
-        ids.add(batch.getId());
+        batches.add(batch);
       }
     }
 
-    return ids;
+    return batches;
   }
 
   protected HistoricBatchQuery createHistoricBatchQuery(CommandContext commandContext) {

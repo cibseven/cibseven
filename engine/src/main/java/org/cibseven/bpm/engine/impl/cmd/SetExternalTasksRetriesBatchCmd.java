@@ -42,6 +42,7 @@ public class SetExternalTasksRetriesBatchCmd extends AbstractSetExternalTaskRetr
     return new BatchBuilder(commandContext)
         .type(Batch.TYPE_SET_EXTERNAL_TASK_RETRIES)
         .config(getConfiguration(elementConfiguration))
+        .tenantId(elementConfiguration.getTenantId())
         .permission(BatchPermissions.CREATE_BATCH_SET_EXTERNAL_TASK_RETRIES)
         .operationLogHandler(this::writeUserOperationLogAsync)
         .build();
