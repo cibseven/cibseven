@@ -26,7 +26,10 @@
        rule compares versions here. LangChain4jJacksonLinkageTest of the connector module
        fails when langchain4j or the connector uses a Jackson class, field or method that
        ${version.jackson} lacks. When it does, bump ${version.jackson}, and keep it in step
-       with the spring-boot BOM the other distros use. -->
+       with the spring-boot BOM the other distros use. The test reads only the jars of
+       langchain4j and of the connector, the ones here that use Jackson: extend it when
+       another library that does joins them. It runs with the connector's unit tests, so a
+       langchain4j or Jackson update must not be built with the tests skipped. -->
   <dependencyManagement>
     <dependencies>
       <dependency>
