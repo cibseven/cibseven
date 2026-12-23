@@ -59,9 +59,12 @@ public class ClockUtilTest {
 
     ClockUtil.offset(duration);
 
+    // compare with the time really slept: under load a sleep can last much longer than requested
+    long beforeSleep = System.currentTimeMillis();
     Thread.sleep(1100L);
+    long slept = System.currentTimeMillis() - beforeSleep;
 
-    assertThat(ClockUtil.now()).isCloseTo(target, TWO_SECONDS);
+    assertThat(ClockUtil.now()).isCloseTo(new Date(target.getTime() + slept), TWO_SECONDS);
   }
 
   @Test
@@ -113,9 +116,12 @@ public class ClockUtilTest {
 
     assertThat(ClockUtil.now()).isCloseTo(target, ONE_SECOND);
 
+    // compare with the time really slept: under load a sleep can last much longer than requested
+    long beforeSleep = System.currentTimeMillis();
     Thread.sleep(FIVE_SECONDS);
+    long slept = System.currentTimeMillis() - beforeSleep;
 
-    assertThat(ClockUtil.now()).isCloseTo(new Date(target.getTime() + FIVE_SECONDS), ONE_SECOND);
+    assertThat(ClockUtil.now()).isCloseTo(new Date(target.getTime() + slept), ONE_SECOND);
   }
 
   @Test
