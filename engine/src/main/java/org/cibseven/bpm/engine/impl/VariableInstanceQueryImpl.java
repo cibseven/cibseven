@@ -182,6 +182,15 @@ public class VariableInstanceQueryImpl extends AbstractVariableQueryImpl<Variabl
         () -> { orderByVariableId(); asc(); });
   }
 
+  @Override
+  public Stream<VariableInstance> streamStable(int pageSize) {
+    return streamByKeyset(
+        pageSize,
+        VariableInstance::getId,
+        idGreaterThan -> this.variableIdGreaterThan = idGreaterThan,
+        () -> { orderByVariableId(); asc(); });
+  }
+
   public String getVariableIdGreaterThan() {
     return variableIdGreaterThan;
   }

@@ -16,6 +16,7 @@
  */
 package org.cibseven.bpm.engine.test.api.runtime;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Java6Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +39,7 @@ import java.util.Set;
 
 import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.batch.Batch;
+import org.cibseven.bpm.engine.exception.NotValidException;
 import org.cibseven.bpm.engine.runtime.ActivityInstance;
 import org.cibseven.bpm.engine.runtime.CaseInstance;
 import org.cibseven.bpm.engine.runtime.Execution;
@@ -2133,6 +2135,130 @@ public class VariableInstanceQueryTest extends PluggableProcessEngineTest {
 
     // then
     assertEquals(0, streamedCount);
+  }
+
+  @Test
+  @Deployment(resources={"org/cibseven/bpm/engine/test/api/runtime/oneTaskProcess.bpmn20.xml"})
+  public void testStreamWithPageSizeMatchesList() {
+    // given
+    startProcessInstanceWithVariables(25);
+    List<String> listedIds = variableIds(runtimeService.createVariableInstanceQuery()
+        .orderByVariableId().asc().list());
+
+    for (int pageSize : new int[] { 1, 7, 25, 2048 }) {
+      // when
+      List<String> streamedIds = new ArrayList<>();
+      runtimeService.createVariableInstanceQuery()
+          .orderByVariableId().asc()
+          .stream(pageSize)
+          .forEach(variableInstance -> streamedIds.add(variableInstance.getId()));
+
+      // then
+      assertEquals(listedIds, streamedIds, "page size " + pageSize);
+    }
+  }
+
+  @Test
+  @Deployment(resources={"org/cibseven/bpm/engine/test/api/runtime/oneTaskProcess.bpmn20.xml"})
+  public void testStreamStableWithPageSizeMatchesList() {
+    // given
+    startProcessInstanceWithVariables(25);
+    List<String> listedIds = variableIds(runtimeService.createVariableInstanceQuery()
+        .orderByVariableId().asc().list());
+
+    for (int pageSize : new int[] { 1, 7, 25, 2048 }) {
+      // when
+      List<String> streamedIds = new ArrayList<>();
+      runtimeService.createVariableInstanceQuery()
+          .streamStable(pageSize)
+          .forEach(variableInstance -> streamedIds.add(variableInstance.getId()));
+
+      // then
+      assertEquals(listedIds, streamedIds, "page size " + pageSize);
+    }
+  }
+
+  @Test
+  @Deployment(resources={"org/cibseven/bpm/engine/test/api/runtime/oneTaskProcess.bpmn20.xml"})
+  public void testStreamStableWithPageSizeIsRobustAgainstConcurrentModifications() {
+    // given
+    int variableCount = 250;
+    int pageSize = 30;
+    ProcessInstance processInstance = startProcessInstanceWithVariables(variableCount);
+
+    List<VariableInstance> before = runtimeService.createVariableInstanceQuery()
+        .orderByVariableId().asc().list();
+    assertEquals(variableCount, before.size());
+
+    // when two full pages are consumed
+    Iterator<VariableInstance> iterator = runtimeService.createVariableInstanceQuery()
+        .streamStable(pageSize).iterator();
+
+    Set<String> streamedIds = new HashSet<>();
+    for (int i = 0; i < 2 * pageSize; i++) {
+      assertTrue(iterator.hasNext());
+      streamedIds.add(iterator.next().getId());
+    }
+    assertEquals(2 * pageSize, streamedIds.size());
+
+    // and variables change before the next page is fetched
+    String notYetStreamedVariableName = null;
+    for (VariableInstance variableInstance : before) {
+      if (!streamedIds.contains(variableInstance.getId())) {
+        notYetStreamedVariableName = variableInstance.getName();
+        break;
+      }
+    }
+    assertNotNull(notYetStreamedVariableName);
+    runtimeService.removeVariable(processInstance.getId(), notYetStreamedVariableName);
+
+    for (int i = 0; i < 50; i++) {
+      runtimeService.setVariable(processInstance.getId(), "concurrentVar" + i, "value");
+    }
+
+    // then
+    while (iterator.hasNext()) {
+      VariableInstance variableInstance = iterator.next();
+      assertTrue(streamedIds.add(variableInstance.getId()),
+          "variable instance " + variableInstance.getId() + " was streamed more than once");
+    }
+
+    for (VariableInstance variableInstance : before) {
+      if (!variableInstance.getName().equals(notYetStreamedVariableName)) {
+        assertTrue(streamedIds.contains(variableInstance.getId()),
+            "variable instance " + variableInstance.getId() + " (" + variableInstance.getName() + ") was not streamed");
+      }
+    }
+  }
+
+  @Test
+  public void testStreamRejectsPageSizeBelowOne() {
+    VariableInstanceQuery query = runtimeService.createVariableInstanceQuery();
+
+    for (int pageSize : new int[] { 0, -1 }) {
+      assertThatThrownBy(() -> query.stream(pageSize))
+          .isInstanceOf(NotValidException.class)
+          .hasMessageContaining("pageSize is not greater than 0");
+      assertThatThrownBy(() -> query.streamStable(pageSize))
+          .isInstanceOf(NotValidException.class)
+          .hasMessageContaining("pageSize is not greater than 0");
+    }
+  }
+
+  protected ProcessInstance startProcessInstanceWithVariables(int variableCount) {
+    Map<String, Object> variables = new HashMap<>();
+    for (int i = 0; i < variableCount; i++) {
+      variables.put("var" + i, "value" + i);
+    }
+    return runtimeService.startProcessInstanceByKey(PROC_DEF_KEY, variables);
+  }
+
+  protected List<String> variableIds(List<VariableInstance> variableInstances) {
+    List<String> ids = new ArrayList<>();
+    for (VariableInstance variableInstance : variableInstances) {
+      ids.add(variableInstance.getId());
+    }
+    return ids;
   }
 
   @Test
