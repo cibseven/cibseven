@@ -309,6 +309,17 @@
           </execution>
         </executions>
       </plugin>
+      <!-- LangChain4jJacksonLinkageTest checks that the Jackson on the test class path is the one
+           the distributions ship. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <version.jackson>${version.jackson}</version.jackson>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
 
