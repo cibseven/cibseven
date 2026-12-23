@@ -32,10 +32,11 @@
           <exclude>**/bin/standalone.conf.bat</exclude>
           <!-- exclude wildfly's shipped version of h2database -->
           <exclude>**/h2database/**</exclude>
-          <!-- exclude wildfly's shipped jackson 2 core modules (annotations, core, databind):
-               replaced by the main-slot modules built in ../modules, patched to version.jackson.
-               WildFly's other jackson modules stay and resolve these by name. -->
-          <exclude>**/modules/system/layers/base/com/fasterxml/jackson/core/**</exclude>
+          <!-- exclude wildfly's shipped jackson-core and jackson-databind (CVEs, CIB7-2301, CIB7-3065);
+               replaced by the 'main' slot modules from ../modules, see version.jackson.
+               WildFly's own jackson-annotations and other jackson modules stay. -->
+          <exclude>**/com/fasterxml/jackson/core/jackson-core/main/**</exclude>
+          <exclude>**/com/fasterxml/jackson/core/jackson-databind/main/**</exclude>
         </excludes>
       </unpackOptions>
     </dependencySet>
@@ -71,6 +72,12 @@
     <fileSet>
       <directory>../modules/target/modules</directory>
       <outputDirectory>modules</outputDirectory>
+      <!-- the 'main' slot Jackson overrides (CIB7-2301) only fit the bundled WildFly
+           version, so they are not part of the patch set for a vanilla WildFly -->
+      <excludes>
+        <exclude>com/fasterxml/jackson/core/jackson-core/main/**</exclude>
+        <exclude>com/fasterxml/jackson/core/jackson-databind/main/**</exclude>
+      </excludes>
     </fileSet>
     <fileSet>
       <directory>../modules/target/modules</directory>
