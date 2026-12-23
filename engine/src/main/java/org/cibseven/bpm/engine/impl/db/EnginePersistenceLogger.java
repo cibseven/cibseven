@@ -782,6 +782,13 @@ public class EnginePersistenceLogger extends ProcessEngineLogger {
             "as it may lock whole tables. H2 2.x acquires the lock.");
   }
 
+  public void logProcessDefinitionResourceNotFound(String processDefinitionId, String deploymentId) {
+    logDebug("112",
+      "The BPMN resource of process definition {} in deployment {} is not found. This indicates that the deployment "
+      + "was concurrently deleted. The definition is returned by the current query without description.",
+      processDefinitionId, deploymentId);
+  }
+
   public void logTaskWithoutExecution(String taskId) {
     logDebug("108",
       "Execution or process instance of external task {} is null. This indicates that the task was concurrently "
