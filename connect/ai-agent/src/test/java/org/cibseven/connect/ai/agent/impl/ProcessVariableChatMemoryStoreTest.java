@@ -303,7 +303,8 @@ public class ProcessVariableChatMemoryStoreTest {
   /**
    * A running instance carries the conversation an older version wrote. What a LangChain4j update
    * cannot read is lost with a warning only, and the agent starts over. The file holds what
-   * LangChain4j 1.16.3 (CIB seven up to 3.0) wrote, with every kind of message the agent stores.
+   * LangChain4j 1.16.3 (CIB seven 2.2.1 to 3.0) wrote, with every kind of message the agent
+   * stores; 1.14.1 (CIB seven 2.2.0) writes the same.
    */
   @Test
   public void shouldReadTheConversationAnOlderLangChain4jWrote() throws IOException {
@@ -333,6 +334,10 @@ public class ProcessVariableChatMemoryStoreTest {
         ToolExecutionResultMessage.builder().id("call_2").toolName("findPolicy")
             .text("no policy found").isError(true)
             .attributes(Map.of("structured", Map.of("open", true))).build(),
+        AiMessage.builder()
+            .toolExecutionRequests(List.of(toolCall("call_3", "findNotes", "{}")))
+            .build(),
+        ToolExecutionResultMessage.from("call_3", "findNotes", ""),
         AiMessage.from("The claim is open; the policy is missing. «Größe» № 1 \"quoted\"\nsecond line"));
   }
 
