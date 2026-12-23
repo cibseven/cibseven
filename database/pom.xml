@@ -348,7 +348,7 @@
         <database.type>mysql</database.type>
         <database.driver>com.mysql.cj.jdbc.Driver</database.driver>
         <database.datasource.class>com.mysql.cj.jdbc.MysqlDataSource</database.datasource.class>
-        <database.tc.url>cibmysql:8.0</database.tc.url>
+        <database.tc.url>cibmysql:8.4</database.tc.url>
         <!-- ? instead of & and TC_TMPFS, see the mariadb profile above -->
         <database.tc.params>/${database.name}?user=${database.username}?password=${database.password}?sendFractionalSeconds=false?TC_TMPFS=/var/lib/mysql:rw${database.tc.reuse}</database.tc.params>
         <database.url>jdbc:tc:${database.tc.url}://localhost:${database.port}${database.tc.params}</database.url>
@@ -638,6 +638,13 @@
     </profile>
 
     <profile>
+      <id>mariadb-123</id>
+      <properties>
+        <database.tc.url>cibmariadb:12.3</database.tc.url>
+      </properties>
+    </profile>
+
+    <profile>
       <id>sqlserver-2019</id>
       <properties>
         <database.tc.url>cibsqlserver:2019-latest</database.tc.url>
@@ -648,6 +655,13 @@
       <id>sqlserver-2022</id>
       <properties>
         <database.tc.url>cibsqlserver:2022-latest</database.tc.url>
+      </properties>
+    </profile>
+
+    <profile>
+      <id>sqlserver-2025</id>
+      <properties>
+        <database.tc.url>cibsqlserver:2025-latest</database.tc.url>
       </properties>
     </profile>
 
