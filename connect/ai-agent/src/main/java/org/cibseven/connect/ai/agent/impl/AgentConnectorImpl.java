@@ -2282,6 +2282,14 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
   }
 
   /**
+   * How long an MCP server may take to answer the client's first request, which asks for its
+   * protocol version. After that the client takes it for an older server and goes on with
+   * {@code initialize}. LangChain4j waits 30 seconds, on every agent call and for every server that
+   * ignores a request it does not know; together with a slow model that outlasts the job's lock.
+   */
+  static final Duration MCP_PROTOCOL_DETECTION_TIMEOUT = Duration.ofSeconds(5);
+
+  /**
    * Factory method for a single MCP client — override in tests to capture
    * arguments and avoid opening a real transport connection.
    */
@@ -2303,6 +2311,7 @@ public class AgentConnectorImpl extends AbstractConnector<AgentRequest, AgentRes
     // of WARN-with-stack reconnect attempts.
     return new DefaultMcpClient.Builder()
         .transport(transportBuilder.build())
+        .protocolDetectionTimeout(MCP_PROTOCOL_DETECTION_TIMEOUT)
         .autoHealthCheck(false)
         .addListener(MCP_ERROR_CLASSIFIER)
         .build();
