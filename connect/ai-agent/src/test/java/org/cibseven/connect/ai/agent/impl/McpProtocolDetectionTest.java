@@ -41,6 +41,8 @@ import com.sun.net.httpserver.HttpServer;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.mcp.McpToolExecutor;
 import dev.langchain4j.mcp.client.McpClient;
 
 /**
@@ -52,6 +54,8 @@ public class McpProtocolDetectionTest {
 
   private static final String UNKNOWN_METHOD =
       "\"error\":{\"code\":-32601,\"message\":\"Method not found\"}";
+  private static final String REFUSED_CALL =
+      "\"error\":{\"code\":-32603,\"message\":\"Internal error\"}";
 
   private final List<String> methods = new CopyOnWriteArrayList<>();
   private final List<String> tenants = new CopyOnWriteArrayList<>();
@@ -62,8 +66,8 @@ public class McpProtocolDetectionTest {
   private volatile boolean silent;
   /** Whether the server speaks the protocol of 2026-07-28, the one with server/discover, only. */
   private volatile boolean newer;
-  /** What the server answers to a tool call. */
-  private volatile String toolAnswer;
+  /** Whether the server takes a tool call; the tool then reports an error of its own. */
+  private volatile boolean toolRuns;
 
   @BeforeEach
   public void startServer() throws IOException {
@@ -79,6 +83,7 @@ public class McpProtocolDetectionTest {
     testIsOver.countDown();
     server.stop(0);
     serverThreads.shutdownNow();
+    AgentConnectorImpl.MCP_APPLICATION_ERROR.remove();
   }
 
   @Test
@@ -109,36 +114,40 @@ public class McpProtocolDetectionTest {
     assertThat(tenants).as("the configured header, on every request").containsExactly("acme", "acme");
   }
 
-  /** The server's own error answer is something the model can act on (CIB7-2141). */
   @Test
-  public void aToolThatReportsAnErrorAnswersTheModel() throws Exception {
-    toolAnswer = "\"result\":{\"resultType\":\"complete\",\"isError\":true,"
-        + "\"content\":[{\"type\":\"text\",\"text\":\"no task with id 42\"}]}";
-
-    assertThat(callTool()).contains("no task with id 42");
-    newer = true;
-    assertThat(callTool()).contains("no task with id 42");
+  public void anOlderServersToolErrorsAreToldApart() throws Exception {
+    assertToolErrorsAreToldApart();
   }
 
-  /** A protocol error is a failure of the call, which the model must not see as an answer. */
   @Test
-  public void aToolCallTheServerCannotTakeFails() {
-    toolAnswer = "\"error\":{\"code\":-32603,\"message\":\"Internal error\"}";
-
-    assertThatThrownBy(this::callTool).hasStackTraceContaining("Internal error");
+  public void aNewerServersToolErrorsAreToldApart() throws Exception {
     newer = true;
-    assertThatThrownBy(this::callTool).hasStackTraceContaining("Internal error");
+    assertToolErrorsAreToldApart();
+  }
+
+  /**
+   * A tool that reports an error answers the model, which can act on it. A call the server refuses
+   * is a failure, which the model must not see as an answer (CIB7-2141). One agent call may meet
+   * both, in either order.
+   */
+  private void assertToolErrorsAreToldApart() throws Exception {
+    try (McpClient client = connect()) {
+      client.listTools();   // the connector asks for the tools before it calls one
+      toolRuns = true;
+      assertThat(callTool(client)).contains("no task with id 42");
+      toolRuns = false;
+      assertThatThrownBy(() -> callTool(client)).hasStackTraceContaining("Internal error");
+      toolRuns = true;
+      assertThat(callTool(client)).contains("no task with id 42");
+    }
   }
 
   /** Calls the tool as an agentic step does. */
-  private String callTool() throws Exception {
-    try (McpClient client = connect()) {
-      return new AgentConnectorImpl.FailureAsResult(
-          (request, memoryId) -> client.executeTool(request).resultText())
-          .execute(ToolExecutionRequest.builder().name("echo").arguments("{}").build(), "memory");
-    } finally {
-      AgentConnectorImpl.MCP_APPLICATION_ERROR.remove();
-    }
+  private static String callTool(McpClient client) {
+    return new AgentConnectorImpl.FailureAsResult(new McpToolExecutor(client))
+        .executeWithContext(ToolExecutionRequest.builder().name("echo").arguments("{}").build(),
+            InvocationContext.builder().build())
+        .resultText();
   }
 
   private McpClient connect() {
@@ -169,7 +178,7 @@ public class McpProtocolDetectionTest {
         exchange.sendResponseHeaders(202, -1);
         return;
       }
-      String answer = answer(method);
+      String answer = answer(method, message.path("params").path("name").asText());
       if (answer.equals(UNKNOWN_METHOD) && silent) {
         testIsOver.await();
         return;
@@ -184,24 +193,26 @@ public class McpProtocolDetectionTest {
     }
   }
 
-  private String answer(String method) {
+  private String answer(String method, String tool) {
+    String complete = newer ? "\"resultType\":\"complete\"," : "";   // the older protocol has no such field
     switch (method) {
       case "server/discover":
         return newer
-            ? "\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],"
-                + "\"capabilities\":{\"tools\":{}}}"
+            ? "\"result\":{" + complete + "\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}}}"
             : UNKNOWN_METHOD;
-      case "tools/call":
-        return toolAnswer;
       case "initialize":
-        if (newer) {
-          return UNKNOWN_METHOD;
-        }
-        return "\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},"
-            + "\"serverInfo\":{\"name\":\"older\",\"version\":\"1\"}}";
+        return newer
+            ? UNKNOWN_METHOD
+            : "\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},"
+                + "\"serverInfo\":{\"name\":\"older\",\"version\":\"1\"}}";
       case "tools/list":
-        return "\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"echo\",\"description\":\"Says ok\","
+        return "\"result\":{" + complete + "\"tools\":[{\"name\":\"echo\",\"description\":\"Says ok\","
             + "\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}";
+      case "tools/call":
+        return toolRuns && "echo".equals(tool)
+            ? "\"result\":{" + complete + "\"isError\":true,"
+                + "\"content\":[{\"type\":\"text\",\"text\":\"no task with id 42\"}]}"
+            : REFUSED_CALL;
       default:
         return UNKNOWN_METHOD;
     }

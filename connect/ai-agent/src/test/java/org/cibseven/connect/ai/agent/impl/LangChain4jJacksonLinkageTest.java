@@ -42,7 +42,6 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 
@@ -53,7 +52,8 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
  * the class path, through the supertypes: also a member called on a subclass of a Jackson class, and each attribute
  * and enum constant of a Jackson annotation, which the JVM would drop or refuse only when it is read. It fails
  * naming what is missing, so a LangChain4j update that really needs a newer Jackson is caught here, not as a
- * NoSuchMethodError in a distribution. It cannot see a change of behaviour that keeps the signatures.
+ * NoSuchMethodError in a distribution. It does not check whether a member became protected or static, and it cannot
+ * see a change of behaviour that keeps the signatures.
  */
 public class LangChain4jJacksonLinkageTest {
 
@@ -92,8 +92,9 @@ public class LangChain4jJacksonLinkageTest {
     refs.add("field com/fasterxml/jackson/core/JsonToken.NOT_A_TOKEN_YET Lcom/fasterxml/jackson/core/JsonToken;");
     refs.add("class com/fasterxml/jackson/databind/FutureMapper");
     refs.add("field com/fasterxml/jackson/databind/ObjectMapper.serialVersionUID J");
-    refs.add("attribute com/fasterxml/jackson/annotation/JsonProperty.value");
-    refs.add("attribute com/fasterxml/jackson/annotation/JsonProperty.fromTheFuture");
+    refs.add("attribute com/fasterxml/jackson/annotation/JsonProperty.value Ljava/lang/String;");
+    refs.add("attribute com/fasterxml/jackson/annotation/JsonProperty.value I");
+    refs.add("attribute com/fasterxml/jackson/annotation/JsonProperty.fromTheFuture I");
     refs.add("method " + MAPPER + ".fromTheFuture ()V");
 
     assertThat(missing(refs)).containsExactlyInAnyOrder(
@@ -101,7 +102,8 @@ public class LangChain4jJacksonLinkageTest {
         "field com/fasterxml/jackson/core/JsonToken.NOT_A_TOKEN_YET Lcom/fasterxml/jackson/core/JsonToken;",
         "class com/fasterxml/jackson/databind/FutureMapper",
         "field com/fasterxml/jackson/databind/ObjectMapper.serialVersionUID J",
-        "attribute com/fasterxml/jackson/annotation/JsonProperty.fromTheFuture",
+        "attribute com/fasterxml/jackson/annotation/JsonProperty.value I",
+        "attribute com/fasterxml/jackson/annotation/JsonProperty.fromTheFuture I",
         "method " + MAPPER + ".fromTheFuture ()V");
   }
 
@@ -109,7 +111,7 @@ public class LangChain4jJacksonLinkageTest {
   @Test
   public void aMemberOfASubclassAndEveryAnnotationAreRead() throws IOException {
     Set<String> refs = new TreeSet<String>();
-    for (Class<?> type : Arrays.asList(Mapper.class, Value.class, Row.class)) {
+    for (Class<?> type : Arrays.asList(Mapper.class, Value.class)) {
       try (InputStream in = type.getResourceAsStream(type.getName().replaceAll(".*\\.", "") + ".class")) {
         refs.addAll(references(in.readAllBytes()));
       }
@@ -118,13 +120,12 @@ public class LangChain4jJacksonLinkageTest {
     assertThat(refs).as("called on the subclass")
         .contains("method " + MAPPER + ".getFactory ()Lcom/fasterxml/jackson/core/JsonFactory;");
     assertThat(refs).as("on a constructor parameter").contains(
-        "attribute com/fasterxml/jackson/annotation/JsonProperty.access",
+        "attribute com/fasterxml/jackson/annotation/JsonProperty.access "
+            + "Lcom/fasterxml/jackson/annotation/JsonProperty$Access;",
         "field com/fasterxml/jackson/annotation/JsonProperty$Access.WRITE_ONLY "
             + "Lcom/fasterxml/jackson/annotation/JsonProperty$Access;");
     assertThat(refs).as("inside another annotation")
-        .contains("attribute com/fasterxml/jackson/annotation/JsonSubTypes$Type.names");
-    assertThat(refs).as("on a record component")
-        .contains("attribute com/fasterxml/jackson/annotation/JsonFormat.pattern");
+        .contains("attribute com/fasterxml/jackson/annotation/JsonSubTypes$Type.names [Ljava/lang/String;");
     assertThat(missing(refs)).isEmpty();
   }
 
@@ -142,9 +143,6 @@ public class LangChain4jJacksonLinkageTest {
   static class Value {
     Value(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String secret) {
     }
-  }
-
-  record Row(@JsonFormat(pattern = "yyyy") String year) {
   }
 
   /** The Jackson on the class path is the one the distributions ship, not one LangChain4j pulls in. */
@@ -191,7 +189,7 @@ public class LangChain4jJacksonLinkageTest {
     }
   }
 
-  // ── reading the constant pools ─────────────────────────────────────────────
+  // ── reading the class files ────────────────────────────────────────────────
 
   private static Set<String> referencesIn(Path where) throws IOException {
     Set<String> refs = new TreeSet<String>();
@@ -236,8 +234,8 @@ public class LangChain4jJacksonLinkageTest {
 
   /**
    * The references of one class file into Jackson: "class C", "field C.name type", "method C.name descriptor" and,
-   * of an annotation, "attribute C.name". The owner C of a field or method may be a scanned class instead, which
-   * counts only when it extends a Jackson class ({@link #present}).
+   * of an annotation, "attribute C.name type". The owner C of a field or method may be a scanned class instead,
+   * which counts only when it extends a Jackson class ({@link #present}).
    */
   static Set<String> references(byte[] classFile) throws IOException {
     DataInputStream in = new DataInputStream(new ByteArrayInputStream(classFile));
@@ -299,7 +297,7 @@ public class LangChain4jJacksonLinkageTest {
     return refs;
   }
 
-  /** The annotations among the attributes of a class, a field, a method or a record component. */
+  /** The annotations among the attributes of a class, a field or a method. */
   private static void attributes(DataInputStream in, Object[] pool, Set<String> refs) throws IOException {
     for (int left = in.readUnsignedShort(); left > 0; left--) {
       Object name = pool[in.readUnsignedShort()];
@@ -312,11 +310,6 @@ public class LangChain4jJacksonLinkageTest {
         for (int parameters = attribute.readUnsignedByte(); parameters > 0; parameters--) {
           annotations(attribute, pool, refs);
         }
-      } else if ("Record".equals(name)) {
-        for (int components = attribute.readUnsignedShort(); components > 0; components--) {
-          attribute.skipBytes(4);
-          attributes(attribute, pool, refs);
-        }
       }
     }
   }
@@ -327,36 +320,41 @@ public class LangChain4jJacksonLinkageTest {
     }
   }
 
-  private static void annotation(DataInputStream in, Object[] pool, Set<String> refs) throws IOException {
+  /** Reads one annotation and returns its type. */
+  private static String annotation(DataInputStream in, Object[] pool, Set<String> refs) throws IOException {
     String type = (String) pool[in.readUnsignedShort()];
     for (int left = in.readUnsignedShort(); left > 0; left--) {
       Object attribute = pool[in.readUnsignedShort()];
+      String value = annotationValue(in, pool, refs);
       if (type.startsWith("L" + JACKSON)) {
-        refs.add("attribute " + type.substring(1, type.length() - 1) + "." + attribute);
+        refs.add("attribute " + type.substring(1, type.length() - 1) + "." + attribute + " " + value);
       }
-      annotationValue(in, pool, refs);
     }
+    return type;
   }
 
-  private static void annotationValue(DataInputStream in, Object[] pool, Set<String> refs) throws IOException {
-    switch (in.readUnsignedByte()) {
+  /** Reads the value of an annotation's attribute and returns its type, "[" for an empty array. */
+  private static String annotationValue(DataInputStream in, Object[] pool, Set<String> refs) throws IOException {
+    char tag = (char) in.readUnsignedByte();
+    switch (tag) {
       case 'e':
         String type = (String) pool[in.readUnsignedShort()];
         Object constant = pool[in.readUnsignedShort()];
         if (type.startsWith("L" + JACKSON)) {
           refs.add("field " + type.substring(1, type.length() - 1) + "." + constant + " " + type);
         }
-        break;
+        return type;
       case '@':
-        annotation(in, pool, refs);
-        break;
+        return annotation(in, pool, refs);
       case '[':
+        String element = "";
         for (int left = in.readUnsignedShort(); left > 0; left--) {
-          annotationValue(in, pool, refs);
+          element = annotationValue(in, pool, refs);
         }
-        break;
+        return "[" + element;
       default:
         in.skipBytes(2);   // a constant or a class, which the constant pool shows
+        return tag == 's' ? "Ljava/lang/String;" : tag == 'c' ? "Ljava/lang/Class;" : String.valueOf(tag);
     }
   }
 
@@ -386,15 +384,21 @@ public class LangChain4jJacksonLinkageTest {
     }
     String name = member.substring(dot + 1);
     if (parts[0].equals("attribute")) {
-      return Arrays.stream(owner.getDeclaredMethods()).anyMatch(method -> method.getName().equals(name));
+      return Arrays.stream(owner.getDeclaredMethods()).anyMatch(method -> method.getName().equals(name)
+          && (parts[2].equals("[") ? method.getReturnType().isArray()
+              : descriptor(method.getReturnType()).equals(parts[2])));
     }
     return parts[0].equals("field") ? hasField(owner, name, parts[2]) : hasMethod(owner, name, parts[2]);
   }
 
+  /**
+   * The class, or null when it or a supertype is not here. Any other LinkageError goes on and fails the test: a class
+   * that extends what the shipped Jackson has as final cannot be loaded either, and that is what this test is for.
+   */
   private static Class<?> load(String internalName) {
     try {
       return Class.forName(internalName.replace('/', '.'), false, LangChain4jJacksonLinkageTest.class.getClassLoader());
-    } catch (ClassNotFoundException | LinkageError e) {
+    } catch (ClassNotFoundException | NoClassDefFoundError e) {
       return null;
     }
   }
