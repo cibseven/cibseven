@@ -150,8 +150,8 @@
       <outputDirectory>configuration/userlib-ai/</outputDirectory>
     </fileSet>
     <!-- mcp-restapi shares the userlib-ai/ folder: it is only on the loader path
-         when the AI flag is on. Jars common to both modules (okhttp, okio, kotlin,
-         commons-codec, jtokkit, ...) are the same version and dedupe by filename. -->
+         when the AI flag is on. Jars common to both modules (commons-codec,
+         jtokkit, ...) are the same version and dedupe by filename. -->
     <fileSet>
       <directory>../modules/mcp-restapi/target/dependency/</directory>
       <outputDirectory>configuration/userlib-ai/</outputDirectory>

@@ -18,10 +18,19 @@ package org.cibseven.connect.ai.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Map;
 
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -84,6 +93,50 @@ public class KnowledgeIngestorMainTest {
     Map<String, String> args = Map.of("--file", "knowledge.pdf");
     Object value = invokeRequire(args, "--file");
     assertThat(value).isEqualTo("knowledge.pdf");
+  }
+
+  // ── pdfParser ────────────────────────────────────────────────────────────
+
+  /** LangChain4j's own limit is 100,000 characters a page. */
+  @Test
+  public void aPageOfAnyLengthIsRead() throws IOException {
+    String text = KnowledgeIngestor.pdfParser()
+        .parse(new ByteArrayInputStream(pdf(1, 1_200))).text();
+
+    assertThat(text).hasSizeGreaterThan(120_000).startsWith("line 0 ").contains("line 1199 ");
+  }
+
+  /** LangChain4j's own limit is 10,000,000 characters in all. */
+  @Test
+  public void aDocumentOfAnyLengthIsRead() throws IOException {
+    String text = KnowledgeIngestor.pdfParser()
+        .parse(new ByteArrayInputStream(pdf(101, 1_000))).text();
+
+    assertThat(text.length()).isGreaterThan(10_000_000);
+  }
+
+  /** A PDF that shows one page so many times, with that many lines of 100 characters on it. */
+  private static byte[] pdf(int pages, int lines) throws IOException {
+    try (PDDocument pdf = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      PDPage page = new PDPage(new PDRectangle(700, lines * 6 + 100));
+      pdf.addPage(page);
+      try (PDPageContentStream content = new PDPageContentStream(pdf, page)) {
+        content.beginText();
+        content.setFont(new PDType1Font(Standard14Fonts.FontName.COURIER), 5);
+        content.setLeading(6);
+        content.newLineAtOffset(20, lines * 6 + 50);
+        for (int i = 0; i < lines; i++) {
+          content.showText(("line " + i + " " + "x".repeat(100)).substring(0, 100));
+          content.newLine();
+        }
+        content.endText();
+      }
+      for (int i = 1; i < pages; i++) {
+        pdf.importPage(page);
+      }
+      pdf.save(out);
+      return out.toByteArray();
+    }
   }
 
   // ── Reflection helpers ───────────────────────────────────────────────────

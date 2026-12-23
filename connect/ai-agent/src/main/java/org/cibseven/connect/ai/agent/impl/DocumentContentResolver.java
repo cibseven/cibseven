@@ -69,7 +69,7 @@ import org.cibseven.connect.ai.agent.AgentConnectorConstants;
  * keeps the metadata that decides which content type to build.
  *
  * <h3>This is a mapping table, not "multimodal"</h3>
- * LangChain4j 1.16.3 has a closed {@code ContentType} enum, and provider support
+ * LangChain4j has a closed {@code ContentType} enum, and provider support
  * behind it is uneven. What a mime type maps to is therefore spelled out rather
  * than promised:
  * <ul>
