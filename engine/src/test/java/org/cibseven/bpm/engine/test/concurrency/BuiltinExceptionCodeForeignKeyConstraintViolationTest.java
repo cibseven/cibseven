@@ -105,7 +105,8 @@ public class BuiltinExceptionCodeForeignKeyConstraintViolationTest extends Concu
     thread1.waitUntilDone();
 
     // when: try to commit the transaction that deletes a process definition
-    thread2.makeContinue();
+    // (waitUntilDone() continues the thread itself; a separate makeContinue() before it
+    // fails the test when the thread throws the expected exception in between)
     thread2.waitUntilDone();
 
     // then
